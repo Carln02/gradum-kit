@@ -1155,6 +1155,18 @@ type GradumObserverProperties<DataType = any, ComponentType extends object = any
     onInitialize?: (self: GradumObserver<DataType, ComponentType, DataKeyType>) => void;
     onDestroy?: (self: GradumObserver<DataType, ComponentType, DataKeyType>) => void;
 };
+/**
+ * @type {GradumNestedModelOptions}
+ * @group MVC
+ * @category Model
+ *
+ * @description Options for {@link GradumModel.setNested}.
+ * @property {boolean} [isolated=false] - Leave the parent model's data untouched: the provided model's data
+ * is not stored in it. Use it when that data already lives elsewhere (a Y.js type can only have one parent).
+ */
+type GradumNestedModelOptions = {
+    isolated?: boolean;
+};
 
 /**
  * @internal
@@ -1469,6 +1481,28 @@ declare class GradumModel<DataType = any, DataKeyType extends KeyType = any, IdT
      * @description Child models created for nested keys, one per key that has been nested.
      */
     protected readonly nestedModels: Map<DataKeyType, GradumModel>;
+    /**
+     * @protected
+     * @readonly
+     * @description The nested models that were provided through {@link GradumModel.setNested} rather than
+     * created by this model, with whether each is isolated. This model links to them but never clears them,
+     * since other models or elements may be using them.
+     */
+    protected readonly providedNestedModels: Map<DataKeyType, {
+        isolated: boolean;
+    }>;
+    /**
+     * @private
+     * @readonly
+     * @description For each nested model, the function that removes the listeners linking it to this model.
+     */
+    private readonly nestedLinks;
+    /**
+     * @private
+     * @description The key of a provided nested model whose data this model is currently replacing, so the
+     * change it reports back is not announced twice.
+     */
+    private writingNestedKey;
     /**
      * @protected
      * @description Listeners relaying changes from nested models up to this one.
@@ -2051,6 +2085,74 @@ declare class GradumModel<DataType = any, DataKeyType extends KeyType = any, IdT
      */
     fireCallback(key: string, ...values: any[]): void;
     private createNestedChild;
+    /**
+     * @function setNested
+     * @description Use a model you already have as the nested model at a key path, instead of one this model
+     * creates. Reading the path (`nest(...)`, `getNested(...)`, a `@nestedModelSignal` field) then gives back
+     * that same instance, so everything holding it (other models, elements, views) shares its signals and
+     * hears its changes in real time.
+     *
+     * By default the provided model's data is also stored in this model's data at that key, and kept there
+     * when the provided model's data is replaced. Pass `{isolated: true}` to leave this model's data alone,
+     * e.g. when the data is a Y.js type that already lives elsewhere in the document (a Y.js type can only
+     * have one parent). Either way, `get(...)` at that path reads through the provided model.
+     *
+     * This model never clears a provided model; removing the key or clearing this model only unlinks it.
+     * Pass `undefined` to unlink the model at that key.
+     * @param {GradumModel | undefined} model - The model to nest, or `undefined` to remove the current one.
+     * @param {...[...KeyType[], GradumNestedModelOptions?]} keysAndOptions - The key path, optionally followed by
+     * `{isolated}`.
+     * @returns {this} This model, for chaining.
+     *
+     * @example
+     * ```ts
+     * const note = NoteModel.create({data: {title: "Groceries"}, initialize: true});
+     * const editor = NoteEditorModel.create({data: {draft: ""}, initialize: true});
+     * editor.setNested(note, "note");
+     * editor.nest("note") === note;              // true
+     * editor.set("Shopping", "note", "title");   // every element using `note` updates
+     * ```
+     */
+    setNested(model: GradumModel | undefined, ...keysAndOptions: [...KeyType[], GradumNestedModelOptions] | KeyType[]): this;
+    /**
+     * @function removeNested
+     * @description Unlink the nested model at a key, whether this model created it or it was provided. A provided
+     * model is left as it is; this model's data at that key is not changed. Reading the key again with
+     * `nest(...)` creates a new nested model over that data.
+     * @param {DataKeyType} key - The key of the nested model.
+     * @returns {this} This model, for chaining.
+     */
+    removeNested(key: DataKeyType): this;
+    /**
+     * @protected
+     * @function provideNested
+     * @description Install a provided model as the nested model at one key of this model.
+     * @param {DataKeyType} key - The key.
+     * @param {GradumModel | undefined} model - The model, or `undefined` to remove the current one.
+     * @param {boolean} isolated - Whether to leave this model's data untouched.
+     */
+    protected provideNested(key: DataKeyType, model: GradumModel | undefined, isolated: boolean): void;
+    /**
+     * @private
+     * @function syncProvidedNested
+     * @description If the nested model at a key was provided and isn't isolated, make sure this model's data
+     * at that key is the provided model's data.
+     * @param {DataKeyType} key - The key.
+     * @returns {boolean} Whether the key holds a provided model (which this model must not re-point).
+     */
+    private syncProvidedNested;
+    /**
+     * @private
+     * @function linkNested
+     * @description Connect a nested model to this one, and record how to disconnect it.
+     *
+     * A model this one created follows this model's data at the key. A provided model works the other way
+     * around: it owns its data, and this model follows it, so replacing that data from anywhere is reflected
+     * here. Changes inside either kind are relayed up when {@link GradumModel.bubbleChanges} is on.
+     * @param {DataKeyType} key - The key.
+     * @param {GradumModel} child - The nested model.
+     */
+    private linkNested;
 }
 
 /**
@@ -6855,7 +6957,9 @@ declare function dataSignal(...keys: KeyType[]): <Type extends object, Value>(va
  *
  * @description Stage-3 decorator that exposes a nested collection as a {@link GradumModel} rather than as
  * raw data. Reading the property gives back the nested model, so you can attach a {@link GradumObserver}
- * to it; assigning replaces the data it wraps. Use it when you need to observe a collection — reach for
+ * to it; assigning data replaces the data it wraps. Assigning a {@link GradumModel} instance instead makes
+ * that instance the nested model (see {@link GradumModel.setNested}), so a model shared with other elements
+ * can live inside this one. Use it when you need to observe a collection or share a model — reach for
  * `@dataSignal` when the raw value is enough.
  * @param {...string[]} keys - The key path navigating to the nested model.
  *
@@ -6894,11 +6998,13 @@ declare function nestedModelSignal(...keys: string[]): <Type extends object, Val
  *
  * - Getter returns the nested model instance via `this.nest(...keys)`.
  * - Setter assigns directly to `nestedModel.data = value`, leaving the parent's data untouched.
+ * - Assigning a {@link GradumModel} instance makes that instance the nested model, isolated (see
+ *   {@link GradumModel.setNested}), so a model shared with other elements can live inside this one.
  *
- * **Limitation:** `@dataSignal("myField", "subKey")` will **not** work for a field backed by
- * `@isolatedModelSignal`, because `GradumModel.get()` reads through the parent's data container
- * rather than routing through registered nested models. Access sub-keys directly through the
- * nested model instead: `(this.myField as MyNestedModel).subKey`.
+ * **Limitation:** when the field is given data rather than a model instance, `@dataSignal("myField", "subKey")`
+ * will **not** work for it, because `GradumModel.get()` reads through the parent's data container. Access
+ * sub-keys through the nested model instead: `(this.myField as MyNestedModel).subKey`. A provided model
+ * instance has no such limitation: `get()` reads through it.
  * @param {...string[]} keys - The key path identifying the nested model slot. Defaults to the
  * decorated property name if omitted.
  *
@@ -7426,6 +7532,187 @@ type StylesType = string | number | PartialRecord<keyof CSSStyleDeclaration, str
  * @param {StylesRoot} [root=document.head] - The shadow root or document head to add the element to.
  */
 declare function stylesheet(styles?: string, root?: StylesRoot): void;
+
+/**
+ * @class GradumContextManager
+ * @group Event Handling
+ * @category GradumContextManager
+ *
+ * @description The objects the user is currently focused on — a selection, made into an object. Tools,
+ * operators and shortcuts can read it to know what to act on, and change it to move the focus.
+ *
+ * Every change takes an optional `updateSelected` flag, defaulting to {@link GradumContextManager.updateSelected}.
+ * When set, `gradum(object).selected` follows membership: `true` for objects added, `false` for objects removed.
+ *
+ * The context can hold a {@link GradumModel} instead of an element, meaning "this object, wherever it is shown".
+ * Its `selected` state then applies to every element the model is attached to (`model.attachedElements`, read
+ * at the time of the change), so all representations of one object are selected together.
+ *
+ * Removing a node also removes every node in the context that is inside it (unless
+ * {@link GradumContextManager.removeDescendants} or `remove`'s argument turns that off), so the context doesn't
+ * hold an object whose container has just left it.
+ *
+ * Most applications need only one, reached through {@link GradumContextManager.instance}.
+ */
+declare class GradumContextManager {
+    /**
+     * @protected
+     * @static
+     * @description Every manager that has been created, in creation order.
+     */
+    protected static managers: GradumContextManager[];
+    /**
+     * @static
+     * @readonly
+     * @description The default manager. Creates one on first access, so reading this is always safe.
+     */
+    static get instance(): GradumContextManager;
+    /**
+     * @static
+     * @description Every manager currently registered. Reading gives a copy, so mutating the result does
+     * not affect the registry; assign a new array to replace it.
+     */
+    static get allManagers(): GradumContextManager[];
+    static set allManagers(managers: GradumContextManager[]);
+    /**
+     * @protected
+     * @readonly
+     * @description The objects currently in focus.
+     */
+    protected readonly context: Set<object>;
+    /**
+     * @description The default for every function's `updateSelected` argument: whether adding and removing
+     * objects also sets their `gradum(object).selected`. Defaults to `true`.
+     */
+    updateSelected: boolean;
+    /**
+     * @description The default for `remove`'s `removeDescendants` argument: whether removing a node also removes
+     * every object in the context that is inside it. Defaults to `true`.
+     */
+    removeDescendants: boolean;
+    /**
+     * @constructor
+     * @description Create a context manager and register it in {@link GradumContextManager.allManagers}.
+     * The first one created becomes {@link GradumContextManager.instance}.
+     */
+    constructor();
+    /**
+     * @readonly
+     * @description The objects currently in focus, in the order they were added. A copy: mutating it does
+     * not change the context.
+     */
+    get objects(): object[];
+    /**
+     * @readonly
+     * @description How many objects are in focus.
+     */
+    get size(): number;
+    /**
+     * @function has
+     * @description Whether an object is in focus.
+     * @param {object} object - The object to check.
+     * @returns {boolean} `true` if it is in the context.
+     */
+    has(object: object): boolean;
+    /**
+     * @function set
+     * @description Make one object the whole context: every other object is removed, then this one is added.
+     * @param {object} object - The object to focus on.
+     * @param {boolean} [updateSelected=this.updateSelected] - Also deselect the removed objects and select this one.
+     * @returns {this} The manager, for chaining.
+     */
+    set(object: object, updateSelected?: boolean): this;
+    /**
+     * @function add
+     * @description Add an object to the context. Does nothing to the set if it is already there.
+     * @param {object} object - The object to add.
+     * @param {boolean} [updateSelected=this.updateSelected] - Also set `gradum(object).selected` to `true`.
+     * @returns {this} The manager, for chaining.
+     */
+    add(object: object, updateSelected?: boolean): this;
+    /**
+     * @function remove
+     * @description Remove an object from the context and, if asked, every object in the context that is inside
+     * it (when it is a node). Does nothing if it isn't there.
+     * @param {object} object - The object to remove.
+     * @param {boolean} [updateSelected=this.updateSelected] - Also set `gradum(...).selected` to `false` on
+     * each object removed.
+     * @param {boolean} [removeDescendants=this.removeDescendants] - Also remove the objects in the context that
+     * are inside it.
+     * @returns {this} The manager, for chaining.
+     */
+    remove(object: object, updateSelected?: boolean, removeDescendants?: boolean): this;
+    /**
+     * @function clear
+     * @description Remove every object from the context.
+     * @param {boolean} [updateSelected=this.updateSelected] - Also set `gradum(object).selected` to `false` on each.
+     * @returns {this} The manager, for chaining.
+     */
+    clear(updateSelected?: boolean): this;
+    /**
+     * @function apply
+     * @description Run a callback on every object in focus, in the order they were added. Iterates over a copy,
+     * so the callback may change the context.
+     * @param {(object: object, index: number) => void} callback - Called with each object and its index.
+     * @returns {this} The manager, for chaining.
+     */
+    apply(callback: (object: object, index: number) => void): this;
+    /**
+     * @function closest
+     * @description Find the closest ancestor (or self) matching a type, starting from each object in focus in
+     * turn, and return the first match. Same matching as `gradum(el).closest()`.
+     * @param {string | (new (...args: any[]) => Element)} type - Tag name, CSS selector, or element constructor.
+     * @returns {Element | null} The first match, or `null` if no object in focus has one.
+     */
+    closest<Tag extends ValidTag>(type: Tag): ValidElement<Tag> | null;
+    closest<Type extends Element>(type: new (...args: any[]) => Type): Type | null;
+    closest(type: string): Element | null;
+    /**
+     * @function closestAll
+     * @description Find the closest ancestor (or self) matching a type for every object in focus. Objects that
+     * share an ancestor yield it once.
+     * @param {string | (new (...args: any[]) => Element)} type - Tag name, CSS selector, or element constructor.
+     * @returns {Element[]} The distinct matches, in the order of the objects they were found from.
+     */
+    closestAll<Tag extends ValidTag>(type: Tag): ValidElement<Tag>[];
+    closestAll<Type extends Element>(type: new (...args: any[]) => Type): Type[];
+    closestAll(type: string): Element[];
+    /**
+     * @protected
+     * @function delete
+     * @description Remove one object from the set, without touching the objects inside it.
+     * @param {object} object - The object to remove.
+     * @param {boolean} updateSelected - Also set `gradum(object).selected` to `false`.
+     * @returns {boolean} Whether it was in the context.
+     */
+    protected delete(object: object, updateSelected: boolean): boolean;
+    /**
+     * @protected
+     * @function markSelected
+     * @description Set `gradum(...).selected` on an object, and, for a model, on every element attached to it.
+     * When deselecting, an element that is still in the context, directly or through its model, stays selected.
+     * @param {object} object - The object added or removed.
+     * @param {boolean} value - Whether it is now selected.
+     */
+    protected markSelected(object: object, value: boolean): void;
+    /**
+     * @protected
+     * @function isSelectedThroughContext
+     * @description Whether an object is in the context, directly or through the model it is attached to.
+     * @param {object} object - The object.
+     * @returns {boolean} `true` if it should stay selected.
+     */
+    protected isSelectedThroughContext(object: object): boolean;
+    /**
+     * @protected
+     * @function isInside
+     * @description Whether an object is a node strictly inside another, crossing shadow roots on the way up.
+     * @param {object} object - The possible descendant.
+     * @param {Node} ancestor - The possible ancestor.
+     * @returns {boolean} `true` if `ancestor` contains `object` and is not `object` itself.
+     */
+    protected isInside(object: object, ancestor: Node): boolean;
+}
 
 /**
  * @class GradumDragEvent
@@ -9694,7 +9981,18 @@ declare class GradumSelectElement<ValueType = string, SecondaryValueType = strin
      */
     get entries(): EntryType[];
     set entries(value: HTMLCollection | NodeList | EntryType[]);
-    values: ValueType[];
+    /**
+     * @description The values of the element's entries. Assigning a new list rebuilds the entries from it.
+     */
+    get values(): ValueType[];
+    set values(value: ValueType[]);
+    /**
+     * @private
+     * @description The values last assigned to {@link values}, so the entries can be rebuilt from them when
+     * {@link createEntry} arrives after them. Entries can't always be asked for their values: an entry that
+     * isn't on the page yet may not report its text.
+     */
+    private givenValues;
     accessor selectedEntries: EntryType[];
     accessor selectedEntry: EntryType;
     accessor selectedIndex: number;
@@ -9713,6 +10011,51 @@ declare class GradumSelectElement<ValueType = string, SecondaryValueType = strin
     accessor selectedSecondaryValues: SecondaryValueType[];
     accessor selectedSecondaryValue: SecondaryValueType;
     accessor stringSelectedValue: string;
+    /**
+     * @description Fired when an entry's selected state changes, with the new state, the entry and its index.
+     * Assigning a function adds it as a listener.
+     */
+    get onSelect(): Delegate<(b: boolean, entry: EntryType, index: number) => void>;
+    set onSelect(value: (b: boolean, entry: EntryType, index: number) => void);
+    /**
+     * @description Fired when an entry's enabled state changes, with the new state, the entry and its index.
+     * Assigning a function adds it as a listener.
+     */
+    get onEnabled(): Delegate<(b: boolean, entry: EntryType, index: number) => void>;
+    set onEnabled(value: (b: boolean, entry: EntryType, index: number) => void);
+    /**
+     * @description Fired when an entry is added, with the entry and its index. Assigning a function adds it as
+     * a listener.
+     */
+    get onEntryAdded(): Delegate<(entry: EntryType, index: number) => void>;
+    set onEntryAdded(value: (entry: EntryType, index: number) => void);
+    /**
+     * @description Fired when an entry is removed, with the entry. Assigning a function adds it as a listener.
+     */
+    get onEntryRemoved(): Delegate<(entry: EntryType) => void>;
+    set onEntryRemoved(value: (entry: EntryType) => void);
+    /**
+     * @description Fired when an entry is clicked, with the entry and the event. Assigning a function adds it
+     * as a listener.
+     */
+    get onEntryClicked(): Delegate<(entry: EntryType, e: Event) => void>;
+    set onEntryClicked(value: (entry: EntryType, e: Event) => void);
+    /**
+     * @description Reads the value carried by an entry.
+     */
+    get getValue(): (entry: EntryType) => ValueType;
+    set getValue(value: (entry: EntryType) => ValueType);
+    /**
+     * @description Reads the secondary value carried by an entry.
+     */
+    get getSecondaryValue(): (entry: EntryType) => SecondaryValueType;
+    set getSecondaryValue(value: (entry: EntryType) => SecondaryValueType);
+    /**
+     * @description Builds an entry for a value in `values`. Entries already built from values (when `values`
+     * was given first) are rebuilt with it, keeping the selection.
+     */
+    get createEntry(): (value: ValueType) => EntryType;
+    set createEntry(value: (value: ValueType) => EntryType);
     /**
      * @function initialize
      * @description Set the element up and select its initial entry.
@@ -12463,8 +12806,8 @@ type FontProperties = {
  */
 declare function loadLocalFont(font: FontProperties): void;
 
-export { $, AccessLevel, ActionMode, Anchor, AnchorPoint, ApplyDefaultsMergeProperties, BasicInputEvents, ClickMode, ClosestOrigin, Color, ContentSwitchMode, DefaultClickEventName, DefaultDragEventName, DefaultEventName, DefaultKeyEventName, DefaultMoveEventName, DefaultWheelEventName, Delegate, Direction, GradumBaseElement, GradumButton, GradumButtonPopup, GradumClickEventName, GradumConstrainer, GradumContentSwitch, GradumDragEvent, GradumDragEventName, GradumDrawer, GradumDropdown, GradumElement, GradumEmitter, GradumEvent, GradumEventManager, GradumEventName, GradumGrid, GradumHandler, GradumHeadlessElement, GradumIcon, GradumIconSwitch, GradumIconToggle, GradumInput, GradumInteractor, GradumKeyEvent, GradumKeyEventName, GradumLabelElement, GradumMap, GradumMarkingMenu, GradumModel, GradumMovable, GradumMoveEventName, GradumNestedMap, GradumNodeList, GradumNumericalInput, GradumObserver, GradumOperator, GradumPopup, GradumProxiedElement, GradumQueue, GradumRect, GradumRichElement, GradumSelect, GradumSelectElement, GradumSelectInputEvent, GradumSelectWheel, GradumSelector, GradumTool, GradumView, GradumWeakSet, GradumWheelEvent, GradumWheelEventName, GradumYModel, InOut, InputDevice, Listener, ListenerSet, MathMLNamespace, MathMLTags, NonPassiveEvents, OnOff, Open, Point, PopupFallbackMode, Propagation, Range, RegistryCategory, Reifect, Shown, Side, SideH, SideV, StatefulReifect, SvgNamespace, SvgTags, a, aabbCorners, addInYArray, addInYMap, addRegistryCategory, alphabeticalSorting, areEqual, areSimilar, attachListenersAndBehaviors, auto, behavior, blindElement, blobToUrl, button, cache, callOnce, callOncePerInstance, camelToKebabCase, canvas, checker, clearCache, clearCacheEntry, clearUrlParams, closestPointOnAabb, closestPointOnEdge, closestPointOnSegment, constrainer, createProxy, createYArray, createYDoc, createYMap, css, dataSignal, deepObserveAll, deepObserveAny, define, detachListenersAndBehaviors, disposeEffect, div, drawer, eachEqualToAny, effect, element, equalToAny, expose, fetchSvg, findRegistered, flexCol, flexColCenter, flexRow, flexRowCenter, form, formatHHMMSS, formatMMSS, formatMmSs, g, generateTagFunction, getAllRegistered, getConstructorChain, getDeclaringPrototype, getEventPosition, getFileExtension, getFirstDescriptorInChain, getFirstPrototypeInChainWith, getPrototypeChain, getRegisteredByCategories, getRegisteredElements, getRegisteredEntry, getRegisteredMvc, getSignal, getSuperDescriptor, getSuperMethod, getUrlParam, getVideoDuration, gr, gradum, gradumify, h1, h2, h3, h4, h5, h6, handler, hasPropertyInChain, hasSeparatingAxisForPolygons, hashBySize, hashString, img, initializeEffects, input, interactor, intersectSegments, isNull, isPointInConvexPolygon, isUndefined, isolatedModelSignal, jsonToYjs, kebabToCamelCase, linearInterpolation, link, listener, loadLocalFont, markDirty, markDirtyPath, mod, mutator, nestedModelSignal, observe, operator, p, parse, pointInsideRect, polygonsIntersect, projectPolygonOntoAxis, pushUrlParams, randomFromRange, randomId, randomString, reattachListenersAndBehaviors, removeFromYArray, replaceUrlParams, segmentIntersectsPolygon, setSignal, signal, solver, spacer, span, stringify, style, stylesheet, textToElement, textarea, tool, trackSignal, trim, untrack, urlToBlob, video };
-export type { ApplyDefaultsOptions, AutoOptions, BasicPropertyConfig, BlockStoreType, CacheOptions, ChildHandler, CloneElementOptions, ConstrainerAddCallbackProperties, ConstrainerCallbackProperties, ConstrainerChecker, ConstrainerMutator, ConstrainerMutatorProperties, ConstrainerSolver, Coordinate, DefaultEventNameEntry, DefaultEventNameKey, DefineOptions, ElementTagDefinition, ElementTagMap, EnabledGradumEventTypes, FeedforwardProperties, FlatKeyType, FlexRect, FontProperties, Gradum, GradumButtonPopupProperties, GradumConstrainerProperties, GradumContentSwitchProperties, GradumDragEventProperties, GradumDrawerProperties, GradumDropdownProperties, GradumElementDefaultInterface, GradumElementMvcInterface, GradumElementProperties, GradumElementPropertiesMap, GradumElementTagNameMap, GradumElementUiInterface, GradumEventManagerLockStateProperties, GradumEventManagerProperties, GradumEventManagerStateProperties, GradumEventNameEntry, GradumEventNameKey, GradumEventProperties, GradumHeadlessProperties, GradumIconProperties, GradumIconSwitchProperties, GradumIconToggleProperties, GradumInputProperties, GradumInteractorProperties, GradumKeyEventProperties, GradumLabelElementProperties, GradumMarkingMenuProperties, GradumModelProperties, GradumModelProxy, GradumNumericalInputProperties, GradumObserverProperties, GradumOperatorProperties, GradumPopupProperties, GradumProperties, GradumProxiedProperties, GradumRawEventProperties, GradumRectProperties, GradumRichElementProperties, GradumSelectElementProperties, GradumSelectInputEventProperties, GradumSelectProperties, GradumSelectWheelProperties, GradumSelectWheelStylingProperties, GradumToolProperties, GradumViewProperties, GradumWheelEventProperties, GradumifyOptions, HTMLElementMutableFields, HTMLElementNonFunctions, HTMLTag, HitResolver, KeyType, ListenerCallback, ListenerOptions, ListenerProperties, MakeConstrainerOptions, MakeToolOptions, MatchListenerProperties, MathMLTag, MvcBlockKeyType, MvcBlocksType, MvcFlatKeyType, MvcGenerationProperties, MvcProperties, NodeListSlot, NodeListType, PartialRecord, PreventDefaultOptions, PreventDefaultsSetting, PropertyConfig, RegistryEntry, ReifectAppliedOptions, ReifectEnabledObject, ReifectInterpolator, ReifectObjectData, ReifectOnSwitchCallback, SVGTag, SVGTagMap, ScopedKey, SetToolOptions, SignalBox, SignalEntry, StateInterpolator, StateSpecificProperty, StatefulReifectCoreProperties, StatefulReifectProperties, StatelessPropertyConfig, StatelessReifectCoreProperties, StatelessReifectProperties, StylesRoot, StylesType, ToolBehaviorCallback, ToolBehaviorOptions, ValidElement, ValidHTMLElement, ValidMathMLElement, ValidNode, ValidSVGElement, ValidTag, YDocumentProperties };
+export { $, AccessLevel, ActionMode, Anchor, AnchorPoint, ApplyDefaultsMergeProperties, BasicInputEvents, ClickMode, ClosestOrigin, Color, ContentSwitchMode, DefaultClickEventName, DefaultDragEventName, DefaultEventName, DefaultKeyEventName, DefaultMoveEventName, DefaultWheelEventName, Delegate, Direction, GradumBaseElement, GradumButton, GradumButtonPopup, GradumClickEventName, GradumConstrainer, GradumContentSwitch, GradumContextManager, GradumDragEvent, GradumDragEventName, GradumDrawer, GradumDropdown, GradumElement, GradumEmitter, GradumEvent, GradumEventManager, GradumEventName, GradumGrid, GradumHandler, GradumHeadlessElement, GradumIcon, GradumIconSwitch, GradumIconToggle, GradumInput, GradumInteractor, GradumKeyEvent, GradumKeyEventName, GradumLabelElement, GradumMap, GradumMarkingMenu, GradumModel, GradumMovable, GradumMoveEventName, GradumNestedMap, GradumNodeList, GradumNumericalInput, GradumObserver, GradumOperator, GradumPopup, GradumProxiedElement, GradumQueue, GradumRect, GradumRichElement, GradumSelect, GradumSelectElement, GradumSelectInputEvent, GradumSelectWheel, GradumSelector, GradumTool, GradumView, GradumWeakSet, GradumWheelEvent, GradumWheelEventName, GradumYModel, InOut, InputDevice, Listener, ListenerSet, MathMLNamespace, MathMLTags, NonPassiveEvents, OnOff, Open, Point, PopupFallbackMode, Propagation, Range, RegistryCategory, Reifect, Shown, Side, SideH, SideV, StatefulReifect, SvgNamespace, SvgTags, a, aabbCorners, addInYArray, addInYMap, addRegistryCategory, alphabeticalSorting, areEqual, areSimilar, attachListenersAndBehaviors, auto, behavior, blindElement, blobToUrl, button, cache, callOnce, callOncePerInstance, camelToKebabCase, canvas, checker, clearCache, clearCacheEntry, clearUrlParams, closestPointOnAabb, closestPointOnEdge, closestPointOnSegment, constrainer, createProxy, createYArray, createYDoc, createYMap, css, dataSignal, deepObserveAll, deepObserveAny, define, detachListenersAndBehaviors, disposeEffect, div, drawer, eachEqualToAny, effect, element, equalToAny, expose, fetchSvg, findRegistered, flexCol, flexColCenter, flexRow, flexRowCenter, form, formatHHMMSS, formatMMSS, formatMmSs, g, generateTagFunction, getAllRegistered, getConstructorChain, getDeclaringPrototype, getEventPosition, getFileExtension, getFirstDescriptorInChain, getFirstPrototypeInChainWith, getPrototypeChain, getRegisteredByCategories, getRegisteredElements, getRegisteredEntry, getRegisteredMvc, getSignal, getSuperDescriptor, getSuperMethod, getUrlParam, getVideoDuration, gr, gradum, gradumify, h1, h2, h3, h4, h5, h6, handler, hasPropertyInChain, hasSeparatingAxisForPolygons, hashBySize, hashString, img, initializeEffects, input, interactor, intersectSegments, isNull, isPointInConvexPolygon, isUndefined, isolatedModelSignal, jsonToYjs, kebabToCamelCase, linearInterpolation, link, listener, loadLocalFont, markDirty, markDirtyPath, mod, mutator, nestedModelSignal, observe, operator, p, parse, pointInsideRect, polygonsIntersect, projectPolygonOntoAxis, pushUrlParams, randomFromRange, randomId, randomString, reattachListenersAndBehaviors, removeFromYArray, replaceUrlParams, segmentIntersectsPolygon, setSignal, signal, solver, spacer, span, stringify, style, stylesheet, textToElement, textarea, tool, trackSignal, trim, untrack, urlToBlob, video };
+export type { ApplyDefaultsOptions, AutoOptions, BasicPropertyConfig, BlockStoreType, CacheOptions, ChildHandler, CloneElementOptions, ConstrainerAddCallbackProperties, ConstrainerCallbackProperties, ConstrainerChecker, ConstrainerMutator, ConstrainerMutatorProperties, ConstrainerSolver, Coordinate, DefaultEventNameEntry, DefaultEventNameKey, DefineOptions, ElementTagDefinition, ElementTagMap, EnabledGradumEventTypes, FeedforwardProperties, FlatKeyType, FlexRect, FontProperties, Gradum, GradumButtonPopupProperties, GradumConstrainerProperties, GradumContentSwitchProperties, GradumDragEventProperties, GradumDrawerProperties, GradumDropdownProperties, GradumElementDefaultInterface, GradumElementMvcInterface, GradumElementProperties, GradumElementPropertiesMap, GradumElementTagNameMap, GradumElementUiInterface, GradumEventManagerLockStateProperties, GradumEventManagerProperties, GradumEventManagerStateProperties, GradumEventNameEntry, GradumEventNameKey, GradumEventProperties, GradumHeadlessProperties, GradumIconProperties, GradumIconSwitchProperties, GradumIconToggleProperties, GradumInputProperties, GradumInteractorProperties, GradumKeyEventProperties, GradumLabelElementProperties, GradumMarkingMenuProperties, GradumModelProperties, GradumModelProxy, GradumNestedModelOptions, GradumNumericalInputProperties, GradumObserverProperties, GradumOperatorProperties, GradumPopupProperties, GradumProperties, GradumProxiedProperties, GradumRawEventProperties, GradumRectProperties, GradumRichElementProperties, GradumSelectElementProperties, GradumSelectInputEventProperties, GradumSelectProperties, GradumSelectWheelProperties, GradumSelectWheelStylingProperties, GradumToolProperties, GradumViewProperties, GradumWheelEventProperties, GradumifyOptions, HTMLElementMutableFields, HTMLElementNonFunctions, HTMLTag, HitResolver, KeyType, ListenerCallback, ListenerOptions, ListenerProperties, MakeConstrainerOptions, MakeToolOptions, MatchListenerProperties, MathMLTag, MvcBlockKeyType, MvcBlocksType, MvcFlatKeyType, MvcGenerationProperties, MvcProperties, NodeListSlot, NodeListType, PartialRecord, PreventDefaultOptions, PreventDefaultsSetting, PropertyConfig, RegistryEntry, ReifectAppliedOptions, ReifectEnabledObject, ReifectInterpolator, ReifectObjectData, ReifectOnSwitchCallback, SVGTag, SVGTagMap, ScopedKey, SetToolOptions, SignalBox, SignalEntry, StateInterpolator, StateSpecificProperty, StatefulReifectCoreProperties, StatefulReifectProperties, StatelessPropertyConfig, StatelessReifectCoreProperties, StatelessReifectProperties, StylesRoot, StylesType, ToolBehaviorCallback, ToolBehaviorOptions, ValidElement, ValidHTMLElement, ValidMathMLElement, ValidNode, ValidSVGElement, ValidTag, YDocumentProperties };
 
 // Flattened from relative module augmentations
 interface GradumSelector {

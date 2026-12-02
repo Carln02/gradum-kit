@@ -11,6 +11,7 @@ import {auto} from "../../../decorators/auto/auto";
 import {Reifect} from "../../wrappers/reifect/reifect";
 import {gradum} from "../../../gradumFunctions/gradumFunctions";
 import {StatelessReifectProperties} from "../../wrappers/reifect/reifect.types";
+import {Delegate} from "../../datatypes/delegate/delegate";
 
 /**
  * @class GradumSelectElement
@@ -68,7 +69,25 @@ class GradumSelectElement<
         this.select.entries = value;
     }
 
-    @expose("select") public values: ValueType[];
+    /**
+     * @description The values of the element's entries. Assigning a new list rebuilds the entries from it.
+     */
+    public get values(): ValueType[] {
+        return this.select.values;
+    }
+
+    public set values(value: ValueType[]) {
+        this.givenValues = value;
+        this.select.values = value;
+    }
+
+    /**
+     * @private
+     * @description The values last assigned to {@link values}, so the entries can be rebuilt from them when
+     * {@link createEntry} arrives after them. Entries can't always be asked for their values: an entry that
+     * isn't on the page yet may not report its text.
+     */
+    private givenValues: ValueType[];
 
     @expose("select") public accessor selectedEntries: EntryType[];
     @expose("select", false) public accessor selectedEntry: EntryType;
@@ -96,6 +115,107 @@ class GradumSelectElement<
     @expose("select", false) public accessor selectedSecondaryValue: SecondaryValueType;
 
     @expose("select", false) public accessor stringSelectedValue: string;
+
+    //The select's callbacks and entry functions, forwarded so they can be given to the element (at creation or
+    //later) like any other select property. Without these, `create({onSelect})` stored the callback on the
+    //element and the select never saw it.
+
+    /**
+     * @description Fired when an entry's selected state changes, with the new state, the entry and its index.
+     * Assigning a function adds it as a listener.
+     */
+    public get onSelect(): Delegate<(b: boolean, entry: EntryType, index: number) => void> {
+        return this.select.onSelect;
+    }
+
+    public set onSelect(value: (b: boolean, entry: EntryType, index: number) => void) {
+        this.select.onSelect = value;
+    }
+
+    /**
+     * @description Fired when an entry's enabled state changes, with the new state, the entry and its index.
+     * Assigning a function adds it as a listener.
+     */
+    public get onEnabled(): Delegate<(b: boolean, entry: EntryType, index: number) => void> {
+        return this.select.onEnabled;
+    }
+
+    public set onEnabled(value: (b: boolean, entry: EntryType, index: number) => void) {
+        this.select.onEnabled = value;
+    }
+
+    /**
+     * @description Fired when an entry is added, with the entry and its index. Assigning a function adds it as
+     * a listener.
+     */
+    public get onEntryAdded(): Delegate<(entry: EntryType, index: number) => void> {
+        return this.select.onEntryAdded;
+    }
+
+    public set onEntryAdded(value: (entry: EntryType, index: number) => void) {
+        this.select.onEntryAdded = value;
+    }
+
+    /**
+     * @description Fired when an entry is removed, with the entry. Assigning a function adds it as a listener.
+     */
+    public get onEntryRemoved(): Delegate<(entry: EntryType) => void> {
+        return this.select.onEntryRemoved;
+    }
+
+    public set onEntryRemoved(value: (entry: EntryType) => void) {
+        this.select.onEntryRemoved = value;
+    }
+
+    /**
+     * @description Fired when an entry is clicked, with the entry and the event. Assigning a function adds it
+     * as a listener.
+     */
+    public get onEntryClicked(): Delegate<(entry: EntryType, e: Event) => void> {
+        return this.select.onEntryClicked;
+    }
+
+    public set onEntryClicked(value: (entry: EntryType, e: Event) => void) {
+        this.select.onEntryClicked = value;
+    }
+
+    /**
+     * @description Reads the value carried by an entry.
+     */
+    public get getValue(): (entry: EntryType) => ValueType {
+        return this.select.getValue;
+    }
+
+    public set getValue(value: (entry: EntryType) => ValueType) {
+        this.select.getValue = value;
+    }
+
+    /**
+     * @description Reads the secondary value carried by an entry.
+     */
+    public get getSecondaryValue(): (entry: EntryType) => SecondaryValueType {
+        return this.select.getSecondaryValue;
+    }
+
+    public set getSecondaryValue(value: (entry: EntryType) => SecondaryValueType) {
+        this.select.getSecondaryValue = value;
+    }
+
+    /**
+     * @description Builds an entry for a value in `values`. Entries already built from values (when `values`
+     * was given first) are rebuilt with it, keeping the selection.
+     */
+    public get createEntry(): (value: ValueType) => EntryType {
+        return this.select.createEntry;
+    }
+
+    public set createEntry(value: (value: ValueType) => EntryType) {
+        this.select.createEntry = value;
+        if (!value || !this.givenValues || this.select.entries.length === 0) return;
+        const selected = this.select.selectedIndices;
+        this.select.values = this.givenValues;
+        this.select.selectedEntries = selected.map(index => this.select.entries[index]).filter(entry => !!entry);
+    }
 
     /**
      * @function initialize

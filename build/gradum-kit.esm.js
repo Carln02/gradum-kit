@@ -176,6 +176,16 @@
  */
 
 /**
+ * @typedef {Object} GradumNestedModelOptions
+ * @group MVC
+ * @category Model
+ *
+ * @description Options for {@link GradumModel.setNested}.
+ * @property {boolean} [isolated=false] - Leave the parent model's data untouched: the provided model's data
+ * is not stored in it. Use it when that data already lives elsewhere (a Y.js type can only have one parent).
+ */
+
+/**
  * @typedef {Object} SignalEntry
  * @group Decorators
  * @category Signal
@@ -3976,6 +3986,14 @@ function resolveDataModel(target) {
     return target.model;
 }
 /**
+ * @internal
+ * @description Whether a value is a {@link GradumModel} (checked by shape, as the model module imports this one).
+ */
+function isModel(value) {
+    return !!value && typeof value === "object" && typeof value.setNested === "function"
+        && typeof value.nest === "function";
+}
+/**
  * @decorator
  * @function nestedModelSignal
  * @group Decorators
@@ -3983,7 +4001,9 @@ function resolveDataModel(target) {
  *
  * @description Stage-3 decorator that exposes a nested collection as a {@link GradumModel} rather than as
  * raw data. Reading the property gives back the nested model, so you can attach a {@link GradumObserver}
- * to it; assigning replaces the data it wraps. Use it when you need to observe a collection — reach for
+ * to it; assigning data replaces the data it wraps. Assigning a {@link GradumModel} instance instead makes
+ * that instance the nested model (see {@link GradumModel.setNested}), so a model shared with other elements
+ * can live inside this one. Use it when you need to observe a collection or share a model — reach for
  * `@dataSignal` when the raw value is enough.
  * @param {...string[]} keys - The key path navigating to the nested model.
  *
@@ -4010,7 +4030,11 @@ function nestedModelSignal(...keys) {
         return signalUtils.signalDecorator(value, context, function () {
             return this.nest?.(...resolvedKeys);
         }, function (value) {
-            this.set?.(value, ...resolvedKeys);
+            //Assigning a model makes it the nested model itself; assigning anything else sets its data.
+            if (isModel(value))
+                this.setNested?.(value, ...resolvedKeys);
+            else
+                this.set?.(value, ...resolvedKeys);
         });
     };
 }
@@ -4031,11 +4055,13 @@ function nestedModelSignal(...keys) {
  *
  * - Getter returns the nested model instance via `this.nest(...keys)`.
  * - Setter assigns directly to `nestedModel.data = value`, leaving the parent's data untouched.
+ * - Assigning a {@link GradumModel} instance makes that instance the nested model, isolated (see
+ *   {@link GradumModel.setNested}), so a model shared with other elements can live inside this one.
  *
- * **Limitation:** `@dataSignal("myField", "subKey")` will **not** work for a field backed by
- * `@isolatedModelSignal`, because `GradumModel.get()` reads through the parent's data container
- * rather than routing through registered nested models. Access sub-keys directly through the
- * nested model instead: `(this.myField as MyNestedModel).subKey`.
+ * **Limitation:** when the field is given data rather than a model instance, `@dataSignal("myField", "subKey")`
+ * will **not** work for it, because `GradumModel.get()` reads through the parent's data container. Access
+ * sub-keys through the nested model instead: `(this.myField as MyNestedModel).subKey`. A provided model
+ * instance has no such limitation: `get()` reads through it.
  * @param {...string[]} keys - The key path identifying the nested model slot. Defaults to the
  * decorated property name if omitted.
  *
@@ -4064,6 +4090,8 @@ function isolatedModelSignal(...keys) {
         return signalUtils.signalDecorator(value, context, function () {
             return this.nest?.(...resolvedKeys);
         }, function (value) {
+            if (isModel(value))
+                return this.setNested?.(value, ...resolvedKeys, { isolated: true });
             const model = this.nest?.(...resolvedKeys);
             if (model)
                 model.data = value;
@@ -5604,6 +5632,26 @@ let GradumModel = (() => {
         nestedModels = new Map();
         /**
          * @protected
+         * @readonly
+         * @description The nested models that were provided through {@link GradumModel.setNested} rather than
+         * created by this model, with whether each is isolated. This model links to them but never clears them,
+         * since other models or elements may be using them.
+         */
+        providedNestedModels = new Map();
+        /**
+         * @private
+         * @readonly
+         * @description For each nested model, the function that removes the listeners linking it to this model.
+         */
+        nestedLinks = new Map();
+        /**
+         * @private
+         * @description The key of a provided nested model whose data this model is currently replacing, so the
+         * change it reports back is not announced twice.
+         */
+        writingNestedKey;
+        /**
+         * @protected
          * @description Listeners relaying changes from nested models up to this one.
          */
         nestedListeners = new Set();
@@ -5686,9 +5734,11 @@ let GradumModel = (() => {
                 const key = keys[i];
                 if (nested && i === keys.length - 1)
                     trackSignal(nested?.signals.get(key));
-                else
-                    nested = nested?.nestedModels.get(key);
-                current = this.getAction(current, key);
+                const child = nested?.nestedModels.get(key);
+                //An isolated nested model's data isn't stored in its parent's data, so read it from the model.
+                current = child && nested.providedNestedModels.get(key)?.isolated
+                    ? child.data : this.getAction(current, key);
+                nested = child;
             }
             return current;
         }
@@ -5813,6 +5863,19 @@ let GradumModel = (() => {
                     return false;
                 model.data = value;
                 return true;
+            }
+            //A provided nested model owns its data: write through it, and its link updates this model's data.
+            if (model?.providedNestedModels.has(key)) {
+                const nested = model.getNested(key);
+                const previous = nested.data;
+                model.writingNestedKey = key;
+                try {
+                    nested.data = value;
+                }
+                finally {
+                    model.writingNestedKey = undefined;
+                }
+                return nested.data !== previous;
             }
             if (model) {
                 const nested = model.getNested(key);
@@ -6032,6 +6095,13 @@ let GradumModel = (() => {
          * @param {KeyType} key - The key to remove.
          */
         internalDelete(model, data, key) {
+            //A provided nested model is only unlinked, never cleared: others may be using it.
+            const provided = model?.providedNestedModels.get(key);
+            if (provided) {
+                model.removeNested(key);
+                if (provided.isolated)
+                    return;
+            }
             if (!data || !this.hasAction(data, key))
                 return;
             if (model) {
@@ -6194,6 +6264,8 @@ let GradumModel = (() => {
         diffAction(oldData, newData) {
             this._data = newData;
             for (const [key, child] of this.nestedModels) {
+                if (this.syncProvidedNested(key))
+                    continue;
                 const newVal = this.getAction(newData, key);
                 if (child.data !== newVal)
                     child.data = newVal;
@@ -6263,6 +6335,8 @@ let GradumModel = (() => {
                 return;
             this.isInitialized = true;
             for (const [key, child] of this.nestedModels) {
+                if (this.syncProvidedNested(key))
+                    continue;
                 const newData = this.get(key);
                 if (child.data !== newData)
                     child.data = newData;
@@ -6282,9 +6356,16 @@ let GradumModel = (() => {
         clear(clearData = true) {
             if (clearData)
                 this._data = undefined;
-            this.nestedModels.forEach(nested => nested.clear(clearData));
-            if (clearData)
+            this.nestedModels.forEach((nested, key) => {
+                if (!this.providedNestedModels.has(key))
+                    nested.clear(clearData);
+            });
+            if (clearData) {
+                this.nestedLinks.forEach(unlink => unlink());
+                this.nestedLinks.clear();
                 this.nestedModels.clear();
+                this.providedNestedModels.clear();
+            }
             this.signals.clear();
             if (clearData)
                 this.nestedListeners.clear();
@@ -6671,21 +6752,145 @@ let GradumModel = (() => {
             if (model.nestedModels.has(key))
                 return model.nestedModels.get(key);
             const child = this.modelConstructor.create({ ...properties, data: model.get(key), initialize: this.isInitialized });
-            model.onKeyChanged.add((value, changedKey) => {
-                if (changedKey !== key)
-                    return;
-                if (child.data !== value)
-                    child.data = value;
-            });
-            child.onKeyChanged.add((_value, ...keys) => {
-                if (!model.enabledCallbacks || !model.bubbleChanges)
-                    return;
-                model.keyChanged(keys, model.get(key));
-            });
             model.nestedModels.set(key, child);
+            model.linkNested(key, child);
             return child;
         }
         ;
+        /**
+         * @function setNested
+         * @description Use a model you already have as the nested model at a key path, instead of one this model
+         * creates. Reading the path (`nest(...)`, `getNested(...)`, a `@nestedModelSignal` field) then gives back
+         * that same instance, so everything holding it (other models, elements, views) shares its signals and
+         * hears its changes in real time.
+         *
+         * By default the provided model's data is also stored in this model's data at that key, and kept there
+         * when the provided model's data is replaced. Pass `{isolated: true}` to leave this model's data alone,
+         * e.g. when the data is a Y.js type that already lives elsewhere in the document (a Y.js type can only
+         * have one parent). Either way, `get(...)` at that path reads through the provided model.
+         *
+         * This model never clears a provided model; removing the key or clearing this model only unlinks it.
+         * Pass `undefined` to unlink the model at that key.
+         * @param {GradumModel | undefined} model - The model to nest, or `undefined` to remove the current one.
+         * @param {...[...KeyType[], GradumNestedModelOptions?]} keysAndOptions - The key path, optionally followed by
+         * `{isolated}`.
+         * @returns {this} This model, for chaining.
+         *
+         * @example
+         * ```ts
+         * const note = NoteModel.create({data: {title: "Groceries"}, initialize: true});
+         * const editor = NoteEditorModel.create({data: {draft: ""}, initialize: true});
+         * editor.setNested(note, "note");
+         * editor.nest("note") === note;              // true
+         * editor.set("Shopping", "note", "title");   // every element using `note` updates
+         * ```
+         */
+        setNested(model, ...keysAndOptions) {
+            const last = keysAndOptions[keysAndOptions.length - 1];
+            const options = last && typeof last === "object" ? keysAndOptions.pop() : {};
+            const keys = keysAndOptions;
+            if (keys.length === 0)
+                return this;
+            const parent = keys.length > 1 ? this.nest(...keys.slice(0, -1)) : this;
+            parent.provideNested(keys[keys.length - 1], model, !!options.isolated);
+            return this;
+        }
+        /**
+         * @function removeNested
+         * @description Unlink the nested model at a key, whether this model created it or it was provided. A provided
+         * model is left as it is; this model's data at that key is not changed. Reading the key again with
+         * `nest(...)` creates a new nested model over that data.
+         * @param {DataKeyType} key - The key of the nested model.
+         * @returns {this} This model, for chaining.
+         */
+        removeNested(key) {
+            this.nestedLinks.get(key)?.();
+            this.nestedLinks.delete(key);
+            this.nestedModels.delete(key);
+            this.providedNestedModels.delete(key);
+            return this;
+        }
+        /**
+         * @protected
+         * @function provideNested
+         * @description Install a provided model as the nested model at one key of this model.
+         * @param {DataKeyType} key - The key.
+         * @param {GradumModel | undefined} model - The model, or `undefined` to remove the current one.
+         * @param {boolean} isolated - Whether to leave this model's data untouched.
+         */
+        provideNested(key, model, isolated) {
+            const current = this.providedNestedModels.get(key);
+            if (this.nestedModels.get(key) === model && current?.isolated === isolated)
+                return;
+            this.removeNested(key);
+            if (model) {
+                this.nestedModels.set(key, model);
+                this.providedNestedModels.set(key, { isolated });
+                this.linkNested(key, model);
+                this.syncProvidedNested(key);
+            }
+            this.keyChanged([key]);
+        }
+        /**
+         * @private
+         * @function syncProvidedNested
+         * @description If the nested model at a key was provided and isn't isolated, make sure this model's data
+         * at that key is the provided model's data.
+         * @param {DataKeyType} key - The key.
+         * @returns {boolean} Whether the key holds a provided model (which this model must not re-point).
+         */
+        syncProvidedNested(key) {
+            const provided = this.providedNestedModels.get(key);
+            if (!provided)
+                return false;
+            if (provided.isolated || !this.data || typeof this.data !== "object")
+                return true;
+            const data = this.nestedModels.get(key).data;
+            if (this.getAction(this.data, key) !== data)
+                this.setAction(this.data, data, key);
+            return true;
+        }
+        /**
+         * @private
+         * @function linkNested
+         * @description Connect a nested model to this one, and record how to disconnect it.
+         *
+         * A model this one created follows this model's data at the key. A provided model works the other way
+         * around: it owns its data, and this model follows it, so replacing that data from anywhere is reflected
+         * here. Changes inside either kind are relayed up when {@link GradumModel.bubbleChanges} is on.
+         * @param {DataKeyType} key - The key.
+         * @param {GradumModel} child - The nested model.
+         */
+        linkNested(key, child) {
+            const unlinks = [];
+            if (this.providedNestedModels.has(key)) {
+                const followChild = () => {
+                    this.syncProvidedNested(key);
+                    if (this.writingNestedKey !== key)
+                        this.keyChanged([key]);
+                };
+                child.onDataChanged.add(followChild);
+                unlinks.push(() => child.onDataChanged.remove(followChild));
+            }
+            else {
+                const followParent = (value, changedKey) => {
+                    if (changedKey !== key)
+                        return;
+                    if (child.data !== value)
+                        child.data = value;
+                };
+                this.onKeyChanged.add(followParent);
+                unlinks.push(() => this.onKeyChanged.remove(followParent));
+            }
+            const bubble = (_value, ...keys) => {
+                if (!this.enabledCallbacks || !this.bubbleChanges)
+                    return;
+                this.keyChanged(keys, this.get(key));
+            };
+            child.onKeyChanged.add(bubble);
+            unlinks.push(() => child.onKeyChanged.remove(bubble));
+            this.nestedLinks.set(key, () => unlinks.forEach(unlink => unlink()));
+        }
     };
 })();
 addRegistryCategory(GradumModel);
@@ -17336,6 +17541,260 @@ function spacer(properties) {
     return el;
 }
 
+/**
+ * @class GradumContextManager
+ * @group Event Handling
+ * @category GradumContextManager
+ *
+ * @description The objects the user is currently focused on — a selection, made into an object. Tools,
+ * operators and shortcuts can read it to know what to act on, and change it to move the focus.
+ *
+ * Every change takes an optional `updateSelected` flag, defaulting to {@link GradumContextManager.updateSelected}.
+ * When set, `gradum(object).selected` follows membership: `true` for objects added, `false` for objects removed.
+ *
+ * The context can hold a {@link GradumModel} instead of an element, meaning "this object, wherever it is shown".
+ * Its `selected` state then applies to every element the model is attached to (`model.attachedElements`, read
+ * at the time of the change), so all representations of one object are selected together.
+ *
+ * Removing a node also removes every node in the context that is inside it (unless
+ * {@link GradumContextManager.removeDescendants} or `remove`'s argument turns that off), so the context doesn't
+ * hold an object whose container has just left it.
+ *
+ * Most applications need only one, reached through {@link GradumContextManager.instance}.
+ */
+class GradumContextManager {
+    /**
+     * @protected
+     * @static
+     * @description Every manager that has been created, in creation order.
+     */
+    static managers = [];
+    /**
+     * @static
+     * @readonly
+     * @description The default manager. Creates one on first access, so reading this is always safe.
+     */
+    static get instance() {
+        if (GradumContextManager.managers.length == 0)
+            new GradumContextManager();
+        return GradumContextManager.managers[0];
+    }
+    /**
+     * @static
+     * @description Every manager currently registered. Reading gives a copy, so mutating the result does
+     * not affect the registry; assign a new array to replace it.
+     */
+    static get allManagers() {
+        return [...this.managers];
+    }
+    static set allManagers(managers) {
+        this.managers = managers;
+    }
+    /**
+     * @protected
+     * @readonly
+     * @description The objects currently in focus.
+     */
+    context = new Set();
+    /**
+     * @description The default for every function's `updateSelected` argument: whether adding and removing
+     * objects also sets their `gradum(object).selected`. Defaults to `true`.
+     */
+    updateSelected = true;
+    /**
+     * @description The default for `remove`'s `removeDescendants` argument: whether removing a node also removes
+     * every object in the context that is inside it. Defaults to `true`.
+     */
+    removeDescendants = true;
+    /**
+     * @constructor
+     * @description Create a context manager and register it in {@link GradumContextManager.allManagers}.
+     * The first one created becomes {@link GradumContextManager.instance}.
+     */
+    constructor() {
+        GradumContextManager.managers.push(this);
+    }
+    /**
+     * @readonly
+     * @description The objects currently in focus, in the order they were added. A copy: mutating it does
+     * not change the context.
+     */
+    get objects() {
+        return Array.from(this.context);
+    }
+    /**
+     * @readonly
+     * @description How many objects are in focus.
+     */
+    get size() {
+        return this.context.size;
+    }
+    /**
+     * @function has
+     * @description Whether an object is in focus.
+     * @param {object} object - The object to check.
+     * @returns {boolean} `true` if it is in the context.
+     */
+    has(object) {
+        return this.context.has(object);
+    }
+    /**
+     * @function set
+     * @description Make one object the whole context: every other object is removed, then this one is added.
+     * @param {object} object - The object to focus on.
+     * @param {boolean} [updateSelected=this.updateSelected] - Also deselect the removed objects and select this one.
+     * @returns {this} The manager, for chaining.
+     */
+    set(object, updateSelected = this.updateSelected) {
+        //Every other object goes anyway, so there is nothing to cascade, and the one kept is never caught
+        //up in its ancestor's removal (which would deselect it only to select it again).
+        for (const entry of this.objects) {
+            if (entry !== object)
+                this.delete(entry, updateSelected);
+        }
+        return this.add(object, updateSelected);
+    }
+    /**
+     * @function add
+     * @description Add an object to the context. Does nothing to the set if it is already there.
+     * @param {object} object - The object to add.
+     * @param {boolean} [updateSelected=this.updateSelected] - Also set `gradum(object).selected` to `true`.
+     * @returns {this} The manager, for chaining.
+     */
+    add(object, updateSelected = this.updateSelected) {
+        if (!object)
+            return this;
+        this.context.add(object);
+        if (updateSelected)
+            this.markSelected(object, true);
+        return this;
+    }
+    /**
+     * @function remove
+     * @description Remove an object from the context and, if asked, every object in the context that is inside
+     * it (when it is a node). Does nothing if it isn't there.
+     * @param {object} object - The object to remove.
+     * @param {boolean} [updateSelected=this.updateSelected] - Also set `gradum(...).selected` to `false` on
+     * each object removed.
+     * @param {boolean} [removeDescendants=this.removeDescendants] - Also remove the objects in the context that
+     * are inside it.
+     * @returns {this} The manager, for chaining.
+     */
+    remove(object, updateSelected = this.updateSelected, removeDescendants = this.removeDescendants) {
+        if (!this.delete(object, updateSelected))
+            return this;
+        if (!removeDescendants || !(object instanceof Node))
+            return this;
+        for (const entry of this.objects) {
+            if (this.isInside(entry, object))
+                this.delete(entry, updateSelected);
+        }
+        return this;
+    }
+    /**
+     * @function clear
+     * @description Remove every object from the context.
+     * @param {boolean} [updateSelected=this.updateSelected] - Also set `gradum(object).selected` to `false` on each.
+     * @returns {this} The manager, for chaining.
+     */
+    clear(updateSelected = this.updateSelected) {
+        for (const object of this.objects)
+            this.delete(object, updateSelected);
+        return this;
+    }
+    /**
+     * @function apply
+     * @description Run a callback on every object in focus, in the order they were added. Iterates over a copy,
+     * so the callback may change the context.
+     * @param {(object: object, index: number) => void} callback - Called with each object and its index.
+     * @returns {this} The manager, for chaining.
+     */
+    apply(callback) {
+        this.objects.forEach((object, index) => callback(object, index));
+        return this;
+    }
+    closest(type) {
+        for (const object of this.objects) {
+            const match = gradum(object).closest(type);
+            if (match)
+                return match;
+        }
+        return null;
+    }
+    closestAll(type) {
+        const matches = new Set();
+        for (const object of this.objects) {
+            const match = gradum(object).closest(type);
+            if (match)
+                matches.add(match);
+        }
+        return Array.from(matches);
+    }
+    /**
+     * @protected
+     * @function delete
+     * @description Remove one object from the set, without touching the objects inside it.
+     * @param {object} object - The object to remove.
+     * @param {boolean} updateSelected - Also set `gradum(object).selected` to `false`.
+     * @returns {boolean} Whether it was in the context.
+     */
+    delete(object, updateSelected) {
+        if (!this.context.delete(object))
+            return false;
+        if (updateSelected)
+            this.markSelected(object, false);
+        return true;
+    }
+    /**
+     * @protected
+     * @function markSelected
+     * @description Set `gradum(...).selected` on an object, and, for a model, on every element attached to it.
+     * When deselecting, an element that is still in the context, directly or through its model, stays selected.
+     * @param {object} object - The object added or removed.
+     * @param {boolean} value - Whether it is now selected.
+     */
+    markSelected(object, value) {
+        gradum(object).selected = value || this.isSelectedThroughContext(object);
+        if (!(object instanceof GradumModel))
+            return;
+        for (const element of object.attachedElements) {
+            gradum(element).selected = value || this.isSelectedThroughContext(element);
+        }
+    }
+    /**
+     * @protected
+     * @function isSelectedThroughContext
+     * @description Whether an object is in the context, directly or through the model it is attached to.
+     * @param {object} object - The object.
+     * @returns {boolean} `true` if it should stay selected.
+     */
+    isSelectedThroughContext(object) {
+        if (this.context.has(object))
+            return true;
+        const model = gradum(object).model;
+        return !!model && this.context.has(model);
+    }
+    /**
+     * @protected
+     * @function isInside
+     * @description Whether an object is a node strictly inside another, crossing shadow roots on the way up.
+     * @param {object} object - The possible descendant.
+     * @param {Node} ancestor - The possible ancestor.
+     * @returns {boolean} `true` if `ancestor` contains `object` and is not `object` itself.
+     */
+    isInside(object, ancestor) {
+        if (!(object instanceof Node) || object === ancestor)
+            return false;
+        let node = object;
+        while (node) {
+            node = node.parentNode ?? (node instanceof ShadowRoot ? node.host : null);
+            if (node === ancestor)
+                return true;
+        }
+        return false;
+    }
+}
+
 function styleInject(css, ref) {
   if ( ref === void 0 ) ref = {};
   var insertAt = ref.insertAt;
@@ -19977,9 +20436,6 @@ define(GradumSelect);
 let GradumSelectElement = (() => {
     let _classSuper = GradumElement;
     let _instanceExtraInitializers = [];
-    let _values_decorators;
-    let _values_initializers = [];
-    let _values_extraInitializers = [];
     let _selectedEntries_decorators;
     let _selectedEntries_initializers = [];
     let _selectedEntries_extraInitializers = [];
@@ -20038,7 +20494,6 @@ let GradumSelectElement = (() => {
     return class GradumSelectElement extends _classSuper {
         static {
             const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
-            _values_decorators = [expose("select")];
             _selectedEntries_decorators = [expose("select")];
             _selectedEntry_decorators = [expose("select", false)];
             _selectedIndex_decorators = [expose("select")];
@@ -20083,7 +20538,6 @@ let GradumSelectElement = (() => {
             __esDecorate(this, null, _selectedSecondaryValue_decorators, { kind: "accessor", name: "selectedSecondaryValue", static: false, private: false, access: { has: obj => "selectedSecondaryValue" in obj, get: obj => obj.selectedSecondaryValue, set: (obj, value) => { obj.selectedSecondaryValue = value; } }, metadata: _metadata }, _selectedSecondaryValue_initializers, _selectedSecondaryValue_extraInitializers);
             __esDecorate(this, null, _stringSelectedValue_decorators, { kind: "accessor", name: "stringSelectedValue", static: false, private: false, access: { has: obj => "stringSelectedValue" in obj, get: obj => obj.stringSelectedValue, set: (obj, value) => { obj.stringSelectedValue = value; } }, metadata: _metadata }, _stringSelectedValue_initializers, _stringSelectedValue_extraInitializers);
             __esDecorate(this, null, _set_transitionReifect_decorators, { kind: "setter", name: "transitionReifect", static: false, private: false, access: { has: obj => "transitionReifect" in obj, set: (obj, value) => { obj.transitionReifect = value; } }, metadata: _metadata }, null, _instanceExtraInitializers);
-            __esDecorate(null, null, _values_decorators, { kind: "field", name: "values", static: false, private: false, access: { has: obj => "values" in obj, get: obj => obj.values, set: (obj, value) => { obj.values = value; } }, metadata: _metadata }, _values_initializers, _values_extraInitializers);
             __esDecorate(null, null, _entriesClasses_decorators, { kind: "field", name: "entriesClasses", static: false, private: false, access: { has: obj => "entriesClasses" in obj, get: obj => obj.entriesClasses, set: (obj, value) => { obj.entriesClasses = value; } }, metadata: _metadata }, _entriesClasses_initializers, _entriesClasses_extraInitializers);
             __esDecorate(null, null, _selectedEntriesClasses_decorators, { kind: "field", name: "selectedEntriesClasses", static: false, private: false, access: { has: obj => "selectedEntriesClasses" in obj, get: obj => obj.selectedEntriesClasses, set: (obj, value) => { obj.selectedEntriesClasses = value; } }, metadata: _metadata }, _selectedEntriesClasses_initializers, _selectedEntriesClasses_extraInitializers);
             if (_metadata) Object.defineProperty(this, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
@@ -20120,8 +20574,24 @@ let GradumSelectElement = (() => {
         set entries(value) {
             this.select.entries = value;
         }
-        values = __runInitializers(this, _values_initializers, void 0);
-        #selectedEntries_accessor_storage = (__runInitializers(this, _values_extraInitializers), __runInitializers(this, _selectedEntries_initializers, void 0));
+        /**
+         * @description The values of the element's entries. Assigning a new list rebuilds the entries from it.
+         */
+        get values() {
+            return this.select.values;
+        }
+        set values(value) {
+            this.givenValues = value;
+            this.select.values = value;
+        }
+        /**
+         * @private
+         * @description The values last assigned to {@link values}, so the entries can be rebuilt from them when
+         * {@link createEntry} arrives after them. Entries can't always be asked for their values: an entry that
+         * isn't on the page yet may not report its text.
+         */
+        givenValues;
+        #selectedEntries_accessor_storage = __runInitializers(this, _selectedEntries_initializers, void 0);
         get selectedEntries() { return this.#selectedEntries_accessor_storage; }
         set selectedEntries(value) { this.#selectedEntries_accessor_storage = value; }
         #selectedEntry_accessor_storage = (__runInitializers(this, _selectedEntries_extraInitializers), __runInitializers(this, _selectedEntry_initializers, void 0));
@@ -20171,6 +20641,91 @@ let GradumSelectElement = (() => {
         #stringSelectedValue_accessor_storage = (__runInitializers(this, _selectedSecondaryValue_extraInitializers), __runInitializers(this, _stringSelectedValue_initializers, void 0));
         get stringSelectedValue() { return this.#stringSelectedValue_accessor_storage; }
         set stringSelectedValue(value) { this.#stringSelectedValue_accessor_storage = value; }
+        //The select's callbacks and entry functions, forwarded so they can be given to the element (at creation or
+        //later) like any other select property. Without these, `create({onSelect})` stored the callback on the
+        //element and the select never saw it.
+        /**
+         * @description Fired when an entry's selected state changes, with the new state, the entry and its index.
+         * Assigning a function adds it as a listener.
+         */
+        get onSelect() {
+            return this.select.onSelect;
+        }
+        set onSelect(value) {
+            this.select.onSelect = value;
+        }
+        /**
+         * @description Fired when an entry's enabled state changes, with the new state, the entry and its index.
+         * Assigning a function adds it as a listener.
+         */
+        get onEnabled() {
+            return this.select.onEnabled;
+        }
+        set onEnabled(value) {
+            this.select.onEnabled = value;
+        }
+        /**
+         * @description Fired when an entry is added, with the entry and its index. Assigning a function adds it as
+         * a listener.
+         */
+        get onEntryAdded() {
+            return this.select.onEntryAdded;
+        }
+        set onEntryAdded(value) {
+            this.select.onEntryAdded = value;
+        }
+        /**
+         * @description Fired when an entry is removed, with the entry. Assigning a function adds it as a listener.
+         */
+        get onEntryRemoved() {
+            return this.select.onEntryRemoved;
+        }
+        set onEntryRemoved(value) {
+            this.select.onEntryRemoved = value;
+        }
+        /**
+         * @description Fired when an entry is clicked, with the entry and the event. Assigning a function adds it
+         * as a listener.
+         */
+        get onEntryClicked() {
+            return this.select.onEntryClicked;
+        }
+        set onEntryClicked(value) {
+            this.select.onEntryClicked = value;
+        }
+        /**
+         * @description Reads the value carried by an entry.
+         */
+        get getValue() {
+            return this.select.getValue;
+        }
+        set getValue(value) {
+            this.select.getValue = value;
+        }
+        /**
+         * @description Reads the secondary value carried by an entry.
+         */
+        get getSecondaryValue() {
+            return this.select.getSecondaryValue;
+        }
+        set getSecondaryValue(value) {
+            this.select.getSecondaryValue = value;
+        }
+        /**
+         * @description Builds an entry for a value in `values`. Entries already built from values (when `values`
+         * was given first) are rebuilt with it, keeping the selection.
+         */
+        get createEntry() {
+            return this.select.createEntry;
+        }
+        set createEntry(value) {
+            this.select.createEntry = value;
+            if (!value || !this.givenValues || this.select.entries.length === 0)
+                return;
+            const selected = this.select.selectedIndices;
+            this.select.values = this.givenValues;
+            this.select.selectedEntries = selected.map(index => this.select.entries[index]).filter(entry => !!entry);
+        }
         /**
          * @function initialize
          * @description Set the element up and select its initial entry.
@@ -24102,4 +24657,4 @@ function loadLocalFont(font) {
     }).join("\n"));
 }
 
-export { $, AccessLevel, ActionMode, Anchor, AnchorPoint, ApplyDefaultsMergeProperties, BasicInputEvents, ClickMode, ClosestOrigin, Color, ContentSwitchMode, DefaultClickEventName, DefaultDragEventName, DefaultEventName, DefaultKeyEventName, DefaultMoveEventName, DefaultWheelEventName, Delegate, Direction, GradumBaseElement, GradumButton, GradumButtonPopup, GradumClickEventName, GradumConstrainer, GradumContentSwitch, GradumDragEvent, GradumDragEventName, GradumDrawer, GradumDropdown, GradumElement, GradumEmitter, GradumEvent, GradumEventManager, GradumEventName, GradumGrid, GradumHandler, GradumHeadlessElement, GradumIcon, GradumIconSwitch, GradumIconToggle, GradumInput, GradumInteractor, GradumKeyEvent, GradumKeyEventName, GradumLabelElement, GradumMap, GradumMarkingMenu, GradumModel, GradumMovable, GradumMoveEventName, GradumNestedMap, GradumNodeList, GradumNumericalInput, GradumObserver, GradumOperator, GradumPopup, GradumProxiedElement, GradumQueue, GradumRect, GradumRichElement, GradumSelect, GradumSelectElement, GradumSelectInputEvent, GradumSelectWheel, GradumSelector, GradumTool, GradumView, GradumWeakSet, GradumWheelEvent, GradumWheelEventName, GradumYModel, InOut, InputDevice, Listener, ListenerSet, MathMLNamespace, MathMLTags, NonPassiveEvents, OnOff, Open, Point, PopupFallbackMode, Propagation, Range, RegistryCategory, Reifect, Shown, Side, SideH, SideV, StatefulReifect, SvgNamespace, SvgTags, a, aabbCorners, addInYArray, addInYMap, addRegistryCategory, alphabeticalSorting, areEqual, areSimilar, attachListenersAndBehaviors, auto, behavior, blindElement, blobToUrl, button, cache, callOnce, callOncePerInstance, camelToKebabCase, canvas, checker, clearCache, clearCacheEntry, clearUrlParams, closestPointOnAabb, closestPointOnEdge, closestPointOnSegment, constrainer, createProxy, createYArray, createYDoc, createYMap, css, dataSignal, deepObserveAll, deepObserveAny, define, detachListenersAndBehaviors, disposeEffect, div, drawer, eachEqualToAny, effect, element, equalToAny, expose, fetchSvg, findRegistered, flexCol, flexColCenter, flexRow, flexRowCenter, form, formatHHMMSS, formatMMSS, formatMmSs, g, generateTagFunction, getAllRegistered, getConstructorChain, getDeclaringPrototype, getEventPosition, getFileExtension, getFirstDescriptorInChain, getFirstPrototypeInChainWith, getPrototypeChain, getRegisteredByCategories, getRegisteredElements, getRegisteredEntry, getRegisteredMvc, getSignal, getSuperDescriptor, getSuperMethod, getUrlParam, getVideoDuration, gr, gradum, gradumify, h1, h2, h3, h4, h5, h6, handler, hasPropertyInChain, hasSeparatingAxisForPolygons, hashBySize, hashString, img, initializeEffects, input, interactor, intersectSegments, isNull, isPointInConvexPolygon, isUndefined, isolatedModelSignal, jsonToYjs, kebabToCamelCase, linearInterpolation, link, listener, loadLocalFont, markDirty, markDirtyPath, mod, mutator, nestedModelSignal, observe, operator, p, parse$1 as parse, pointInsideRect, polygonsIntersect, projectPolygonOntoAxis, pushUrlParams, randomFromRange, randomId, randomString, reattachListenersAndBehaviors, removeFromYArray, replaceUrlParams, segmentIntersectsPolygon, setSignal, signal, solver, spacer, span, stringify, style, stylesheet, textToElement, textarea, tool, trackSignal, trim, untrack, urlToBlob, video };
+export { $, AccessLevel, ActionMode, Anchor, AnchorPoint, ApplyDefaultsMergeProperties, BasicInputEvents, ClickMode, ClosestOrigin, Color, ContentSwitchMode, DefaultClickEventName, DefaultDragEventName, DefaultEventName, DefaultKeyEventName, DefaultMoveEventName, DefaultWheelEventName, Delegate, Direction, GradumBaseElement, GradumButton, GradumButtonPopup, GradumClickEventName, GradumConstrainer, GradumContentSwitch, GradumContextManager, GradumDragEvent, GradumDragEventName, GradumDrawer, GradumDropdown, GradumElement, GradumEmitter, GradumEvent, GradumEventManager, GradumEventName, GradumGrid, GradumHandler, GradumHeadlessElement, GradumIcon, GradumIconSwitch, GradumIconToggle, GradumInput, GradumInteractor, GradumKeyEvent, GradumKeyEventName, GradumLabelElement, GradumMap, GradumMarkingMenu, GradumModel, GradumMovable, GradumMoveEventName, GradumNestedMap, GradumNodeList, GradumNumericalInput, GradumObserver, GradumOperator, GradumPopup, GradumProxiedElement, GradumQueue, GradumRect, GradumRichElement, GradumSelect, GradumSelectElement, GradumSelectInputEvent, GradumSelectWheel, GradumSelector, GradumTool, GradumView, GradumWeakSet, GradumWheelEvent, GradumWheelEventName, GradumYModel, InOut, InputDevice, Listener, ListenerSet, MathMLNamespace, MathMLTags, NonPassiveEvents, OnOff, Open, Point, PopupFallbackMode, Propagation, Range, RegistryCategory, Reifect, Shown, Side, SideH, SideV, StatefulReifect, SvgNamespace, SvgTags, a, aabbCorners, addInYArray, addInYMap, addRegistryCategory, alphabeticalSorting, areEqual, areSimilar, attachListenersAndBehaviors, auto, behavior, blindElement, blobToUrl, button, cache, callOnce, callOncePerInstance, camelToKebabCase, canvas, checker, clearCache, clearCacheEntry, clearUrlParams, closestPointOnAabb, closestPointOnEdge, closestPointOnSegment, constrainer, createProxy, createYArray, createYDoc, createYMap, css, dataSignal, deepObserveAll, deepObserveAny, define, detachListenersAndBehaviors, disposeEffect, div, drawer, eachEqualToAny, effect, element, equalToAny, expose, fetchSvg, findRegistered, flexCol, flexColCenter, flexRow, flexRowCenter, form, formatHHMMSS, formatMMSS, formatMmSs, g, generateTagFunction, getAllRegistered, getConstructorChain, getDeclaringPrototype, getEventPosition, getFileExtension, getFirstDescriptorInChain, getFirstPrototypeInChainWith, getPrototypeChain, getRegisteredByCategories, getRegisteredElements, getRegisteredEntry, getRegisteredMvc, getSignal, getSuperDescriptor, getSuperMethod, getUrlParam, getVideoDuration, gr, gradum, gradumify, h1, h2, h3, h4, h5, h6, handler, hasPropertyInChain, hasSeparatingAxisForPolygons, hashBySize, hashString, img, initializeEffects, input, interactor, intersectSegments, isNull, isPointInConvexPolygon, isUndefined, isolatedModelSignal, jsonToYjs, kebabToCamelCase, linearInterpolation, link, listener, loadLocalFont, markDirty, markDirtyPath, mod, mutator, nestedModelSignal, observe, operator, p, parse$1 as parse, pointInsideRect, polygonsIntersect, projectPolygonOntoAxis, pushUrlParams, randomFromRange, randomId, randomString, reattachListenersAndBehaviors, removeFromYArray, replaceUrlParams, segmentIntersectsPolygon, setSignal, signal, solver, spacer, span, stringify, style, stylesheet, textToElement, textarea, tool, trackSignal, trim, untrack, urlToBlob, video };

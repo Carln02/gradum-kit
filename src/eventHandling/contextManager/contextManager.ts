@@ -1,0 +1,288 @@
+import {gradum} from "../../gradumFunctions/gradumFunctions";
+import {ValidElement, ValidTag} from "../../types/element.types";
+import {GradumModel} from "../../mvc/model/model";
+
+/**
+ * @class GradumContextManager
+ * @group Event Handling
+ * @category GradumContextManager
+ *
+ * @description The objects the user is currently focused on — a selection, made into an object. Tools,
+ * operators and shortcuts can read it to know what to act on, and change it to move the focus.
+ *
+ * Every change takes an optional `updateSelected` flag, defaulting to {@link GradumContextManager.updateSelected}.
+ * When set, `gradum(object).selected` follows membership: `true` for objects added, `false` for objects removed.
+ *
+ * The context can hold a {@link GradumModel} instead of an element, meaning "this object, wherever it is shown".
+ * Its `selected` state then applies to every element the model is attached to (`model.attachedElements`, read
+ * at the time of the change), so all representations of one object are selected together.
+ *
+ * Removing a node also removes every node in the context that is inside it (unless
+ * {@link GradumContextManager.removeDescendants} or `remove`'s argument turns that off), so the context doesn't
+ * hold an object whose container has just left it.
+ *
+ * Most applications need only one, reached through {@link GradumContextManager.instance}.
+ */
+class GradumContextManager {
+    /**
+     * @protected
+     * @static
+     * @description Every manager that has been created, in creation order.
+     */
+    protected static managers: GradumContextManager[] = [];
+
+    /**
+     * @static
+     * @readonly
+     * @description The default manager. Creates one on first access, so reading this is always safe.
+     */
+    public static get instance(): GradumContextManager {
+        if (GradumContextManager.managers.length == 0) new GradumContextManager();
+        return GradumContextManager.managers[0];
+    }
+
+    /**
+     * @static
+     * @description Every manager currently registered. Reading gives a copy, so mutating the result does
+     * not affect the registry; assign a new array to replace it.
+     */
+    public static get allManagers(): GradumContextManager[] {
+        return [...this.managers];
+    }
+
+    public static set allManagers(managers: GradumContextManager[]) {
+        this.managers = managers;
+    }
+
+    /**
+     * @protected
+     * @readonly
+     * @description The objects currently in focus.
+     */
+    protected readonly context: Set<object> = new Set();
+
+    /**
+     * @description The default for every function's `updateSelected` argument: whether adding and removing
+     * objects also sets their `gradum(object).selected`. Defaults to `true`.
+     */
+    public updateSelected: boolean = true;
+
+    /**
+     * @description The default for `remove`'s `removeDescendants` argument: whether removing a node also removes
+     * every object in the context that is inside it. Defaults to `true`.
+     */
+    public removeDescendants: boolean = true;
+
+    /**
+     * @constructor
+     * @description Create a context manager and register it in {@link GradumContextManager.allManagers}.
+     * The first one created becomes {@link GradumContextManager.instance}.
+     */
+    public constructor() {
+        GradumContextManager.managers.push(this);
+    }
+
+    /**
+     * @readonly
+     * @description The objects currently in focus, in the order they were added. A copy: mutating it does
+     * not change the context.
+     */
+    public get objects(): object[] {
+        return Array.from(this.context);
+    }
+
+    /**
+     * @readonly
+     * @description How many objects are in focus.
+     */
+    public get size(): number {
+        return this.context.size;
+    }
+
+    /**
+     * @function has
+     * @description Whether an object is in focus.
+     * @param {object} object - The object to check.
+     * @returns {boolean} `true` if it is in the context.
+     */
+    public has(object: object): boolean {
+        return this.context.has(object);
+    }
+
+    /**
+     * @function set
+     * @description Make one object the whole context: every other object is removed, then this one is added.
+     * @param {object} object - The object to focus on.
+     * @param {boolean} [updateSelected=this.updateSelected] - Also deselect the removed objects and select this one.
+     * @returns {this} The manager, for chaining.
+     */
+    public set(object: object, updateSelected: boolean = this.updateSelected): this {
+        //Every other object goes anyway, so there is nothing to cascade, and the one kept is never caught
+        //up in its ancestor's removal (which would deselect it only to select it again).
+        for (const entry of this.objects) {
+            if (entry !== object) this.delete(entry, updateSelected);
+        }
+        return this.add(object, updateSelected);
+    }
+
+    /**
+     * @function add
+     * @description Add an object to the context. Does nothing to the set if it is already there.
+     * @param {object} object - The object to add.
+     * @param {boolean} [updateSelected=this.updateSelected] - Also set `gradum(object).selected` to `true`.
+     * @returns {this} The manager, for chaining.
+     */
+    public add(object: object, updateSelected: boolean = this.updateSelected): this {
+        if (!object) return this;
+        this.context.add(object);
+        if (updateSelected) this.markSelected(object, true);
+        return this;
+    }
+
+    /**
+     * @function remove
+     * @description Remove an object from the context and, if asked, every object in the context that is inside
+     * it (when it is a node). Does nothing if it isn't there.
+     * @param {object} object - The object to remove.
+     * @param {boolean} [updateSelected=this.updateSelected] - Also set `gradum(...).selected` to `false` on
+     * each object removed.
+     * @param {boolean} [removeDescendants=this.removeDescendants] - Also remove the objects in the context that
+     * are inside it.
+     * @returns {this} The manager, for chaining.
+     */
+    public remove(
+        object: object,
+        updateSelected: boolean = this.updateSelected,
+        removeDescendants: boolean = this.removeDescendants
+    ): this {
+        if (!this.delete(object, updateSelected)) return this;
+        if (!removeDescendants || !(object instanceof Node)) return this;
+        for (const entry of this.objects) {
+            if (this.isInside(entry, object)) this.delete(entry, updateSelected);
+        }
+        return this;
+    }
+
+    /**
+     * @function clear
+     * @description Remove every object from the context.
+     * @param {boolean} [updateSelected=this.updateSelected] - Also set `gradum(object).selected` to `false` on each.
+     * @returns {this} The manager, for chaining.
+     */
+    public clear(updateSelected: boolean = this.updateSelected): this {
+        for (const object of this.objects) this.delete(object, updateSelected);
+        return this;
+    }
+
+    /**
+     * @function apply
+     * @description Run a callback on every object in focus, in the order they were added. Iterates over a copy,
+     * so the callback may change the context.
+     * @param {(object: object, index: number) => void} callback - Called with each object and its index.
+     * @returns {this} The manager, for chaining.
+     */
+    public apply(callback: (object: object, index: number) => void): this {
+        this.objects.forEach((object, index) => callback(object, index));
+        return this;
+    }
+
+    /**
+     * @function closest
+     * @description Find the closest ancestor (or self) matching a type, starting from each object in focus in
+     * turn, and return the first match. Same matching as `gradum(el).closest()`.
+     * @param {string | (new (...args: any[]) => Element)} type - Tag name, CSS selector, or element constructor.
+     * @returns {Element | null} The first match, or `null` if no object in focus has one.
+     */
+    public closest<Tag extends ValidTag>(type: Tag): ValidElement<Tag> | null;
+    public closest<Type extends Element>(type: new (...args: any[]) => Type): Type | null;
+    public closest(type: string): Element | null;
+    public closest(type: string | (new (...args: any[]) => Element)): Element | null {
+        for (const object of this.objects) {
+            const match = gradum(object).closest(type as any);
+            if (match) return match;
+        }
+        return null;
+    }
+
+    /**
+     * @function closestAll
+     * @description Find the closest ancestor (or self) matching a type for every object in focus. Objects that
+     * share an ancestor yield it once.
+     * @param {string | (new (...args: any[]) => Element)} type - Tag name, CSS selector, or element constructor.
+     * @returns {Element[]} The distinct matches, in the order of the objects they were found from.
+     */
+    public closestAll<Tag extends ValidTag>(type: Tag): ValidElement<Tag>[];
+    public closestAll<Type extends Element>(type: new (...args: any[]) => Type): Type[];
+    public closestAll(type: string): Element[];
+    public closestAll(type: string | (new (...args: any[]) => Element)): Element[] {
+        const matches = new Set<Element>();
+        for (const object of this.objects) {
+            const match = gradum(object).closest(type as any);
+            if (match) matches.add(match);
+        }
+        return Array.from(matches);
+    }
+
+    /**
+     * @protected
+     * @function delete
+     * @description Remove one object from the set, without touching the objects inside it.
+     * @param {object} object - The object to remove.
+     * @param {boolean} updateSelected - Also set `gradum(object).selected` to `false`.
+     * @returns {boolean} Whether it was in the context.
+     */
+    protected delete(object: object, updateSelected: boolean): boolean {
+        if (!this.context.delete(object)) return false;
+        if (updateSelected) this.markSelected(object, false);
+        return true;
+    }
+
+    /**
+     * @protected
+     * @function markSelected
+     * @description Set `gradum(...).selected` on an object, and, for a model, on every element attached to it.
+     * When deselecting, an element that is still in the context, directly or through its model, stays selected.
+     * @param {object} object - The object added or removed.
+     * @param {boolean} value - Whether it is now selected.
+     */
+    protected markSelected(object: object, value: boolean): void {
+        gradum(object).selected = value || this.isSelectedThroughContext(object);
+        if (!(object instanceof GradumModel)) return;
+        for (const element of object.attachedElements) {
+            gradum(element).selected = value || this.isSelectedThroughContext(element);
+        }
+    }
+
+    /**
+     * @protected
+     * @function isSelectedThroughContext
+     * @description Whether an object is in the context, directly or through the model it is attached to.
+     * @param {object} object - The object.
+     * @returns {boolean} `true` if it should stay selected.
+     */
+    protected isSelectedThroughContext(object: object): boolean {
+        if (this.context.has(object)) return true;
+        const model = gradum(object).model;
+        return !!model && this.context.has(model);
+    }
+
+    /**
+     * @protected
+     * @function isInside
+     * @description Whether an object is a node strictly inside another, crossing shadow roots on the way up.
+     * @param {object} object - The possible descendant.
+     * @param {Node} ancestor - The possible ancestor.
+     * @returns {boolean} `true` if `ancestor` contains `object` and is not `object` itself.
+     */
+    protected isInside(object: object, ancestor: Node): boolean {
+        if (!(object instanceof Node) || object === ancestor) return false;
+        let node: Node = object;
+        while (node) {
+            node = node.parentNode ?? (node instanceof ShadowRoot ? node.host : null);
+            if (node === ancestor) return true;
+        }
+        return false;
+    }
+}
+
+export {GradumContextManager};

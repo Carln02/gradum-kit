@@ -96,4 +96,17 @@ type GradumObserverProperties<
     onDestroy?: (self: GradumObserver<DataType, ComponentType, DataKeyType>) => void,
 };
 
-export {GradumModelProperties, GradumObserverProperties, GradumModelProxy};
+/**
+ * @type {GradumNestedModelOptions}
+ * @group MVC
+ * @category Model
+ *
+ * @description Options for {@link GradumModel.setNested}.
+ * @property {boolean} [isolated=false] - Leave the parent model's data untouched: the provided model's data
+ * is not stored in it. Use it when that data already lives elsewhere (a Y.js type can only have one parent).
+ */
+type GradumNestedModelOptions = {
+    isolated?: boolean
+};
+
+export {GradumModelProperties, GradumObserverProperties, GradumModelProxy, GradumNestedModelOptions};

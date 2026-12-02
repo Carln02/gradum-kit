@@ -1,5 +1,5 @@
 import {initializeEffects, markDirtyPath, signal, trackSignal} from "../../decorators/reactivity/reactivity";
-import {GradumModelProperties, GradumModelProxy, GradumObserverProperties} from "./model.types";
+import {GradumModelProperties, GradumModelProxy, GradumNestedModelOptions, GradumObserverProperties} from "./model.types";
 import {SignalBox} from "../../decorators/reactivity/reactivity.types";
 import {auto} from "../../decorators/auto/auto";
 import {GradumWeakSet} from "../../gradumComponents/datatypes/weakSet/weakSet";
@@ -249,6 +249,29 @@ class GradumModel<
 
     /**
      * @protected
+     * @readonly
+     * @description The nested models that were provided through {@link GradumModel.setNested} rather than
+     * created by this model, with whether each is isolated. This model links to them but never clears them,
+     * since other models or elements may be using them.
+     */
+    protected readonly providedNestedModels: Map<DataKeyType, {isolated: boolean}> = new Map();
+
+    /**
+     * @private
+     * @readonly
+     * @description For each nested model, the function that removes the listeners linking it to this model.
+     */
+    private readonly nestedLinks: Map<DataKeyType, () => void> = new Map();
+
+    /**
+     * @private
+     * @description The key of a provided nested model whose data this model is currently replacing, so the
+     * change it reports back is not announced twice.
+     */
+    private writingNestedKey: DataKeyType;
+
+    /**
+     * @protected
      * @description Listeners relaying changes from nested models up to this one.
      */
     protected nestedListeners: Set<ListenerData> = new Set();
@@ -351,8 +374,11 @@ class GradumModel<
             const key = keys[i] as DataKeyType;
 
             if (nested && i === keys.length - 1) trackSignal(nested?.signals.get(key));
-            else nested = nested?.nestedModels.get(key);
-            current = this.getAction(current, key);
+            const child = nested?.nestedModels.get(key);
+            //An isolated nested model's data isn't stored in its parent's data, so read it from the model.
+            current = child && nested.providedNestedModels.get(key)?.isolated
+                ? child.data : this.getAction(current, key);
+            nested = child;
         }
 
         return current;
@@ -475,6 +501,19 @@ class GradumModel<
             if (!model || areEqual(model.data, value)) return false;
             model.data = value;
             return true;
+        }
+
+        //A provided nested model owns its data: write through it, and its link updates this model's data.
+        if (model?.providedNestedModels.has(key as DataKeyType)) {
+            const nested = model.getNested(key);
+            const previous = nested.data;
+            model.writingNestedKey = key as DataKeyType;
+            try {
+                nested.data = value as any;
+            } finally {
+                model.writingNestedKey = undefined;
+            }
+            return nested.data !== previous;
         }
 
         if (model) {
@@ -750,6 +789,12 @@ class GradumModel<
      * @param {KeyType} key - The key to remove.
      */
     protected internalDelete(model: GradumModel, data: any, key: KeyType) {
+        //A provided nested model is only unlinked, never cleared: others may be using it.
+        const provided = model?.providedNestedModels.get(key as DataKeyType);
+        if (provided) {
+            model.removeNested(key as DataKeyType);
+            if (provided.isolated) return;
+        }
         if (!data || !this.hasAction(data, key)) return;
         if (model) {
             const nested = model.getNested(key);
@@ -928,6 +973,7 @@ class GradumModel<
         this._data = newData;
 
         for (const [key, child] of this.nestedModels) {
+            if (this.syncProvidedNested(key)) continue;
             const newVal = this.getAction(newData, key);
             if (child.data !== newVal) child.data = newVal;
         }
@@ -1001,6 +1047,7 @@ class GradumModel<
         if (!this.data || this.isInitialized) return;
         this.isInitialized = true;
         for (const [key, child] of this.nestedModels) {
+            if (this.syncProvidedNested(key)) continue;
             const newData = this.get(key);
             if (child.data !== newData) child.data = newData;
             else if (!child.isInitialized) child.initialize();
@@ -1016,8 +1063,15 @@ class GradumModel<
      */
     public clear(clearData: boolean = true) {
         if (clearData) this._data = undefined;
-        this.nestedModels.forEach(nested => nested.clear(clearData));
-        if (clearData) this.nestedModels.clear();
+        this.nestedModels.forEach((nested, key) => {
+            if (!this.providedNestedModels.has(key)) nested.clear(clearData);
+        });
+        if (clearData) {
+            this.nestedLinks.forEach(unlink => unlink());
+            this.nestedLinks.clear();
+            this.nestedModels.clear();
+            this.providedNestedModels.clear();
+        }
         this.signals.clear();
         if (clearData) this.nestedListeners.clear();
         if (clearData) this.changeObservers.forEach(e => this.changeObservers.delete(e));
@@ -1576,18 +1630,147 @@ class GradumModel<
         if (model.nestedModels.has(key)) return model.nestedModels.get(key);
 
         const child = (this.modelConstructor as any).create({...properties, data: model.get(key), initialize: this.isInitialized});
-        model.onKeyChanged.add((value, changedKey) => {
-            if (changedKey !== key) return;
-            if (child.data !== value) child.data = value;
-        });
-        child.onKeyChanged.add((_value, ...keys: KeyType[]) => {
-            if (!model.enabledCallbacks || !model.bubbleChanges) return;
-            model.keyChanged(keys, model.get(key));
-        });
-
         model.nestedModels.set(key, child);
+        model.linkNested(key as DataKeyType, child);
         return child;
     };
+
+    /**
+     * @function setNested
+     * @description Use a model you already have as the nested model at a key path, instead of one this model
+     * creates. Reading the path (`nest(...)`, `getNested(...)`, a `@nestedModelSignal` field) then gives back
+     * that same instance, so everything holding it (other models, elements, views) shares its signals and
+     * hears its changes in real time.
+     *
+     * By default the provided model's data is also stored in this model's data at that key, and kept there
+     * when the provided model's data is replaced. Pass `{isolated: true}` to leave this model's data alone,
+     * e.g. when the data is a Y.js type that already lives elsewhere in the document (a Y.js type can only
+     * have one parent). Either way, `get(...)` at that path reads through the provided model.
+     *
+     * This model never clears a provided model; removing the key or clearing this model only unlinks it.
+     * Pass `undefined` to unlink the model at that key.
+     * @param {GradumModel | undefined} model - The model to nest, or `undefined` to remove the current one.
+     * @param {...[...KeyType[], GradumNestedModelOptions?]} keysAndOptions - The key path, optionally followed by
+     * `{isolated}`.
+     * @returns {this} This model, for chaining.
+     *
+     * @example
+     * ```ts
+     * const note = NoteModel.create({data: {title: "Groceries"}, initialize: true});
+     * const editor = NoteEditorModel.create({data: {draft: ""}, initialize: true});
+     * editor.setNested(note, "note");
+     * editor.nest("note") === note;              // true
+     * editor.set("Shopping", "note", "title");   // every element using `note` updates
+     * ```
+     */
+    public setNested(
+        model: GradumModel | undefined,
+        ...keysAndOptions: [...KeyType[], GradumNestedModelOptions] | KeyType[]
+    ): this {
+        const last = keysAndOptions[keysAndOptions.length - 1];
+        const options = last && typeof last === "object" ? keysAndOptions.pop() as GradumNestedModelOptions : {};
+        const keys = keysAndOptions as KeyType[];
+        if (keys.length === 0) return this;
+
+        const parent = keys.length > 1 ? this.nest(...keys.slice(0, -1)) : this;
+        parent.provideNested(keys[keys.length - 1] as DataKeyType, model, !!options.isolated);
+        return this;
+    }
+
+    /**
+     * @function removeNested
+     * @description Unlink the nested model at a key, whether this model created it or it was provided. A provided
+     * model is left as it is; this model's data at that key is not changed. Reading the key again with
+     * `nest(...)` creates a new nested model over that data.
+     * @param {DataKeyType} key - The key of the nested model.
+     * @returns {this} This model, for chaining.
+     */
+    public removeNested(key: DataKeyType): this {
+        this.nestedLinks.get(key)?.();
+        this.nestedLinks.delete(key);
+        this.nestedModels.delete(key);
+        this.providedNestedModels.delete(key);
+        return this;
+    }
+
+    /**
+     * @protected
+     * @function provideNested
+     * @description Install a provided model as the nested model at one key of this model.
+     * @param {DataKeyType} key - The key.
+     * @param {GradumModel | undefined} model - The model, or `undefined` to remove the current one.
+     * @param {boolean} isolated - Whether to leave this model's data untouched.
+     */
+    protected provideNested(key: DataKeyType, model: GradumModel | undefined, isolated: boolean): void {
+        const current = this.providedNestedModels.get(key);
+        if (this.nestedModels.get(key) === model && current?.isolated === isolated) return;
+
+        this.removeNested(key);
+        if (model) {
+            this.nestedModels.set(key, model);
+            this.providedNestedModels.set(key, {isolated});
+            this.linkNested(key, model);
+            this.syncProvidedNested(key);
+        }
+        this.keyChanged([key]);
+    }
+
+    /**
+     * @private
+     * @function syncProvidedNested
+     * @description If the nested model at a key was provided and isn't isolated, make sure this model's data
+     * at that key is the provided model's data.
+     * @param {DataKeyType} key - The key.
+     * @returns {boolean} Whether the key holds a provided model (which this model must not re-point).
+     */
+    private syncProvidedNested(key: DataKeyType): boolean {
+        const provided = this.providedNestedModels.get(key);
+        if (!provided) return false;
+        if (provided.isolated || !this.data || typeof this.data !== "object") return true;
+        const data = this.nestedModels.get(key).data;
+        if (this.getAction(this.data, key) !== data) this.setAction(this.data, data, key);
+        return true;
+    }
+
+    /**
+     * @private
+     * @function linkNested
+     * @description Connect a nested model to this one, and record how to disconnect it.
+     *
+     * A model this one created follows this model's data at the key. A provided model works the other way
+     * around: it owns its data, and this model follows it, so replacing that data from anywhere is reflected
+     * here. Changes inside either kind are relayed up when {@link GradumModel.bubbleChanges} is on.
+     * @param {DataKeyType} key - The key.
+     * @param {GradumModel} child - The nested model.
+     */
+    private linkNested(key: DataKeyType, child: GradumModel): void {
+        const unlinks: (() => void)[] = [];
+
+        if (this.providedNestedModels.has(key)) {
+            const followChild = () => {
+                this.syncProvidedNested(key);
+                if (this.writingNestedKey !== key) this.keyChanged([key]);
+            };
+            child.onDataChanged.add(followChild);
+            unlinks.push(() => child.onDataChanged.remove(followChild));
+        } else {
+            const followParent = (value: any, changedKey: KeyType) => {
+                if (changedKey !== key) return;
+                if (child.data !== value) child.data = value;
+            };
+            this.onKeyChanged.add(followParent);
+            unlinks.push(() => this.onKeyChanged.remove(followParent));
+        }
+
+        const bubble = (_value: any, ...keys: KeyType[]) => {
+            if (!this.enabledCallbacks || !this.bubbleChanges) return;
+            this.keyChanged(keys, this.get(key));
+        };
+        child.onKeyChanged.add(bubble);
+        unlinks.push(() => child.onKeyChanged.remove(bubble));
+
+        this.nestedLinks.set(key, () => unlinks.forEach(unlink => unlink()));
+    }
 }
 
 addRegistryCategory(GradumModel);

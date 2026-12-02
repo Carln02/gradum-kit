@@ -238,6 +238,15 @@ function resolveDataModel(target: any): GradumModel {
 }
 
 /**
+ * @internal
+ * @description Whether a value is a {@link GradumModel} (checked by shape, as the model module imports this one).
+ */
+function isModel(value: unknown): boolean {
+    return !!value && typeof value === "object" && typeof (value as any).setNested === "function"
+        && typeof (value as any).nest === "function";
+}
+
+/**
  * @decorator
  * @function nestedModelSignal
  * @group Decorators
@@ -245,7 +254,9 @@ function resolveDataModel(target: any): GradumModel {
  *
  * @description Stage-3 decorator that exposes a nested collection as a {@link GradumModel} rather than as
  * raw data. Reading the property gives back the nested model, so you can attach a {@link GradumObserver}
- * to it; assigning replaces the data it wraps. Use it when you need to observe a collection — reach for
+ * to it; assigning data replaces the data it wraps. Assigning a {@link GradumModel} instance instead makes
+ * that instance the nested model (see {@link GradumModel.setNested}), so a model shared with other elements
+ * can live inside this one. Use it when you need to observe a collection or share a model — reach for
  * `@dataSignal` when the raw value is enough.
  * @param {...string[]} keys - The key path navigating to the nested model.
  *
@@ -287,7 +298,9 @@ function nestedModelSignal(...keys: string[]) {
                 return this.nest?.(...resolvedKeys);
             },
             function (this: any, value: Value) {
-                this.set?.(value, ...resolvedKeys);
+                //Assigning a model makes it the nested model itself; assigning anything else sets its data.
+                if (isModel(value)) this.setNested?.(value, ...resolvedKeys);
+                else this.set?.(value, ...resolvedKeys);
             }
         );
     };
@@ -310,11 +323,13 @@ function nestedModelSignal(...keys: string[]) {
  *
  * - Getter returns the nested model instance via `this.nest(...keys)`.
  * - Setter assigns directly to `nestedModel.data = value`, leaving the parent's data untouched.
+ * - Assigning a {@link GradumModel} instance makes that instance the nested model, isolated (see
+ *   {@link GradumModel.setNested}), so a model shared with other elements can live inside this one.
  *
- * **Limitation:** `@dataSignal("myField", "subKey")` will **not** work for a field backed by
- * `@isolatedModelSignal`, because `GradumModel.get()` reads through the parent's data container
- * rather than routing through registered nested models. Access sub-keys directly through the
- * nested model instead: `(this.myField as MyNestedModel).subKey`.
+ * **Limitation:** when the field is given data rather than a model instance, `@dataSignal("myField", "subKey")`
+ * will **not** work for it, because `GradumModel.get()` reads through the parent's data container. Access
+ * sub-keys through the nested model instead: `(this.myField as MyNestedModel).subKey`. A provided model
+ * instance has no such limitation: `get()` reads through it.
  * @param {...string[]} keys - The key path identifying the nested model slot. Defaults to the
  * decorated property name if omitted.
  *
@@ -358,6 +373,7 @@ function isolatedModelSignal(...keys: string[]) {
                 return this.nest?.(...resolvedKeys);
             },
             function (this: any, value: Value) {
+                if (isModel(value)) return this.setNested?.(value, ...resolvedKeys, {isolated: true});
                 const model = this.nest?.(...resolvedKeys);
                 if (model) model.data = value;
             }
