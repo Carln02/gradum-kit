@@ -33,13 +33,14 @@ declare module "./constrainer" {
     interface GradumConstrainer {
         /**
          * @function onActivate
-         * @description Function to execute when the constrainer is activated.
+         * @description Function to execute when the constrainer is turned on. Not called when it is first
+         * created, even though it starts out active.
          */
         onActivate(): void;
 
         /**
          * @function onDeactivate
-         * @description Function to execute when the constrainer is deactivated.
+         * @description Function to execute when the constrainer is turned off, or removed while active.
          */
         onDeactivate(): void;
     }

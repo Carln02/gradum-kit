@@ -277,6 +277,18 @@ class GradumYModel<
         }
     }
 
+    /**
+     * @protected
+     * @function hearsNestedChanges
+     * @override
+     * @description Whether this model observes the given Y.js container itself.
+     * @param {any} container - The container holding the changed entry.
+     * @returns {boolean} `true` if its changes already reach this model through Y.js.
+     */
+    protected hearsNestedChanges(container: any): boolean {
+        return container instanceof YAbstractType && this.observedYTypes.has(container);
+    }
+
     private getPathToTarget(target: any): KeyType[] {
         const search = (current: any, path: KeyType[]): KeyType[] => {
             if (current === target) return path;

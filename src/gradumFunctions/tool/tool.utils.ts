@@ -39,7 +39,7 @@ type ElementData = {
  * @type {ToolData}
  * @description The behaviors registered for one named tool on one event manager, and which of the elements
  * carrying that tool is currently being used through.
- * @property {ListenerSet<Node, ToolBehaviorCallback>} behaviors - The tool's capture-phase behaviors.
+ * @property {ListenerSet<Node, ToolBehaviorCallback>} behaviors - The tool's behaviors.
  * @property {WeakRef<Node>} [engagedHost] - The element the tool is currently being used through. Held
  * weakly: being engaged never keeps an element alive.
  * @property {WeakRef<Node>} [engagedTarget] - What that element's tool was acting on, kept so it can be

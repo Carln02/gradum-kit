@@ -9,7 +9,7 @@ import {GradumEmitter} from "../../mvc/emitter/emitter";
 import {GradumModel} from "../../mvc/model/model";
 import {GradumView} from "../../mvc/view/view";
 import {gradum} from "../gradumFunctions";
-import {MvcGenerationProperties, MvcProperties} from "./mvc.types";
+import {MvcGenerationProperties, MvcInstanceOrConstructor, MvcProperties} from "./mvc.types";
 
 /**
  * @internal
@@ -262,7 +262,9 @@ export function setupMvcFunctions() {
 
     GradumSelector.prototype.initializeMvc = function (this: GradumSelector): GradumSelector {
         if (!this.element) return this;
-        const mvc = utils.peek(this.element);
+        //Created if missing: an element without any piece yet still has to be known as initialized, or the
+        //pieces added to it later would never initialize themselves.
+        const mvc = utils.data(this.element);
         if (!mvc) return this;
         //Each UI phase runs across the view and every operator before the next starts, so an operator's
         //layout can use the elements the view (or another operator) created.
@@ -347,8 +349,10 @@ export function setupMvcFunctions() {
         return utils.peek(this.element)?.operators.get(key);
     };
 
-    GradumSelector.prototype.addOperator = function (this: GradumSelector, operator: GradumOperator) {
+    GradumSelector.prototype.addOperator = function (this: GradumSelector, piece: MvcInstanceOrConstructor<GradumOperator>) {
         if (!this.element) return this;
+        const operator = utils.generateInstance<GradumOperator>(piece, this.element);
+        if (!operator) return this;
         if (!operator.keyName) operator.keyName =
             utils.extractClassEssenceName(this.element, operator.constructor as new (...args: any[]) => any, "Operator");
         const data = utils.data(this.element);
@@ -371,8 +375,10 @@ export function setupMvcFunctions() {
         return utils.peek(this.element)?.model?.handlers.get(key);
     };
 
-    GradumSelector.prototype.addHandler = function (this: GradumSelector, handler: GradumHandler) {
+    GradumSelector.prototype.addHandler = function (this: GradumSelector, piece: MvcInstanceOrConstructor<GradumHandler>) {
         if (!this.element) return this;
+        const handler = utils.generateInstance<GradumHandler>(piece);
+        if (!handler) return this;
         if (!handler.keyName) handler.keyName =
             utils.extractClassEssenceName(this.element, handler.constructor as new (...args: any[]) => any, "Handler");
         const data = utils.data(this.element);
@@ -395,8 +401,10 @@ export function setupMvcFunctions() {
         return utils.peek(this.element)?.interactors.get(key);
     };
 
-    GradumSelector.prototype.addInteractor = function (this: GradumSelector, interactor: GradumInteractor) {
+    GradumSelector.prototype.addInteractor = function (this: GradumSelector, piece: MvcInstanceOrConstructor<GradumInteractor>) {
         if (!this.element) return this;
+        const interactor = utils.generateInstance<GradumInteractor>(piece, this.element);
+        if (!interactor) return this;
         if (!interactor.keyName) interactor.keyName =
             utils.extractClassEssenceName(this.element, interactor.constructor as any, "Interactor");
         const data = utils.data(this.element);
@@ -419,8 +427,10 @@ export function setupMvcFunctions() {
         return utils.peek(this.element)?.tools.get(key);
     };
 
-    GradumSelector.prototype.addTool = function (this: GradumSelector, tool: GradumTool) {
+    GradumSelector.prototype.addTool = function (this: GradumSelector, piece: MvcInstanceOrConstructor<GradumTool>) {
         if (!this.element) return this;
+        const tool = utils.generateInstance<GradumTool>(piece, this.element);
+        if (!tool) return this;
         if (!tool.keyName) tool.keyName =
             utils.extractClassEssenceName(this.element, tool.constructor as any, "Tool");
         const data = utils.data(this.element);
@@ -443,8 +453,10 @@ export function setupMvcFunctions() {
         return utils.peek(this.element)?.constrainers.get(key);
     };
 
-    GradumSelector.prototype.addConstrainer = function (this: GradumSelector, constrainer: GradumConstrainer) {
+    GradumSelector.prototype.addConstrainer = function (this: GradumSelector, piece: MvcInstanceOrConstructor<GradumConstrainer>) {
         if (!this.element) return this;
+        const constrainer = utils.generateInstance<GradumConstrainer>(piece, this.element);
+        if (!constrainer) return this;
         if (!constrainer.keyName) constrainer.keyName =
             utils.extractClassEssenceName(this.element, constrainer.constructor as any, "Constrainer");
         const data = utils.data(this.element);

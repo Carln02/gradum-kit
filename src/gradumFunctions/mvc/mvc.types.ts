@@ -307,10 +307,10 @@ declare module "../gradumSelector" {
          * @function addOperator
          * @category MVC
          * @description Adds the given operator to the element's MVC structure.
-         * @param {GradumOperator} operator - The operator to add.
+         * @param {MvcInstanceOrConstructor<GradumOperator>} operator - The operator to add, or a class to create it from.
          * @returns {this} Itself, allowing for method chaining.
          */
-        addOperator(operator: GradumOperator): this;
+        addOperator(operator: MvcInstanceOrConstructor<GradumOperator>): this;
 
         /**
          * @function removeOperator
@@ -340,10 +340,10 @@ declare module "../gradumSelector" {
          * @category MVC
          * @description Adds the given handler to the element's model.
          * If no model is set, this operation is a no-op.
-         * @param {GradumHandler} handler - The handler to add.
+         * @param {MvcInstanceOrConstructor<GradumHandler>} handler - The handler to add, or a class to create it from.
          * @returns {this} Itself, allowing for method chaining.
          */
-        addHandler(handler: GradumHandler): this;
+        addHandler(handler: MvcInstanceOrConstructor<GradumHandler>): this;
 
         /**
          * @function removeHandler
@@ -372,10 +372,10 @@ declare module "../gradumSelector" {
          * @function addInteractor
          * @category MVC
          * @description Adds the given interactor to the element's MVC structure.
-         * @param {GradumInteractor} interactor - The interactor to add.
+         * @param {MvcInstanceOrConstructor<GradumInteractor>} interactor - The interactor to add, or a class to create it from.
          * @returns {this} Itself, allowing for method chaining.
          */
-        addInteractor(interactor: GradumInteractor): this;
+        addInteractor(interactor: MvcInstanceOrConstructor<GradumInteractor>): this;
 
         /**
          * @function removeInteractor
@@ -403,10 +403,10 @@ declare module "../gradumSelector" {
          * @function addTool
          * @category MVC
          * @description Adds the given tool to the element's MVC structure.
-         * @param {GradumTool} tool - The tool to add.
+         * @param {MvcInstanceOrConstructor<GradumTool>} tool - The tool to add, or a class to create it from.
          * @returns {this} Itself, allowing for method chaining.
          */
-        addTool(tool: GradumTool): this;
+        addTool(tool: MvcInstanceOrConstructor<GradumTool>): this;
 
         /**
          * @function removeTool
@@ -434,15 +434,16 @@ declare module "../gradumSelector" {
          * @function addConstrainer
          * @category MVC
          * @description Adds the given constrainer to the element's MVC structure.
-         * @param {GradumConstrainer} constrainer - The constrainer to add.
+         * @param {MvcInstanceOrConstructor<GradumConstrainer>} constrainer - The constrainer to add, or a class to create it from.
          * @returns {this} Itself, allowing for method chaining.
          */
-        addConstrainer(constrainer: GradumConstrainer): this;
+        addConstrainer(constrainer: MvcInstanceOrConstructor<GradumConstrainer>): this;
 
         /**
          * @function removeConstrainer
          * @category MVC
-         * @description Removes the given constrainer from the element's MVC structure and unlinks it.
+         * @description Removes the given constrainer from the element's MVC structure and unlinks it. It is
+         * deactivated first, and its solvers, checkers and mutators stop running.
          * @param {string | GradumConstrainer} keyOrInstance - The constrainer's key or instance to remove.
          * @returns {this} Itself, allowing for method chaining.
          */

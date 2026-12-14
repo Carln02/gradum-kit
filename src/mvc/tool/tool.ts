@@ -20,9 +20,10 @@ import {addRegistryCategory, define} from "../../decorators/define/define";
  * @template {GradumModel} ModelType - The element's model type, if any.
  * @template {GradumEmitter} EmitterType - The element's emitter type, if any.
  * @description A named mode that changes what interacting with an element does. Its `@behavior` methods run
- * during the capture phase of the event loop, before any interactor sees the event, so a tool can claim an
- * interaction and stop it reaching the element underneath. Only the active tool for a given click mode
- * receives events.
+ * during the bubble pass of the event loop, from the event's target upwards. On each element they come before
+ * the listeners that are not tied to a tool, so a tool can claim an interaction and stop it reaching those
+ * listeners and the element's ancestors. Only the active tool for a given click mode receives events, along
+ * with any tool embedded in the element.
  */
 class GradumTool<
     ElementType extends object = object,

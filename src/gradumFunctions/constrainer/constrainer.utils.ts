@@ -160,8 +160,28 @@ export class ConstrainerFunctionsUtils {
     public activate(element: object, constrainer: string, activate?: boolean) {
         const data = this.getConstrainerData(element, constrainer);
         if (!data) return;
-        if (typeof activate === "boolean") data.active = activate;
-        else data.active = !data.active;
+        const active = typeof activate === "boolean" ? activate : !data.active;
+        if (data.active === active) return;
+        data.active = active;
+        (active ? data.onActivate : data.onDeactivate).fire();
+    }
+
+    /**
+     * @description Remove a constrainer from the element for good, along with its solvers, checkers and
+     * mutators. A solving session in progress ends after the callback being executed.
+     */
+    public deleteConstrainer(element: object, constrainer: string) {
+        const data = this.getConstrainerData(element, constrainer);
+        if (!data) return;
+        this.activate(element, constrainer, false);
+        if (data.bridgedObjectList && data.bridgeHandler)
+            data.bridgedObjectList.onChanged.remove(data.bridgeHandler);
+        data.solvers.clear();
+        data.sortedSolvers = [];
+        data.checkers.clear();
+        data.mutators.clear();
+        data.queue = new GradumQueue();
+        this.data(element).constrainers.delete(constrainer);
     }
 
     public getConstrainerData(element: object, constrainer: string): ConstrainerData {
@@ -240,6 +260,7 @@ export class ConstrainerFunctionsUtils {
 
     public setField(element: object, constrainer: string, field: string, value: any) {
         const data = this.getConstrainerData(element, constrainer);
+        if (!data) return;
         if (data.attachedInstance && data.attachedInstance instanceof GradumConstrainer) data.attachedInstance[field] = value;
         else data[field] = value;
         if (field === "objectList") this.ensureObjectListBridge(element, constrainer);

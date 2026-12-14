@@ -34,7 +34,7 @@ type DefineOptions = {
  * @property {RegistryCategory.GradumOperator} GradumOperator - MVC pieces.
  * @property {RegistryCategory.GradumHandler} GradumHandler - Model-only helper.
  * @property {RegistryCategory.GradumInteractor} GradumInteractor - Tool-event listener holder.
- * @property {RegistryCategory.GradumTool} GradumTool - Capture-phase behavior holder.
+ * @property {RegistryCategory.GradumTool} GradumTool - Tool behavior holder.
  * @property {RegistryCategory.GradumConstrainer} GradumConstrainer - Constraint solver.
  * @property {RegistryCategory.GradumView} GradumView - View.
  * @property {RegistryCategory.GradumEmitter} GradumEmitter - Emitter.

@@ -1,7 +1,6 @@
 import {parse, stringify} from "../../utils/dataManipulation/string";
 import {DefineOptions, RegistryCategory, RegistryEntry} from "./define.types";
 import {DefineDecoratorUtils} from "./define.utils";
-import {getSuperMethod} from "../../utils/dataManipulation/prototype";
 import {GradumElementProperties} from "../../gradumElement/gradumElement.types";
 import {gradum} from "../../gradumFunctions/gradumFunctions";
 import {camelToKebabCase, kebabToCamelCase} from "../../utils/conversions/string";
@@ -102,6 +101,21 @@ function define(...args: any[]): any {
 
 /**
  * @internal
+ * @function getOriginalCallback
+ * @description Get the lifecycle callback a hook installed on the given prototype stands in for: the one the
+ * prototype declares, or else the one it inherits. Looked up from the prototype rather than from the instance,
+ * whose class may override the callback and reach the hook through `super`. Call before installing the hook.
+ * @param {object} prototype - The prototype about to receive the hook.
+ * @param {string} key - The name of the callback.
+ * @returns {() => Function} A function returning the callback, or `undefined` if there is none.
+ */
+function getOriginalCallback(prototype: object, key: string): () => Function {
+    const declared = Object.getOwnPropertyDescriptor(prototype, key)?.value;
+    return () => declared ?? Object.getPrototypeOf(prototype)?.[key];
+}
+
+/**
+ * @internal
  * @function applyDefine
  * @template {new (...args: any[]) => HTMLElement} T - The class being defined.
  * @description The shared body behind {@link define} in both its decorator and imperative forms. Registers
@@ -162,8 +176,9 @@ function applyDefine<T extends { new(...args: any[]): HTMLElement }>(
     if (options.injectAttributeBridge !== false && !utils.skipAttributeChangedCallback(prototype)) {
         utils.prototype(prototype).setupAttributeChangedCallback = true;
 
+        const original = getOriginalCallback(prototype, "attributeChangedCallback");
         const wrapper = function (name: string, oldValue?: string, newValue?: string) {
-            getSuperMethod(this, "attributeChangedCallback", wrapper)?.call(this, name, oldValue, newValue);
+            original()?.call(this, name, oldValue, newValue);
             if (newValue === oldValue) return;
             if (utils.data(this).attributeBridgePass) return;
 
@@ -189,8 +204,9 @@ function applyDefine<T extends { new(...args: any[]): HTMLElement }>(
     if (!utils.skipConnectedCallback(prototype)) {
         utils.prototype(prototype).setupConnectedCallback = true;
 
+        const original = getOriginalCallback(prototype, "connectedCallback");
         const wrapper = function () {
-            getSuperMethod(this, "connectedCallback", wrapper)?.call(this);
+            original()?.call(this);
             if (!(this instanceof HTMLElement)) return;
 
             for (const attribute of this.constructor.observedAttributes ?? []) {

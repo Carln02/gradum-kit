@@ -13,6 +13,7 @@ import {GradumModel} from "../model/model";
 import {GradumEmitter} from "../emitter/emitter";
 import {GradumOperator} from "../operator/operator";
 import {addRegistryCategory, define} from "../../decorators/define/define";
+import {detachConstrainer} from "../../gradumFunctions/constrainer/constrainer";
 
 /**
  * @class GradumConstrainer
@@ -189,6 +190,18 @@ class GradumConstrainer<
                 callback: props => this[metadata.name]?.(props)
             });
         });
+    }
+
+    /**
+     * @function detach
+     * @override
+     * @description Let go of everything the constrainer set up on its element. It is deactivated, which fires
+     * `onDeactivate` if it was active, and its solvers, checkers and mutators no longer run. Adding the
+     * constrainer again sets it up anew.
+     */
+    public detach(): void {
+        detachConstrainer(this);
+        super.detach();
     }
 
     /**

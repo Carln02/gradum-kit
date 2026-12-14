@@ -45,6 +45,20 @@ type ListenerData = {
 };
 
 /**
+ * @internal
+ * @type {ParentRelay}
+ * @description How a nested model passes its changes on to a model it is nested in. Paths are relative to the
+ * nested model.
+ * @property {(keys: KeyType[], value: unknown, deleted: boolean) => void} keyChanged - Relay a changed entry.
+ * @property {(basePath: KeyType[], fromIndex: number, offset: number) => void} shiftIndices - Relay the entries
+ * of a list moving after an insertion or a removal.
+ */
+type ParentRelay = {
+    keyChanged: (keys: KeyType[], value: unknown, deleted: boolean) => void,
+    shiftIndices: (basePath: KeyType[], fromIndex: number, offset: number) => void,
+};
+
+/**
  * @class GradumModel
  * @group MVC
  * @category Model
@@ -145,7 +159,8 @@ class GradumModel<
     @auto({defaultValue: true}) public accessor enabledCallbacks: boolean;
 
     /**
-     * @description Whether changes bubble up from nested models to their parent.
+     * @description Whether changes made in nested models are also announced by this model, under the full path
+     * from this model: changing `x` in the model nested at `a` is announced as `a`, `x`.
      */
     @auto({defaultValue: false}) public accessor bubbleChanges: boolean;
 
@@ -264,11 +279,15 @@ class GradumModel<
     private readonly nestedLinks: Map<DataKeyType, () => void> = new Map();
 
     /**
-     * @private
-     * @description The key of a provided nested model whose data this model is currently replacing, so the
-     * change it reports back is not announced twice.
+     * @description The path this model is currently changing through a nested model, if any. It announces that
+     * change itself, so the nested model's own announcement of it is not relayed.
      */
-    private writingNestedKey: DataKeyType;
+    private drivenPath: KeyType[];
+
+    /**
+     * @description The models this one is nested in, as functions relaying its changes to them.
+     */
+    private readonly parentRelays: Set<ParentRelay> = new Set();
 
     /**
      * @protected
@@ -507,18 +526,13 @@ class GradumModel<
         if (model?.providedNestedModels.has(key as DataKeyType)) {
             const nested = model.getNested(key);
             const previous = nested.data;
-            model.writingNestedKey = key as DataKeyType;
-            try {
-                nested.data = value as any;
-            } finally {
-                model.writingNestedKey = undefined;
-            }
+            model.drive([key], () => nested.data = value as any);
             return nested.data !== previous;
         }
 
         if (model) {
             const nested = model.getNested(key);
-            if (nested) nested.data = value;
+            if (nested) model.drive([key], () => nested.data = value);
         }
 
         if (!data || typeof data !== "object") return false;
@@ -548,7 +562,7 @@ class GradumModel<
         if (keys.length < 2) bool = this.internalSet(this, this.data, value, keys[0]);
         else {
             const nested = this.getNested(keys[0]);
-            if (nested) bool = nested.set(value, ...keys.slice(1));
+            if (nested) bool = this.drive(keys, () => nested.set(value, ...keys.slice(1)));
             else bool = this.internalSet(undefined,
                 this.get(keys[0], ...keys.slice(1, -1)), value, keys[keys.length - 1]);
         }
@@ -656,7 +670,7 @@ class GradumModel<
         if (keys.length < 2) key = this.internalAdd(this, this.data, value, keys[0]);
         else {
             const nested = this.getNested(keys[0]);
-            if (nested) key = nested.add(value, ...keys.slice(1));
+            if (nested) key = this.drive(keys, () => nested.add(value, ...keys.slice(1)));
             else key = this.internalAdd(undefined, this.get(keys[0],
                 ...keys.slice(1, -1)), value, keys[keys.length - 1]);
         }
@@ -828,7 +842,7 @@ class GradumModel<
         if (keys.length === 1) this.internalDelete(this, this.data, keys[0]);
         else {
             const nested = this.getNested(keys[0]);
-            if (nested) nested.delete(...keys.slice(1));
+            if (nested) this.drive(keys, () => nested.delete(...keys.slice(1)));
             else {
                 const parentData = this.get(keys[0], ...keys.slice(1, -1));
                 if (typeof parentData !== "object") return;
@@ -874,6 +888,7 @@ class GradumModel<
                 observer.set(instance, ...newPath as DataKeyType[]);
             }
         });
+        this.parentRelays.forEach(relay => relay.shiftIndices(basePath, fromIndex, offset));
     }
 
     /**
@@ -975,7 +990,7 @@ class GradumModel<
         for (const [key, child] of this.nestedModels) {
             if (this.syncProvidedNested(key)) continue;
             const newVal = this.getAction(newData, key);
-            if (child.data !== newVal) child.data = newVal;
+            if (child.data !== newVal) this.drive([key], () => child.data = newVal);
         }
 
         const oldKeys = new Set(this.getKeysAction(oldData));
@@ -1049,8 +1064,8 @@ class GradumModel<
         for (const [key, child] of this.nestedModels) {
             if (this.syncProvidedNested(key)) continue;
             const newData = this.get(key);
-            if (child.data !== newData) child.data = newData;
-            else if (!child.isInitialized) child.initialize();
+            if (child.data !== newData) this.drive([key], () => child.data = newData);
+            else if (!child.isInitialized) this.drive([key], () => child.initialize());
         }
         for (const key of this.keys) this.keyChanged([key]);
         for (const observer of this.changeObservers) observer.observer.initialize();
@@ -1429,7 +1444,7 @@ class GradumModel<
 
         this.signals.get(key)?.emit();
         markDirtyPath(this, keys);
-        if (deleted) this.signals.delete(key);
+        if (deleted && keys.length === 1) this.signals.delete(key);
 
         if (!this.enabledCallbacks) return;
         if (!deleted && !this.nestedModels.has(key) && this.nestedListeners.size > 0)
@@ -1438,6 +1453,52 @@ class GradumModel<
         this.onKeyChanged.fire(value, ...keys);
         this.changeObservers.forEach(({observer, keys: pattern, deep}) =>
             this.matchObserverAndNotify(observer, keys, pattern, [], value, deleted, deep));
+        this.parentRelays.forEach(relay => relay.keyChanged(keys, value, deleted));
+    }
+
+    /**
+     * @private
+     * @function drive
+     * @template Type - What the work returns.
+     * @description Change a nested model as part of a change this model announces itself.
+     * @param {KeyType[]} path - The path this model announces. An undefined last key stands for any key.
+     * @param {() => Type} work - The work changing the nested model.
+     * @returns {Type} Whatever the work returned.
+     */
+    private drive<Type>(path: KeyType[], work: () => Type): Type {
+        const previous = this.drivenPath;
+        this.drivenPath = path;
+        try {
+            return work();
+        } finally {
+            this.drivenPath = previous;
+        }
+    }
+
+    /**
+     * @private
+     * @function isDriving
+     * @description Whether a path is part of the change this model is making through a nested model.
+     * @param {KeyType[]} path - The path to test.
+     * @param {KeyType[]} [driven] - The path being changed.
+     * @returns {boolean} Whether the path is the one being changed, or lies below it.
+     */
+    private isDriving(path: KeyType[], driven: KeyType[] = this.drivenPath): boolean {
+        return !!driven && path.length >= driven.length
+            && driven.every((key, i) => isUndefined(key) || path[i] === key);
+    }
+
+    /**
+     * @protected
+     * @function hearsNestedChanges
+     * @description Whether this model already hears by itself about changes made to a container inside one of
+     * its nested models, in which case they are not relayed to it. Override this method for data that
+     * notifies every model observing it.
+     * @param {any} container - The container holding the changed entry.
+     * @returns {boolean} `false` for plain data.
+     */
+    protected hearsNestedChanges(container: any): boolean {
+        return false;
     }
 
     private matchObserverAndNotify(observer: GradumObserver, incomingKeys: KeyType[], pattern: KeyType[],
@@ -1739,7 +1800,8 @@ class GradumModel<
      *
      * A model this one created follows this model's data at the key. A provided model works the other way
      * around: it owns its data, and this model follows it, so replacing that data from anywhere is reflected
-     * here. Changes inside either kind are relayed up when {@link GradumModel.bubbleChanges} is on.
+     * here. Changes inside either kind are relayed up, under this model's key, when {@link GradumModel.bubbleChanges}
+     * is on.
      * @param {DataKeyType} key - The key.
      * @param {GradumModel} child - The nested model.
      */
@@ -1749,25 +1811,36 @@ class GradumModel<
         if (this.providedNestedModels.has(key)) {
             const followChild = () => {
                 this.syncProvidedNested(key);
-                if (this.writingNestedKey !== key) this.keyChanged([key]);
+                if (!this.isDriving([key])) this.keyChanged([key]);
             };
             child.onDataChanged.add(followChild);
             unlinks.push(() => child.onDataChanged.remove(followChild));
         } else {
-            const followParent = (value: any, changedKey: KeyType) => {
-                if (changedKey !== key) return;
-                if (child.data !== value) child.data = value;
+            const followParent = (value: any, changedKey: KeyType, ...deeperKeys: KeyType[]) => {
+                //A change deeper down comes with the value that changed, not with this child's data.
+                if (changedKey !== key || deeperKeys.length > 0) return;
+                if (child.data !== value) this.drive([key], () => child.data = value);
             };
             this.onKeyChanged.add(followParent);
             unlinks.push(() => this.onKeyChanged.remove(followParent));
         }
 
-        const bubble = (_value: any, ...keys: KeyType[]) => {
-            if (!this.enabledCallbacks || !this.bubbleChanges) return;
-            this.keyChanged(keys, this.get(key));
+        const listens = (containerPath: KeyType[]) => this.enabledCallbacks && this.bubbleChanges
+            && !this.hearsNestedChanges(child.get(...containerPath));
+        const relay: ParentRelay = {
+            keyChanged: (keys, value, deleted) => {
+                const path = [key, ...keys];
+                if (listens(keys.slice(0, -1)) && !this.isDriving(path)) this.keyChanged(path, value, deleted);
+            },
+            shiftIndices: (basePath, fromIndex, offset) => {
+                const path = [key, ...basePath];
+                //The change being made is to an entry of the list, one level below the list that shifts.
+                if (listens(basePath) && !this.isDriving(path, this.drivenPath?.slice(0, -1)))
+                    this.shiftIndices(path, fromIndex, offset);
+            }
         };
-        child.onKeyChanged.add(bubble);
-        unlinks.push(() => child.onKeyChanged.remove(bubble));
+        child.parentRelays.add(relay);
+        unlinks.push(() => child.parentRelays.delete(relay));
 
         this.nestedLinks.set(key, () => unlinks.forEach(unlink => unlink()));
     }

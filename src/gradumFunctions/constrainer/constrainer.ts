@@ -12,8 +12,23 @@ import {GradumQueue} from "../../gradumComponents/datatypes/queue/queue";
 import {binaryInsert} from "../../utils/computations/arrays";
 import {randomString} from "../../utils/computations/random";
 import {GradumNodeList} from "../../gradumComponents/datatypes/nodeList/nodeList";
+import {GradumConstrainer} from "../../mvc/constrainer/constrainer";
+import {gradum} from "../gradumFunctions";
 
 const utils = new ConstrainerFunctionsUtils();
+
+/**
+ * @internal
+ * @function detachConstrainer
+ * @description Remove the constrainer the given instance set up on its element, so that nothing it declared
+ * runs anymore. Does nothing if another instance has since taken over the name.
+ * @param {GradumConstrainer} instance - The constrainer being detached.
+ */
+export function detachConstrainer(instance: GradumConstrainer) {
+    const host = gradum(instance).element;
+    if (utils.getConstrainerData(host, instance.constrainerName)?.attachedInstance !== instance) return;
+    utils.deleteConstrainer(host, instance.constrainerName);
+}
 
 /**
  * @internal
@@ -28,7 +43,8 @@ export function setupConstrainerFunctions() {
         constrainer: string,
         options?: MakeConstrainerOptions
     ): GradumSelector {
-        if (!utils.getConstrainerData(this, constrainer)) utils.createConstrainer(this, constrainer);
+        const isNew = !utils.getConstrainerData(this, constrainer);
+        if (isNew) utils.createConstrainer(this, constrainer);
         if (options?.onActivate) this.onConstrainerActivate(constrainer).add(options.onActivate);
         if (options?.onDeactivate) this.onConstrainerDeactivate(constrainer).add(options.onDeactivate);
         if (options?.priority) utils.getConstrainerData(this, constrainer).priority = options.priority;
@@ -37,7 +53,11 @@ export function setupConstrainerFunctions() {
             // The instance may shadow the data's objectList — rewire the onObjectListChange bridge.
             utils.ensureObjectListBridge(this, constrainer);
         }
-        if (options?.active || options?.active === undefined) utils.activate(this, constrainer, true);
+        if (options?.active || options?.active === undefined) {
+            //A new constrainer starts out active, rather than being turned on: only the latter is announced.
+            if (isNew) utils.getConstrainerData(this, constrainer).active = true;
+            else utils.activate(this, constrainer, true);
+        }
         return this;
     }
 
@@ -94,7 +114,7 @@ export function setupConstrainerFunctions() {
         this: GradumSelector,
         constrainer: string = utils.getDefaultConstrainer(this),
     ): GradumSelector {
-        if (constrainer) utils.getConstrainers(this).forEach(enf => utils.activate(this, constrainer, constrainer === enf));
+        if (constrainer) utils.getConstrainers(this).forEach(enf => utils.activate(this, enf, constrainer === enf));
         return this;
     }
 
@@ -173,7 +193,7 @@ export function setupConstrainerFunctions() {
         this: GradumSelector,
         constrainer: string = utils.getDefaultConstrainer(this)
     ): GradumQueue<object> {
-        return utils.getConstrainerData(this, constrainer).queue;
+        return utils.getConstrainerData(this, constrainer)?.queue;
     }
 
     GradumSelector.prototype.getDefaultConstrainerQueue = function _getDefaultConstrainerQueue(
@@ -205,7 +225,7 @@ export function setupConstrainerFunctions() {
         constrainer: string = utils.getDefaultConstrainer(this)
     ): number {
         if (!object) return 0;
-        const map = utils.getConstrainerData(this, constrainer).passes;
+        const map = utils.getConstrainerData(this, constrainer)?.passes;
         if (!map || !(map instanceof WeakMap)) return 0;
         return map.get(object) ?? 0;
     }
@@ -243,7 +263,7 @@ export function setupConstrainerFunctions() {
         constrainer: string = utils.getDefaultConstrainer(this)
     ): GradumSelector {
         if (!data || typeof data !== "object") data = {};
-        utils.getConstrainerData(this.element, constrainer).customData.set(object, data);
+        utils.getConstrainerData(this.element, constrainer)?.customData.set(object, data);
         return this;
     }
 
@@ -255,7 +275,7 @@ export function setupConstrainerFunctions() {
     ): GradumSelector {
         if (!properties || !properties.name || !properties.callback) return this;
         const constrainer = properties.constrainer || utils.getDefaultConstrainer(this);
-        utils.getConstrainerData(this, constrainer).checkers?.set(properties.name, properties.callback);
+        utils.getConstrainerData(this, constrainer)?.checkers?.set(properties.name, properties.callback);
         return this;
     }
 
@@ -264,7 +284,7 @@ export function setupConstrainerFunctions() {
         name: string,
         constrainer: string = utils.getDefaultConstrainer(this)
     ): GradumSelector {
-        utils.getConstrainerData(this, constrainer).checkers?.delete(name);
+        utils.getConstrainerData(this, constrainer)?.checkers?.delete(name);
         return this;
     }
 
@@ -272,7 +292,7 @@ export function setupConstrainerFunctions() {
         this: GradumSelector,
         constrainer: string = utils.getDefaultConstrainer(this)
     ): GradumSelector {
-        utils.getConstrainerData(this, constrainer).checkers?.clear();
+        utils.getConstrainerData(this, constrainer)?.checkers?.clear();
         return this;
     }
 
@@ -285,7 +305,7 @@ export function setupConstrainerFunctions() {
         if (!properties.constrainer) return true;
 
         const constrainer = properties.constrainer || utils.getDefaultConstrainer(this);
-        for (const checker of utils.getConstrainerData(this, constrainer).checkers.values()) {
+        for (const checker of utils.getConstrainerData(this, constrainer)?.checkers.values() ?? []) {
             if (!checker(properties)) return false;
         }
         return true;
@@ -319,7 +339,7 @@ export function setupConstrainerFunctions() {
     ): GradumSelector {
         if (!properties || !properties.name || !properties.callback) return this;
         const constrainer = properties.constrainer || utils.getDefaultConstrainer(this);
-        utils.getConstrainerData(this, constrainer).mutators?.set(properties.name, properties.callback);
+        utils.getConstrainerData(this, constrainer)?.mutators?.set(properties.name, properties.callback);
         return this;
     }
 
@@ -328,7 +348,7 @@ export function setupConstrainerFunctions() {
         name: string,
         constrainer: string = utils.getDefaultConstrainer(this)
     ): GradumSelector {
-        utils.getConstrainerData(this, constrainer).mutators?.delete(name);
+        utils.getConstrainerData(this, constrainer)?.mutators?.delete(name);
         return this;
     }
 
@@ -336,7 +356,7 @@ export function setupConstrainerFunctions() {
         this: GradumSelector,
         constrainer: string = utils.getDefaultConstrainer(this)
     ): GradumSelector {
-        utils.getConstrainerData(this, constrainer).mutators?.clear();
+        utils.getConstrainerData(this, constrainer)?.mutators?.clear();
         return this;
     }
 
@@ -348,7 +368,7 @@ export function setupConstrainerFunctions() {
         utils.setupConstrainerCallbackProperties(this, properties);
         if (!properties.constrainer) return this;
 
-        const mutation = utils.getConstrainerData(this, properties.constrainer).mutators?.get(properties.mutation);
+        const mutation = utils.getConstrainerData(this, properties.constrainer)?.mutators?.get(properties.mutation);
         if (mutation) return mutation(properties);
     }
 

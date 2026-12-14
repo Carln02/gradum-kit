@@ -1,2180 +1,2027 @@
+---
+name: component-guide
+description: Architecture and API guide for Gradum (the architecture) and Gradum Kit (its TypeScript toolkit). Covers elements, views, models, operators, handlers, interactors, tools, constrainers, signals, effects, observers, events and Y.js sync. Use this whenever creating, extending, reviewing or debugging code built on Gradum Kit - adding a component, feature, tool, interaction, layout, constraint or shared model, or deciding where a piece of behaviour should live. Explicit developer instructions always outrank it.
+---
+
 # Gradum Kit Component Guide
 
-> Reference for writing new components or diagnosing broken ones. Covers the full
-> Gradum Kit MVC stack: Model, View, Element, Operator, Handler, Interactor, Tool,
-> Constrainer.
->
-> **Naming:** this library was previously `TurboDOMBuilder`. Every `Turbo*` identifier is
-> now `Gradum*`, and the selector `turbo()` is now `gradum()`. DOM-visible strings moved
-> too: custom element tags are `gradum-*`, events are `gradum-click` / `gradum-drag-start`,
-> and CSS classes are `.gradum-*`.
->
-> Code examples are drawn from the VideoClipper project (`vc-*` elements: Card, Clip,
-> Timeline, Renderer) and from `demos/tutorial2` (`my-*` elements: Canvas, Square, Note,
-> CheckItem, SideButton, Clock, Text). Anything prefixed `Gradum` is library API; anything
-> else is application code shown for illustration.
->
-> **The one idea to keep in mind:** a feature is a class in its own file, attached to the
-> component(s) that need it. Adding behaviour, adding UI, changing a layout, or enforcing a
-> rule usually means writing a new operator, interactor, view, tool or constrainer and
-> listing it on the component, rather than growing an existing class. See §1b.
->
-> **The balance:** a new file is the default, but generalize an existing class instead
-> (a field, an option, a protected hook) when **either** of these holds:
-> 1. a new file would **duplicate a significant amount of existing code**, or
-> 2. generalizing is **easier and simpler** to implement than writing a new file.
->
-> The variation is then configuration or a small subclass. See §1d.
+**Gradum** is the programming architecture: the concepts, principles and ways of organizing
+Creative Support Tools (CSTs). **Gradum Kit** is the concrete TypeScript toolkit that
+implements it: the classes, APIs, signals, effects and other mechanisms you write code with.
+Part I covers Gradum only. Parts II and III cover Gradum Kit.
+
+## How to use this guide
+
+> **The developer's explicit instructions always take precedence over this guide's architectural
+> recommendations. This guide describes Gradum Kit's intended programming model and provides
+> useful defaults when implementation decisions are left open. Do not override, reinterpret, or
+> resist an explicit architectural or implementation decision simply because another approach is
+> recommended here.**
+
+In practice:
+
+1. **Follow explicit decisions.** If the developer asks for one class, a certain file layout, or
+   a direct mutation, implement that. Don't add a lecture or a second version.
+2. **Leave working code alone.** Don't restructure, split or rename existing code because this
+   guide would have organized it differently.
+3. **Don't add abstractions because they are described here.** Every piece is optional.
+4. **Use the guide where the request is silent.** It supplies defaults for open decisions. The
+   conventions already present in the project come before those defaults.
+5. **Explain real limitations.** If an instruction conflicts with how the toolkit works, say what
+   the limitation is. Don't quietly build something else.
+
+**How to read the examples.** Each example shows how one particular case was handled, under that
+case's assumptions. Examples teach a way of thinking about a problem. They do not prescribe its
+solution. A similar-looking request may deserve a different answer, so reuse the reasoning before
+reusing the code.
+
+**Wording.** "Typically", "consider" and "by default" mark recommendations. "Must", "never" and
+"required" are reserved for technical requirements, where ignoring them breaks something.
+
+## Table of contents
+
+**Part I. Architectural Philosophy (Gradum)**
+
+1. [Components as Fundamental Building Blocks](#1-components-as-fundamental-building-blocks)
+2. [Components and Their Pieces](#2-components-and-their-pieces)
+3. [Optionality, Composition, and Replaceability](#3-optionality-composition-and-replaceability)
+4. [Extending Components Through Composition](#4-extending-components-through-composition)
+5. [Views and Alternative Representations](#5-views-and-alternative-representations)
+6. [Constraints as Independent Pieces](#6-constraints-as-independent-pieces)
+7. [Reuse Within and Across Applications](#7-reuse-within-and-across-applications)
+8. [Incremental Architecture and Gradual Decomposition](#8-incremental-architecture-and-gradual-decomposition)
+
+**Part II. Technical Reference (Gradum Kit)**
+
+9. [Architecture Overview and Class Relationships](#9-architecture-overview-and-class-relationships)
+10. [Elements](#10-elements)
+11. [Views](#11-views)
+12. [Models and State Management](#12-models-and-state-management)
+13. [Operators](#13-operators)
+14. [Handlers](#14-handlers)
+15. [Interactors](#15-interactors)
+16. [Tools](#16-tools)
+17. [Constrainers](#17-constrainers)
+18. [Shared Infrastructure and APIs](#18-shared-infrastructure-and-apis)
+
+**Part III. Development Procedures and Patterns (Gradum Kit)**
+
+19. [Starting a New Application](#19-starting-a-new-application)
+20. [Organizing Components and Files](#20-organizing-components-and-files)
+21. [Creating and Extending Components](#21-creating-and-extending-components)
+22. [Implementing a New Feature](#22-implementing-a-new-feature)
+23. [Changing Layouts and Representations](#23-changing-layouts-and-representations)
+24. [Implementing a New Tool](#24-implementing-a-new-tool)
+25. [Implementing Interactors](#25-implementing-interactors)
+26. [Implementing Constraints](#26-implementing-constraints)
+27. [Organizing UI Creation, Layout, and Listeners](#27-organizing-ui-creation-layout-and-listeners)
+28. [Managing State and Data](#28-managing-state-and-data)
+29. [Reusing and Sharing Pieces](#29-reusing-and-sharing-pieces)
+30. [General Development Guidelines and Common Mistakes](#30-general-development-guidelines-and-common-mistakes)
 
 ---
 
-## 1. Architecture Overview
+# PART I. Architectural Philosophy
 
-Every feature is split across up to seven class types:
+This part describes Gradum, independently of any toolkit, class or API.
 
-| Class | Base | Knows About | Purpose |
-|---|---|---|---|
-| `MyElement` | `GradumElement` | view, model | The custom HTML element. Public API surface. |
-| `MyView` | `GradumView` | element, model | DOM construction + reactive rendering. |
-| `MyModel` | `GradumYModel` or `GradumModel` | data only | State, signals, Y.js sync. |
-| `MyOperator` | `GradumOperator` | element, view, model | One feature attached to one element: logic **and** the UI it needs. |
-| `MyHandler` | `GradumHandler` | model only | Pure model-level logic helpers. The only UI-free role. |
-| `MyInteractor` | `GradumInteractor` | element, view, model | Tool-event listeners attached to one element (may own UI too). |
-| `MyConstrainer` | `GradumConstrainer` | element, view, model | Declarative constraints solved over objects. |
-| `MyTool` | `GradumTool` | the element it's applied to | What happens when the user acts with a tool (move, resize, add…). |
+## 1. Components as Fundamental Building Blocks
 
-Every role is optional. A small component can be a single `GradumElement` with its own
-`@dataSignal` fields, `@effect` methods and `setupUI*` methods and no view or model class at
-all (§5g); split it up when it grows or when a part should be reusable.
+A Gradum application is a set of **components**. A component is anything the developer finds
+useful to treat as a unit: something with an identity, and usually some state, appearance or
+behaviour of its own.
 
-`GradumModel` = local in-memory state. `GradumYModel` = state synced to Y.js (used for
-anything that needs multi-client or cross-session persistence).
+A component can be:
 
-**Inheritance worth knowing:** `GradumOperator` is the base for three of these —
-`GradumTool`, `GradumInteractor`, and `GradumConstrainer` all extend it. That is why they
-share `.element` / `.view` / `.model` / `.emitter`, support `@effect`, and have the same
-four-phase lifecycle as a view (`setupUIElements` → `setupUILayout` → `setupUIListeners`
-→ `setupChangedCallbacks`, §4a).
+- a visual object the user manipulates, such as a shape, a note or an image
+- a container that holds other components, such as a workspace, a panel or a list
+- an interface element, such as a button, a toolbar or a menu
+- an interactive affordance, such as a handle or a slider
+- something nonvisual, such as a playback clock, a session or a document
 
-```
-GradumOperator
-  ├─ GradumTool         (@behavior, capture phase, toolName)
-  ├─ GradumInteractor   (@listener, bubble phase, toolName + target)
-  └─ GradumConstrainer  (@solver / @checker / @mutator)
-```
+Nothing decides in advance what deserves to be a component. The same label can be plain content
+inside a larger component in one application, and a component in another where users select, move
+and style it. The developer draws those boundaries, according to what the application needs to
+name, reuse, vary or manipulate.
 
----
+Components can contain other components, and an application is itself usually one component that
+contains the rest.
 
-## 1b. Composition: One Feature, One File
+## 2. Components and Their Pieces
 
-Before touching an existing class, ask which role the change belongs to, write it as a new
-class in its own file, and attach it. Existing classes stay small and features can be
-mixed per component, per instance, or at runtime. This applies to **new features**; a
-variation of a feature that already exists is handled by generalizing it instead (§1d).
+A component can be made of **pieces**. Each kind of piece answers a different question.
 
-| I want to… | Write a… | Attach it with… |
-|---|---|---|
-| Add behaviour + its UI to a component (a lock with a button) | `GradumOperator` subclass with UI phases (§6) | `operators:` in `defaultProperties` |
-| Add a handle/affordance that drives a tool (a resize handle) | `GradumInteractor` that creates the handle (§8) | `interactors:` |
-| Change a component's layout or rendering | `GradumView` subclass of the existing view | `view:` in `defaultProperties`, or per instance in `create({view})` |
-| Specialise an existing feature (lock **also** while typing) | Subclass of that operator/interactor | Replace it in the subclass component's `defaultProperties` |
-| Add a user action (move, resize, add-a-note) | `GradumTool` (§9) | `tools:` on a button / element |
-| Add a variant of an existing action (resize from the centre) | A field or hook on the existing tool, plus a small subclass that sets it (§1d) | `tools:` on a button / element |
-| Enforce a rule that must always hold, or something that should follow from interactions whatever caused them (snap, min size, alignment, an object joining or leaving whatever it is dragged onto) | `GradumConstrainer` (§10) | `constrainers:` on the container (or on the object that holds others) |
-| Add model-only logic | `GradumHandler` (§7) | `handlers:` |
-| A reusable widget | A small `GradumElement` (SideButton, CheckItem) | `create()` it from whatever needs it |
-
-Every plural role takes a class, an instance, or an array of either, and can also be
-added and removed at runtime: `gradum(el).addOperator(...)` / `removeOperator(key | instance)`
-(same for interactors, tools, constrainers, handlers). A removed operator also removes the
-DOM it added (§6). The plural setters (`gradum(el).operators = [...]`) **add**; they don't
-replace.
-
-**Swapping the view or model at runtime** (`el.view = X` / `el.model = m`, or through
-`gradum(el)`):
-
-| Call | Effect on an initialized element |
+| Piece | Question it answers |
 |---|---|
-| `el.view = OtherView` (class or instance) | Old view detached (its DOM, listeners, effects, observers). Operators and interactors are rebuilt against the new view, since their UI may live inside it. |
-| `gradum(el).removeView()` / `el.view = undefined` | View removed; operators/interactors rebuilt without one. |
-| `el.model = otherModel` | View, operators and interactors rebuilt against the new model; effects of the element, tools and constrainers restart. The old model stops driving this element. |
-| `gradum(el).removeModel()` / `el.model = undefined` / `model.detach(el)` | Element left **unbound**: view, operators and interactors torn down until a model is attached again, which rebuilds everything. |
-| `model.detach()` | Detached from every element it backs. |
-| `model.attachedElements` | Every element currently using the model. |
+| **Element** | What is this component, and how does the rest of the application address it? |
+| **View** | How is it represented? |
+| **Model** | What does it know? |
+| **Operator** | What can it do, or what feature does it have? |
+| **Handler** | What logic does its data need? |
+| **Interactor** | How does it respond to the user acting on it? |
+| **Tool** | What does the user's current action mean when applied to something? |
+| **Constrainer** | What must hold among these things? |
 
-A model can back several elements (`b.model = a.model`); they share the same data, and
-detaching it from one leaves the others working (§3g). Styles a view's effects set on the
-element itself (transform, size…) stay until the new view sets them. Before the element
-initializes, these setters just replace the piece.
+Take a shape that users place in a workspace:
 
-**Worked example (`demos/tutorial2`).** Square gets a lock and a resize handle without
-`Square` or `SquareView` knowing about either:
+- its **element** is the shape itself, with the properties others use: position, size, color
+- its **model** stores those values
+- its **view** draws it
+- an **operator** lets it be locked
+- an **interactor** gives it a resize handle
+- a **constrainer**, probably owned by the workspace, keeps it inside the bounds
+- a **tool**, belonging to no shape in particular, moves whatever it is applied to
 
-```typescript
-// square.ts
-export class Square extends GradumElement<SquareView, any, SquareModel> {
-    public static defaultProperties = {
-        view: SquareView,                       // position, size, colour only
-        model: SquareModel,
-        interactors: SquareResizeInteractor,    // creates + places a ResizeHandle
-        operators: SquareLockOperator           // creates a SideButton, locks on click
-    };
-}
+These are conceptual responsibilities first. A shape that only needs a position and a color can be
+one piece that does everything. Splitting is available when it helps, one piece at a time, and a
+component with three pieces is not less finished than one with eight.
+
+Some boundaries are easy to blur:
+
+- **Operator and handler.** An operator belongs to the component and may involve its appearance
+  and interaction. A handler belongs to the data and knows nothing of the representation.
+- **Interactor and tool.** An interactor describes how *this component* responds. A tool describes
+  what *an action* does, to whatever it meets.
+- **Operator and constrainer.** An operator adds behaviour. A constrainer states a rule or
+  relationship that other behaviours are held to.
+
+## 3. Optionality, Composition, and Replaceability
+
+**Optionality.** No piece is mandatory. A component has the pieces its requirements call for.
+
+**Composability.** Pieces add up. A component gains a capability by receiving a piece, and the
+existing pieces don't need to know about the new one.
+
+**Reusability through contracts.** A piece is reusable to the degree that it relies on *what
+something offers* rather than *what something is*. A moving action that needs "something with a
+position" works on components that don't exist yet. One that needs "a shape" works on shapes.
+
+**Replaceability.** When a piece has a clear responsibility, another piece with the same
+responsibility can take its place: a compact view for a detailed one, a synchronized model for a
+local one, a strict rule for a lenient one.
+
+**Dynamic composition.** Composition is not limited to the moment a component is written. A
+capability can be attached while the application runs, then removed. A component can gain editing
+affordances only while selected, or change representation while keeping its identity and data.
+
+None of these is a goal by itself. They are worth paying for where variation, reuse or change
+is real or likely.
+
+## 4. Extending Components Through Composition
+
+When a component needs something new, ask what *kind* of thing it is. The kind suggests a place.
+
+| What is being added | Typical place |
+|---|---|
+| Independent behaviour or feature | a new operator |
+| A direct affordance, such as a handle | a new interactor |
+| A different layout or appearance | a new view |
+| A rule, or a relationship among objects | a new constrainer |
+| A user action that can apply to things | a new tool |
+| Logic on the data itself | a new handler |
+| A change in how data is represented or stored | an extended or replaced model |
+| A change in the public interface or identity | an extended or modified element |
+
+For example, to make a shape lockable: locking is an independent feature, so an operator fits. The
+shape's view and data stay as they were, and the same operator may later serve a panel.
+
+These are defaults, not mandatory routes. **Modifying an existing piece is sometimes better:**
+
+- the new behaviour is a small variation of one that already exists
+- separating it would duplicate a significant amount of code
+- it is so entangled with an existing piece that a boundary would be artificial
+- the component is small, and one more method is clearer than one more concept
+
+A useful test: would someone reading the component look for this in its own place, or expect it
+where the related behaviour already is?
+
+## 5. Views and Alternative Representations
+
+A component's **identity and data** are separate from its **representation**. A note is the same
+note whether shown as a full card, a compact card, or a line in a side panel.
+
+Two consequences follow.
+
+**One component can have different views.** A view decides the layout, so another layout can be
+another view. The new view can *extend* an existing one when they share most of their structure, or
+be *independent* when they share only the data. Extending keeps shared behaviour in one place.
+Independence avoids inheriting structure only to undo it. If most of an extension cancels what it
+inherits, independence is usually the better choice.
+
+**One object can have several representations at once.** When the workspace shows an object and a
+panel lists it, both represent the same data. Neither is the source of the other. An edit made
+through either one changes the data, and both follow. Copying data between representations creates
+two truths that have to be reconciled.
+
+While only one representation exists, its component can keep the data to itself. The question of
+sharing arises with the second one.
+
+## 6. Constraints as Independent Pieces
+
+Many rules don't belong to a single action: objects stay inside their container, sizes align to a
+step, two things remain attached. If each action enforced the rule, each would repeat it, and the
+next action could forget it.
+
+A constraint can be its own piece, stating *what must hold*, independently of *what caused the
+change*. Whether an object was dragged, nudged with a key, or repositioned by a command, the rule is
+the same rule. Actions stay simple, and the rule can be added, replaced or suspended without
+touching them.
+
+Applying a rule to a given kind of change still takes some wiring. Independence means the rule is
+written once, not that it applies itself everywhere by magic.
+
+Not every validation needs to be a constraint. A value that must stay between 0 and 1 belongs
+with that value. A condition of one action belongs with that action. Constraints earn their place
+when a rule concerns several objects, or several ways of changing them.
+
+## 7. Reuse Within and Across Applications
+
+Pieces with clear contracts can travel: the same locking behaviour on shapes and panels, the same
+moving action on everything with a position, the same alignment rule in two containers, the same
+toolbar in two applications.
+
+This is a possibility, not a requirement. A piece written for one component, using that component's
+particulars, is perfectly good. Generality costs something: options, indirection, and guesses about
+needs that may never come. Usually it is cheaper to write the specific piece, then generalize when
+a second use shows what actually varies.
+
+## 8. Incremental Architecture and Gradual Decomposition
+
+An architecture doesn't need to be decided at the start. A component can grow through stages.
+
+1. **Start simple.** One piece holds the state, appearance and behaviour.
+2. **Extract what becomes distinct.** When the appearance needs a variant, it becomes a view. When
+   data is shared or synchronized, it becomes a model. When a feature is wanted elsewhere, it
+   becomes an operator.
+3. **Replace what changes.** Once a responsibility has its own piece, that piece can be exchanged.
+
+Each step answers a need that has appeared. Signals that a step is worth taking:
+
+- the same code is about to be written a second time
+- a part must vary while the rest stays the same
+- a part must be turned on and off, or attached to something else
+- a piece has become hard to read because it does unrelated things
+
+Without such a signal, staying simple is a legitimate choice, including permanently.
+
+---
+
+# PART II. Technical Reference
+
+Gradum Kit's API. Everything here is exported by `gradum-kit`. Anything prefixed `Gradum` is library
+code. Other classes in the examples are application code. Imports are omitted for brevity.
+
+## 9. Architecture Overview and Class Relationships
+
+| Piece | Base class | Can reach | Typical responsibility |
+|---|---|---|---|
+| Element | `GradumElement` | view, model, emitter, all its pieces | custom HTML element, public API |
+| View | `GradumView` | `element`, `model`, `emitter` | DOM structure and reactive rendering |
+| Model | `GradumModel` (local), `GradumYModel` (Y.js) | its data, its handlers | state and change notification |
+| Operator | `GradumOperator` | `element`, `view`, `model`, `emitter` | one feature: logic and the UI it needs |
+| Handler | `GradumHandler` | `model` only | model-level logic |
+| Interactor | `GradumInteractor` | same as operator | event listeners, affordances |
+| Tool | `GradumTool` | same as operator, for the element that *carries* it | what an action does to its target |
+| Constrainer | `GradumConstrainer` | same as operator | rules over a list of objects |
+
+```text
+HTMLElement
+└── GradumElement                     GradumModel
+                                      └── GradumYModel
+GradumView
+└── GradumOperator
+    ├── GradumInteractor              GradumHandler
+    ├── GradumTool
+    └── GradumConstrainer             GradumEmitter
 ```
 
-Note extends Square and swaps in specialised pieces; the checklist variant only swaps the
-view, per instance:
+Because operators, interactors, tools and constrainers are all descended from `GradumView`, they
+share its lifecycle (§11) and can all own DOM.
+
+Other element bases:
+
+- `GradumProxiedElement` wraps an HTML element instead of being one.
+- `GradumHeadlessElement` has no DOM at all. Its `@listener`s need an explicit `target`.
+- `GradumBaseElement` is the minimal base.
+
+**Not every component has every piece.** A lone `GradumElement` subclass is a complete component
+(§10.6).
+
+### 9.1 Initialization order
+
+`create()` builds the element, applies its properties, then calls `initialize()` once:
+
+1. the **element's own** phases: `setupUIElements` → `setupUILayout` → `setupUIListeners` →
+   `setupChangedCallbacks`
+2. `setupUIElements` on the view, operators, interactors, tools and constrainers
+3. `setupUILayout` on the same pieces
+4. the view's listeners, changed callbacks and effects, then the same for each other piece
+5. handlers
+6. the **model**, last, so the callbacks registered above see the initial data
+7. the element's own `@effect`s
+
+Consequences:
+
+- In the element's own `setup*` phases, the DOM built by the view and operators **does not exist
+  yet**. For work that needs the finished component, override `initialize()` and put it after
+  `super.initialize()`.
+- In any piece's `setupUILayout`, every piece's `setupUIElements` has already run.
+
+A piece added to an already initialized element initializes itself on the spot.
+
+## 10. Elements
+
+### 10.1 Defining
 
 ```typescript
-// note.ts
-export class Note extends Square<NoteView, NoteModel> {
+export class Note extends GradumElement<NoteView, object, NoteModel> {
   public static defaultProperties = {
-    view: NoteView,                         // extends SquareView: adds title + content
-    model: NoteModel,                       // extends SquareModel
-    operators: NoteLockOperator             // extends SquareLockOperator: lock while typing
+    view: NoteView,
+    model: NoteModel,
+    operators: LockOperator,
+    interactors: [ResizeInteractor, HoverInteractor]
   };
+
+  @expose("model") public position: Point;
 }
 
-// addChecklistNote.tool.ts — same component, different layout
-Note.create({parent: canvas, view: NoteChecklistView, data: {...}});
+define(Note, "my-note");
 ```
+
+`define(Class, elementName?, className?, options?)` registers the custom element. The tag defaults to
+the kebab-cased class name. The decorator form is `@define(className, elementName?, options?)`, with
+the class name as a string. Elements also receive the tag names of their
+prototype chain as CSS classes, so a subclass of `my-note` can be styled through `.my-note`.
+
+Defined classes go into a registry: `findRegistered(name, category?)`, `getRegisteredElements()`,
+`getRegisteredMvc()`, `getAllRegistered()`.
+
+### 10.2 Creating
 
 ```typescript
-// note.lockOperator.ts — the whole "lock while typing" feature
-export class NoteLockOperator extends SquareLockOperator {
-  protected setupUIListeners() {
-    super.setupUIListeners();
-    gradum(this).on("input", (e: Event) => {
-      if ((e.target as HTMLElement).isContentEditable) this.emitter.fire("lock");
-    });
-    gradum(this).on("focusout", () => {
-      if (this.lockButton.matches(":hover")) return;
-      this.emitter.fire("unlock");
-    });
-  }
-}
-```
-
-**Keep pieces loosely coupled:**
-- Talk through the shared `emitter` (`this.emitter.fire("lock")`) rather than calling another
-  operator directly, so either side can be swapped.
-- Tools ask the component to act (`target.move?.(delta)`) and only fall back to
-  duck-typing its fields. Constrainers choose case by case. Neither checks `instanceof` (§1c).
-- Expose events from a widget as `Delegate`s (`public readonly onDelete = new Delegate()`)
-  and let the parent decide what they mean.
-
----
-
-## 1c. Contracts, Not Classes
-
-Tools, constrainers, operators and interactors should assume **as little as possible**
-about the component they act on. Write them against a small contract (a method or a
-field), never against a class. A component then opts in by meeting the contract, and
-decides for itself what the action means.
-
-### Tools: check, delegate, then fall back
-
-When implementing a tool, follow this priority order when interacting with a target component:
-
-1. **Check whether the component is interactable.** Check its metadata or relevant capabilities (e.g. `modifiable`, `selectable`). If the component explicitly disallows the interaction, skip it and let the event propagate.
-2. **Delegate to a component method.** Prefer calling a method that handles the action (`move()`, `resize()`, `select()`, etc.). This allows the component to define, constrain, redirect, or refuse the behaviour itself.
-3. **Fall back to direct property manipulation.** If no suitable method exists, check whether the component exposes compatible properties that allow the tool to perform the action generically.
-4. **Skip unsupported components.** If none of these approaches applies, let the event propagate to the next element in the event path.
-
-Method delegation is the preferred integration point, not a requirement. Simple components should not need to implement custom methods for every tool they support.
-
-The tool should therefore be written against capabilities rather than specific component classes. Never rely on `instanceof` checks to determine whether a component supports an action.
-
-**Example — MoveTool:**
-
-```typescript
-@behavior() public drag(e: GradumDragEvent, el: Node) {
-  if (!gradum(el).metadata?.get("modifiable"))
-    return Propagation.propagate;
-
-  if ("move" in el && typeof el.move === "function")
-    el.move(e.deltaPosition);
-  else if ("translate" in el && typeof el.translate === "function")
-    el.translate(e.deltaPosition);
-  else if ("position" in el && typeof el.position === "object")
-    el.position = e.deltaPosition.add(el.position as Coordinate);
-  else
-    return Propagation.propagate;
-
-  return Propagation.stopPropagation;
-}
-```
-
-**Why this order?**
-
-- **Interactability first:** Components can explicitly opt out of interactions.
-- **Methods second:** Components retain control over the semantics of an action. A group can move its children, a connection can move its endpoints, and a pinned note can restrict its movement.
-- **Properties third:** Generic tools remain useful with simple components that expose compatible data but do not implement dedicated behaviour.
-- **Propagation last:** Unsupported interactions can be handled by another element in the event path, such as a movable parent.
-
-### Constrainers: decide case by case
-
-A constrainer enforces a rule that belongs to the container, so it is often right for it
-to read and write the objects' fields directly. A sticky line aligning the squares
-attached to it, or a size clamp, is the container's rule, and routing it through a method
-on each object adds nothing. Calling a method on the object is worth it only when
-objects should be able to apply or refuse the rule their own way (a snap that a group
-applies to its bounding box, for example).
-
-Whichever you pick, the rule about classes still holds. Check for the field or method
-(`"position" in object && object.position instanceof Point`), not `object instanceof Square`,
-so the constrainer works on anything that has what it needs.
-
-### Operators and interactors: depend on the element as little as possible
-
-Operators and interactors are attached to a component, so they can assume more, but every
-assumption limits which components they can be attached to:
-
-- **Type them loosely.** Prefer `GradumOperator<Node>` / `GradumInteractor<Node>` over
-  `GradumOperator<Square, SquareView, SquareModel>`. Narrow the type only for what you
-  actually use.
-- **Act through `gradum(this)`** (which targets the element) for children, classes,
-  styles and tool state, rather than through element-specific members.
-- **Talk through the emitter** (`lock`, `unlock`, `lockChanged`), not by calling another
-  piece's methods.
-- **Treat the view as optional.** If you need a place to put UI, fall back to the element:
-  `gradum(this.view?.panel ?? this.element).addChild(...)`.
-- **Call the element's methods the same way tools do**: `this.element.move?.(delta)` rather
-  than writing `position` directly, so the component keeps control.
-- **Read data by key, with a default**, rather than assuming a field exists
-  (`this.model?.get("color") ?? "black"`).
-
-`SquareLockOperator` (§6a) and `SquareResizeInteractor` (§8) follow this: they only use
-`gradum(this)` and the emitter, so they can be attached to any component, not just squares.
-
-### Smells to avoid
-
-- **Per-tool listeners that forward to something else.** An interactor with one listener
-  per tool name, each passing the event on to another element (`applyTool`, calling its
-  methods), re-implements tools, and needs a new listener for every new tool. If a tool
-  should affect a component, make the component meet that tool's contract (§1c).
-  Interactors are for interaction that is specific to the component and that no generic
-  tool covers, and even then consider whether it should be a tool with a contract.
-- **One component carrying out another's behaviour.** Code that changes an object (moving
-  it, restructuring it, converting its coordinates, deleting it) belongs to that object,
-  as a method other pieces call, or to its model. Whoever triggers it (a tool, a different
-  component, a shortcut, a menu) then calls the same thing.
-- **Rules written into tools or operators.** If something should always follow from an
-  interaction (an object snapping, joining or leaving whatever it overlaps, staying
-  aligned), it's a constrainer (§10), not extra code in the move tool or in an operator
-  watching drags. Code like that only covers the tools it was written into, and is
-  duplicated by the next tool that needs it.
-- **Checking a long list of fields to decide what something "is".** Check for the one
-  method or field the action needs, and let the object handle the rest.
-
----
-
-## 1d. Generalize or Add a File?
-
-§1b keeps classes small by adding features as new files. Taken too far, it produces
-near-copies: two tools, operators or views that differ by a sign, a factor or one
-condition. Duplicated logic drifts, and every fix has to be made twice.
-
-> **When to generalize.** Adding a new file stays the default. Generalize an existing
-> class instead when **either** of these is true:
->
-> 1. **The new file would duplicate significant code.** Most of its checks, delegation,
-     >    arithmetic or setup would repeat an existing class, so a fix would have to be made in
-     >    two places.
-> 2. **Generalizing is easier and simpler.** Adding a field, an option or a hook to the
-     >    existing class takes less code and less effort than writing, naming and wiring a new
-     >    one, and leaves the code easier to read.
->
-> If neither is true (the new piece shares little with existing code, or generalizing
-> would make the existing class harder to follow), write a new file.
-
-**First, look for an existing class that does a similar job.** Search the shared folders
-(`tools/`, `operators/`, …) and the component's own folder for a piece with the same role
-and a similar name or purpose. Do this every time, including when the similar class was
-written moments ago for an earlier request.
-
-| The new need… | Do this |
-|---|---|
-| Is the **same logic with a different parameter** (a direction, a factor, an anchor, a key, a target) | Generalize the existing class: turn the hard-coded value into a field or option, with a default that keeps the current behaviour. The variant is then configuration, or a subclass that only sets fields. |
-| Is the **same logic with one different step** | Extract that step into a `protected` method on the existing class, and override only that method in a subclass. |
-| Is a **different concern** (a lock vs a resize), attaches to different components, or reacts to different events | New class in its own file (§1b). |
-| Would need `if (this is variant A) … else …` in several places of the existing class | New class, or a shared base class holding only the common part. Do not pile variant flags into one class. |
-
-Rules of thumb:
-- If more than about half of the new class would repeat an existing one, that counts as
-  significant duplication: generalize.
-- If the change to the existing class is a line or two (a new field with a default, an
-  optional argument), it is almost always simpler than a new file: generalize.
-- Keep the generalization **small**: one or two fields or one hook, enough for the case at
-  hand and the one before it. Do not build a configurable framework for variants nobody
-  asked for.
-- **Do not break what exists.** Defaults must preserve the current behaviour, and existing
-  call sites, `defaultProperties` and contracts (§1c) must keep working unchanged. If a
-  component method is part of the contract (`resize(delta, corner)`), extend it with an
-  optional argument rather than changing its meaning.
-- Name the variant after what it is (`CenterResizeTool`), even when it is only a few lines,
-  so it can still be attached by name.
-
-**Example: one resize tool, two behaviours.** A corner resize and a centre resize differ
-only in how much the size grows per pixel dragged and which point stays fixed. Rather than
-two tools that each repeat the checks, the delegation and the arithmetic, the existing
-`ResizeTool` gains one field, and the centre variant only sets it:
-
-```typescript
-// resize.tool.ts
-export class ResizeTool extends GradumTool {
-  public toolName = "resize";
-  /** Which corner is dragged: -1, 0 or 1 per axis. */
-  public corner: Point = new Point(1, 1);
-  /** Grow symmetrically around the centre instead of from the opposite corner. */
-  public fromCenter = false;
-
-  // onEngage() unchanged: copies `corner` from the handle that embeds the tool
-
-  @behavior() public drag(e: GradumDragEvent, target: Node) {
-    if (!gradum(target).metadata?.get("modifiable")) return Propagation.propagate;
-    const delta = e.scaledDeltaPosition;
-
-    if ("resize" in target && typeof target.resize === "function")
-      target.resize(delta, this.corner, this.fromCenter);   // extra optional argument
-    else if ("position" in target && target.position instanceof Point
-        && "size" in target && target.size instanceof Point)
-      this.resizeFields(target as {position: Point, size: Point}, delta);
-    else return Propagation.propagate;
-
-    return Propagation.stopPropagation;
-  }
-
-  protected resizeFields(target: {position: Point, size: Point}, delta: Point) {
-    const factor = this.fromCenter ? 2 : 1;
-    const previousSize = target.size;
-    const size = Point.max(previousSize.add(new Point(
-        delta.x * this.corner.x * factor,
-        delta.y * this.corner.y * factor)), new Point(0, 0));
-    const shift = previousSize.sub(size);
-
-    target.size = size;
-    target.position = target.position.add(this.fromCenter
-        ? shift.div(2)                                          // keep the centre fixed
-        : new Point(this.corner.x < 0 ? shift.x : 0,            // keep the opposite corner fixed
-                    this.corner.y < 0 ? shift.y : 0));
-  }
-}
-
-// centerResize.tool.ts — the variant is configuration
-export class CenterResizeTool extends ResizeTool {
-  public toolName = "centerResize";
-  public fromCenter = true;
-}
-```
-
-The existing corner handles keep working unchanged (`fromCenter` defaults to `false`), the
-centre variant is three lines, and a fix to the resize arithmetic now lands in one place.
-
----
-
-## 1e. Operator or Constrainer?
-
-Both attach to an element and can hold logic, so either can be made to work. Choose by
-**what the logic is about**, not by what it touches first.
-
-**Usually an operator:** logic that belongs to **one component on its own**. It adds a
-feature to that component (behaviour, UI, state, reactions to its own data), and it would
-make sense even if the component were alone on the page. The component it affects is
-always the one it's attached to.
-
-**Usually a constrainer:**
-- **Maintaining a constraint**: something that must keep holding, whichever tool, shortcut
-  or code caused the change.
-- **Reacting to a change the user made through interaction, when the reaction is bigger
-  than a single value**: what follows from the change, not the change itself.
-- **Spanning several components**: a relationship between objects, rather than a feature
-  of one of them.
-- **Choosing which components are affected based on conditions** (position, overlap,
-  membership, state), so the set of affected objects isn't fixed in advance.
-
-Quick checks:
-
-| Question | Leans towards |
-|---|---|
-| Is it about this component alone? | Operator |
-| Would it still need to happen if a different tool or code made the same change? | Constrainer |
-| Does it involve other components, or decide which ones are involved? | Constrainer |
-| Is it a rule that should hold, rather than a feature that does something? | Constrainer |
-
-These are tendencies, not hard rules: a component's own invariant can still be an operator
-if nothing else is involved, and a constrainer can be attached to a single component when
-the rule is about what it holds. When unsure, ask which one keeps the logic in one place
-and works for every way the change can happen.
-
----
-
-## 2. File Layout
-
-```
-components/
-  myThing/
-    myThing.ts            ← GradumElement (the custom element)
-    myThing.model.ts      ← GradumModel or GradumYModel
-    myThing.view.ts       ← GradumView
-    myThing.operator.ts   ← GradumOperator    (optional)
-    myThing.handler.ts    ← GradumHandler     (optional, model-only helpers)
-    myThing.interactor.ts ← GradumInteractor  (optional, tool interactions)
-    myThing.constrainer.ts← GradumConstrainer (optional, constraints)
-    myThing.types.ts      ← Synced types (SyncedMyThing), enums
-    myThing.css           ← styles
-```
-
-Name each extra piece after what it does, with the role as suffix:
-`myThing.lockOperator.ts`, `myThing.resizeInteractor.ts`, `myThing.checklistView.ts`,
-`canvas.snapConstrainer.ts`. Pieces reused across components (tools, generic operators)
-live in a shared folder such as `tools/` or `operators/`. Operator keys are derived from
-the class name, so two different operators on one element need different class names.
-
----
-
-## 3. The Model
-
-### 3a. GradumModel vs GradumYModel
-
-Use **`GradumModel`** when state is purely local (no sync needed):
-
-```typescript
-// playback.model.ts
-export class PlaybackModel extends GradumModel {
-  public readonly aspectRatio = 1.33 as const;
-}
-```
-
-Use **`GradumYModel`** when state must be persisted or synced via Y.js:
-
-```typescript
-// node.model.ts
-export class NodeModel extends GradumYModel {
-  @dataSignal() color: string;
-  @dataSignal() position: Coordinate = {x: 0, y: 0};
-  @signal centerAnchor: boolean = true;
-}
-```
-
-**Creating models.** `GradumModel.create()` returns a `GradumModel`. `GradumYModel`
-overrides `create()` so it reports its own type — Y-specific members
-(`observeChanges`, `attachNestedObservers`, …) stay visible on the result:
-
-```typescript
-const model = GradumYModel.create({data: ymap, initialize: true});  // typed GradumYModel
-```
-
-> If you add your own `GradumModel` subclass and need `create()` to report that subclass,
-> override it and narrow the return type — the base cannot derive it from the callee. See
-> the note on `GradumModel.create` in `../../../src/mvc/model/model.ts` for why.
-
-`create()` accepts `{data, id, initialize, makeSignals, enabledCallbacks, bubbleChanges}`.
-`initialize: true` runs `initialize()` immediately; `makeSignals: true` generates signals
-for every top-level key.
-
-### 3b. Signal Decorators
-
-**`@signal`** — plain reactive field. In-memory only. Not backed by Y.js. Use for
-derived or UI-only state (e.g., `scale`, `currentTime`, `totalDuration`).
-
-```typescript
-@signal public totalDuration: number = 0;
-@signal public orientation: Direction = Direction.horizontal;
-```
-
-Changing a `@signal` field notifies all `@effect` methods that read it.
-
----
-
-**`@dataSignal(...keys)`** — reactive field backed by the model's data container. Reading
-calls `this.get(...keys)`; writing calls `this.set(value, ...keys)`. On a `GradumYModel`
-that resolves to the underlying Y.js structure. The key path defaults to the field name.
-Use for any field that must be synced (title, color, mediaId, position, …).
-
-```typescript
-@dataSignal() public title: string;
-@dataSignal() public color: string;
-@dataSignal() public syncedClips: YArray<SyncedClip>;
-```
-
-Nested key path:
-```typescript
-// reads this.get("cardData", "title")
-@dataSignal("cardData", "title") public cardTitle: string;
-```
-
-**`@dataSignal` works on any class, not only models.** Where the value lives depends on
-who declares it:
-- **On a model** — in that model's own data.
-- **On an element, view, operator, interactor, tool, constrainer** — in the data of the
-  model attached to that component (`this.model`, or `this.element.model`). If the component
-  has no model yet, a plain `GradumModel` is created and attached; a model attached later
-  replaces it.
-
-Either way it is the same key path in the same data, so every piece that declares or reads
-`position` sees the same value, and `@effect`s re-run whoever wrote it.
-
-```typescript
-// circle.ts — no model class, no view class
-export class Circle extends GradumElement {
-  @dataSignal() position: Point = new Point();
-  @dataSignal() size: Point = new Point(100, 100);
-}
-Circle.create({data: {position: e.scaledPosition}});   // lands in the auto-created model
-```
-
-```typescript
-// an operator can declare the data it needs instead of asking the model class to have it
-export class PinOperator extends GradumOperator {
-  @dataSignal() pinned: boolean = false;   // stored in this.element's model data
-}
-```
-
-The field initialiser is a **default**: it is written into the data only when the key is
-still undefined, so data passed to `create({data})` wins.
-
-### 3b-2. Where State Can Live
-
-The roles describe responsibilities, not storage rules. Any class can hold any kind of
-state:
-
-| Kind of state | Decorator | Where it's stored | Can be declared on |
-|---|---|---|---|
-| Persisted / synced data | `@dataSignal` | The component model's data | Anything (see above) |
-| Reactive in-memory state | `@signal` | On the instance | Anything: model, view, element, operator… |
-| Plain fields | none | On the instance | Anything — but effects won't track it |
-
-So a view may hold data (`@dataSignal() collapsed` on a view), a model may hold elements
-or other non-serialisable objects (`@signal public anchorElement: HTMLElement` on a model,
-or any JS value in a plain `GradumModel`'s data), and an operator may hold its own UI and
-state (`@signal locked`). Choose by **who should own the concept** and **whether it must
-persist**, not by which class "is allowed" to.
-
-> Only data in a `GradumYModel` is synced, and Y.js can only store serialisable values —
-> keep elements and class instances out of synced data; put them in a `@signal` instead.
-
----
-
-**`@nestedModelSignal(...keys)`** — the field holds a **`GradumModel`** instance wrapping a
-nested structure (a `YMap` or `YArray` inside the parent data). Use when you need to
-observe a nested collection.
-
-```typescript
-// project.model.ts
-@nestedModelSignal() public cards: GradumYModel<YMap>;
-@nestedModelSignal() public nodes: GradumYModel<YMap>;
-
-// clipRenderer.model.ts
-@nestedModelSignal() public text: GradumYModel<YArray, number>;
-```
-
-The difference in practice:
-- `@dataSignal() public syncedClips: YArray<SyncedClip>` — gives you the raw YArray value
-- `@nestedModelSignal() public cards: GradumYModel<YMap>` — gives you a model wrapper you
-  can call `.generateObserver(...)` on
-
----
-
-**`@isolatedModelSignal(...keys)`** — like `@nestedModelSignal`, but the nested model's data
-is **not** stored inside the parent's data container. Use when the nested data already
-lives elsewhere in the Y.js document. A Y.js type can only belong to one place in a
-document, so inserting a foreign Y type into the parent would throw — this decorator
-skips that insertion.
-
-```typescript
-@isolatedModelSignal() public sharedLibrary: GradumYModel<YMap>;
-```
-
----
-
-**Reactivity escape hatches** (all exported):
-
-| Function | Use |
-|---|---|
-| `untrack(fn)` | Read signals without registering them as dependencies |
-| `effect(fn)` | Create a standalone effect; returns a disposer |
-| `disposeEffect(fn)` | Tear down an effect |
-| `initializeEffects(obj)` | Start `@effect` methods on an object (done for you in views) |
-| `signal(initial, target?, ...keys)` | Create a signal box imperatively |
-| `getSignal` / `setSignal` | Read/write a signal box directly |
-| `markDirty` / `markDirtyPath` | Force-invalidate a signal or key path |
-
-### 3c. `@auto()` — Signal Preprocessing and Side Effects
-
-`@auto()` enhances a signal or setter. Full option set:
-
-| Option | Effect |
-|---|---|
-| `defaultValue` / `defaultValueCallback` | Value used when unset |
-| `initialValue` / `initialValueCallback` | Value assigned at construction |
-| `preprocessValue(value)` | Transform/clamp before storing |
-| `callBefore(value)` | Side effect before storing |
-| `callAfter(value)` | Side effect after storing |
-| `override` | Replace the inherited accessor rather than wrapping it |
-| `cancelIfUnchanged` | Skip the write when the value is identical |
-| `setIfUndefined` | Only assign when currently undefined |
-| `returnDefinedGetterValue` | Prefer an explicitly defined getter's value |
-| `executeSetterBeforeStoring` | Run the setter body before the store, not after |
-
-```typescript
-// clamp scale between bounds
-@signal @auto({
-  defaultValue: 0.9,
-  preprocessValue: function (value) {
-    if (value > this.maxScale) return this.maxScale - 0.001;
-    else if (value < this.minScale) return this.minScale + 0.001;
-    return value;
-  }
-}) public scale: number;
-```
-
-```typescript
-// save old value before updating
-@signal @auto({callBefore: function () { this.previousMode = this.mode; }})
-public set mode(v: CaptureMode) {}
-```
-
-```typescript
-// override a signal setter to run side effects
-@signal @auto({override: true}) public set currentIndex(value: number) {
-  this.clipData = this.getClip()?.data as any;
-}
-```
-
-On element setters, `@auto()` makes the setter reactive (the body runs as an effect that
-re-executes if any signal it reads changes):
-
-```typescript
-// camera.ts
-@auto() public set card(value: Card) {
-  this.view.timeline.model.onCardAdded = () => value;
-  this.view.timeline.card = value;
-  this.view.metadataDrawer.card = value;
-}
-```
-
-### 3d. Handlers on the Model
-
-A `GradumHandler` contains pure model-level logic without DOM access. Declare it in the
-model with `@handler()`:
-
-```typescript
-// clip.model.ts
-@handler() public textHandler: ClipTextHandler;
-```
-
-```typescript
-// clip.textHandler.ts
-export class ClipTextHandler extends GradumHandler<ClipModel> {
-  public addText(position: Coordinate) {
-    addInYArray({text: "Text", ...}, this.model.content);
-  }
-}
-```
-
-The handler gets `this.model` automatically. Access it via `this.model.textHandler.addText(...)`.
-
-> **Naming convention:** `@handler()` infers its key from the field name by stripping the
-> role suffix — a field named `textHandler` resolves the handler registered under `"text"`.
-> Pass an explicit name (`@handler("text")`) to override. The same rule applies to
-> `@operator()`, `@interactor()`, `@tool()`, and `@constrainer()`.
-
-### 3e. `setup()`, `initialize()` and `onDataChanged`
-
-`setup()` runs in the constructor; `initialize()` runs after the model is fully wired.
-Use `initialize()` to set metadata or register Y.js watchers:
-
-```typescript
-// clip.model.ts
-public initialize() {
-  super.initialize();
-  this.meta.set("selectable", true);
-  this.meta.set("modifiable", true);
-
-  this.onDataChanged.add(() => {
-    if (!this.data) return;
-    deepObserveAny(this.data,
-            () => this.fireCallback("reload_thumbnail"),
-            "startTime", "endTime", "backgroundFill", "mediaId");
-  });
-}
-```
-
-`this.onDataChanged` fires whenever `this.data` is reassigned (i.e., when the model is
-wired to new Y.js data). This is the right place to set up Y.js deep observers that
-depend on `this.data`.
-
-For project-level initialization of a fresh Y.js document:
-
-```typescript
-// project.model.ts
-public setup() {
-  super.setup();
-  this.onDataChanged.add(() => {
-    if (!(this.data instanceof YMap)) return;
-    // Only initialize if completely blank — never overwrite existing keys
-    const keys = ["cards", "nodes", "flows", "media", "counters"];
-    if (keys.some(key => this.get(key) !== undefined)) return;
-    for (const key of ["cards", "nodes", "flows", "media"]) this.set(new YMap(), key);
-    this.set(createYMap({cards: 0, flows: 0}), "counters");
-  });
-}
-```
-
-`GradumModel`'s constructor does **not** honour `initialize: true` — only
-`GradumModel.create({..., initialize: true})` does.
-
-### 3f. Editing Collections: `add`, `push`, `delete`, `nest`
-
-```typescript
-model.set(value, ...keys)        // write at a key path
-model.add(value, ...keys)        // insert at keys (last key = index / map key)
-model.push(value, ...keys)       // append to the array at keys, or add to the map at keys
-                                 // under a random id; returns the new index / key
-model.delete(...keys)            // remove; arrays shift down
-model.nest(...keys)              // a GradumModel wrapping the collection at keys
-```
-
-`add`/`delete` shift array indices for plain JS arrays as well as `YArray`, and observers
-follow the shift, so instances stay mapped to the right entries.
-
-Use `nest()` to work on one collection with **relative** keys — its observer keys are
-indices into that collection, not full paths:
-
-```typescript
-// note.checklistView.ts
-if (!this.model.get("items")) this.model.set([], "items");
-this.items = this.model.nest("items");
-this.itemsObserver = this.items.generateObserver({
-  onAdded: (data, self) => {
-    const item = CheckItem.create({data, parent: this.listElement});
-    item.onDelete.add(() => this.items.delete(...self.getKey(item)));
-    return item;
-  }
+const note = Note.create({
+  parent: document.body,
+  data: {position: new Point(10, 20)},
+  classes: "highlighted"
 });
-
-// add button
-const index = this.items.push({text: "", checked: false});
-this.itemsObserver.get(index)?.focusText();   // instance exists synchronously
 ```
 
-Observing from the parent instead (`this.model.generateObserver(props, "items")`) stores
-full paths, so lookups become `observer.get("items", index)`.
+`create()` accepts the element's own fields, plus `parent`, `data`, `model`, `view`, `operators`,
+`handlers`, `interactors`, `tools`, `constrainers`, `id`, `classes`, `style`, `text`, `children`,
+`listeners`, `onClick`, and so on. Prefer it to `new`, which doesn't apply properties or
+initialize.
 
-### 3g. One Object, Several Representations: Share the Model
+Values are applied in this order: model, data, MVC pieces, base properties, remaining fields,
+parent, then `initialize()`.
 
-When the same object appears more than once in the app (a card on the canvas and its row
-in a sidebar, a thumbnail and a full editor), give every representation **the same model
-instance**. They read and write the same signals, so a change made through any one of them
-reaches all the others immediately, with no syncing code:
+### 10.3 `defaultProperties` and inheritance
+
+- **Single roles** (`view`, `model`) are overridden by the most derived value. A value passed to
+  `create()` wins over both.
+- **Plural roles** (`operators`, `handlers`, `interactors`, `tools`, `constrainers`) are **merged**
+  across the class hierarchy and with `create()`. A subclass that lists one operator gets that one
+  *plus* the inherited ones.
+
+To *replace* an inherited piece, give the new one the same key (§13.2). The subclass's entry is added
+first, and the inherited one is skipped with a console warning.
+
+### 10.4 Exposing and communicating
+
+`@expose(rootKey, exposeSetter = true)` forwards an element field to one of its pieces:
 
 ```typescript
-const data = NoteModel.create({data: {title: "Groceries"}, initialize: true});
-const note = Note.create({parent: canvas, model: data});
-const row = NoteRow.create({parent: sidebar, model: data});   // same instance
-row.model.title = "Shopping";                                 // the note updates too
+@expose("model") public position: Point;
+@expose("model", false) public id: string;     // assignments are silently ignored
 ```
 
-**Sharing the data instead of the model.** Whether this works depends on the data:
+Dotted roots such as `"view.toolbar"` work, and methods can be exposed as well. The element is
+the component's public surface, so outside code typically uses `note.position`, not
+`note.model.position`.
 
-- **Plain JS data (objects, arrays, Maps):** share the model **instance**. Plain data has no
-  change notifications of its own, and each model has its own signals, so two models
-  wrapping the same object don't notify each other: a write through one leaves effects
-  reading the other stale.
-- **Data with its own change notifications (Y.js types):** sharing the data is enough. Each
-  `GradumYModel` observes its Y.js type, so a write through any model, or straight to the
-  Y.js type (a remote peer, `ymap.set(...)`), reaches every model over that type, along with
-  their effects and observers. Separate model instances are fine here, and that is what
-  happens anyway when each component is created from the same Y.js data
-  (`Note.create({data: ymap})` in two places).
+Typed accessors for pieces, resolved from the field name (`lockOperator` → key `lock`):
 
 ```typescript
-const ynote = notes.get("n1");                    // a YMap in the document
-Note.create({parent: canvas, data: ynote});       // each gets its own GradumYModel…
-NoteRow.create({parent: sidebar, data: ynote});   // …and they stay in sync through Y.js
+@operator() protected lockOperator: LockOperator;
 ```
 
-This needs the components' models to be `GradumYModel`s (`model: NoteModel` where
-`NoteModel extends GradumYModel`). A plain `GradumModel` wrapping a Y.js type doesn't
-observe it.
+`@handler()`, `@interactor()`, `@tool()` and `@constrainer()` work the same way. Reading one that
+doesn't exist throws. For an optional piece, use `gradum(this).getOperator("lock")`.
 
-Sharing the model instance still works with Y.js data, and also shares whatever isn't in the
-data: plain `@signal` fields, handlers, `fireCallback` routing.
-
-**When one representation needs more.** If one of them shows more, behaves differently,
-or holds data the others must not see (an editor with a draft, a cursor position, private
-notes, view settings), don't add that to the shared model. Give that representation **its
-own model, holding the shared model inside it**:
+For events other components subscribe to, expose a `Delegate`:
 
 ```typescript
-// note.model.ts — what every representation shares
-export class NoteModel extends GradumModel {
-  @dataSignal() title: string = "";
-  @dataSignal() content: string = "";
-}
-
-// noteEditor.model.ts — the editor's own data, plus the shared model
-export class NoteEditorModel extends GradumModel {
-  @nestedModelSignal() note: NoteModel;    // assigned the shared instance
-  @dataSignal() draft: string = "";        // only the editor knows about these
-  @dataSignal() showPreview: boolean = true;
-}
-```
-
-```typescript
-const editorModel = NoteEditorModel.create({initialize: true});
-editorModel.note = data;                                  // nests the same instance the note and row use
-NoteEditor.create({parent: panel, model: editorModel});
-
-// noteEditor.view.ts
-@effect protected renderTitle() {
-  this.titleInput.value = this.model.note.title;          // live: tracks the shared model
-}
-```
-
-The editor still reads and writes the shared data in real time through `this.model.note`,
-and the note and row never see `draft` or `showPreview`. Effects reading
-`this.model.note.title` (or `this.model.get("note", "title")`) track it like any other
-signal.
-
-**Assigning a model instance to a model-signal field nests that instance** instead of
-creating a new nested model. The same works without decorators:
-`editorModel.setNested(data, "note")`.
-
-| | `@nestedModelSignal` / `setNested(m, ...keys)` | `@isolatedModelSignal` / `setNested(m, ...keys, {isolated: true})` |
-|---|---|---|
-| Parent's data at the key | Holds the shared model's data, kept in step when that data is replaced | Untouched |
-| `parent.get("note", "title")`, `parent.set(v, "note", "title")` | Go through the shared model | Go through the shared model |
-| Use when | Plain data, or the parent should serialize the shared data | The data already lives elsewhere, e.g. a Y.js type in another part of the document (a Y.js type can only have one parent) |
-
-Either way:
-- The shared model owns its data. `parent.set(newData, "note")` or `shared.data = newData`
-  replaces it for everyone using it, and the parent follows.
-- The parent never clears it. `parent.delete("note")`, `parent.clear()`,
-  `parent.setNested(undefined, "note")` and `parent.removeNested("note")` only unlink it.
-- Swapping the parent's data (`parent.data = ...`) keeps the shared model at its key.
-- The same instance can be nested in several parents.
-
-**Every representation is a full component.** A second representation of an object is not
-a remote control for the first one. Give it the same contracts as any other component
-(the methods and fields tools and operators look for, §1c), so every generic tool, shortcut
-and operator works on it directly.
-
-- **The link between representations is the shared model (or shared data), not a reference
-  to the other representation.** A field pointing from one representation to another,
-  so one can drive the other, is a sign the shared state is in the wrong place.
-- **Put state that must agree everywhere in the shared model**: anything the user would
-  expect to see change in every representation at once. **Put state that belongs to one
-  representation in its own model or view**: how it is displayed, expanded, scrolled.
-- **Implement actions that affect the object itself against the shared model**, so every
-  representation reacts on its own. For example, a `delete()` that only removes its own
-  element leaves the other representations behind; one that removes the object's data
-  (through the model, or a handler on it) lets each representation's observer or effect
-  remove or update it.
-- **Each representation decides how it shows the shared state.** It still has its own view,
-  operators and interactors; it just reads and writes the same model.
-
----
-
-## 4. The View
-
-### 4a. Lifecycle Methods
-
-`GradumView`'s constructor calls `setup()`. `initialize()` then calls the four setup
-methods **in this exact order** (verified in `../../../src/mvc/view/view.ts`):
-
-```
-setup()                 ← constructor-time; runs BEFORE initialize()
-  ↓ initialize()
-setupUIElements()       ← create DOM elements / child components (no parent attachment)
-setupUILayout()         ← gradum(this).addChild(...) / set childHandler
-setupUIListeners()      ← gradum(el).on(), window.addEventListener, callbacks
-setupChangedCallbacks() ← create GradumObservers, emitter.add(); starts @effect methods
-```
-
-Always call `super.*()`.
-
-> **`super.setupChangedCallbacks()` is mandatory.** The base implementation calls
-> `initializeEffects(this)` — that is what starts every `@effect` method on the view.
-> Skip the super call and none of your effects will ever run.
-
-The separation matters:
-- Never attach to the DOM in `setupUIElements` — parent may not exist yet.
-- Never create observers before child elements in `setupChangedCallbacks` — the observer
-  callbacks reference DOM elements created in `setupUIElements`.
-- Never reference signals in `setupUIElements` — signals aren't tracked until `@effect`.
-
-**Operators, interactors, tools and constrainers have the same four phases**, and when a
-component is built they run **phase by phase across all pieces** (`initializeMvc` in
-`../../../src/gradumFunctions/mvc/mvc.ts`):
-
-```
-1. setupUIElements   view, then every operator / interactor / tool / constrainer
-2. setupUILayout     view, then every operator / interactor / tool / constrainer
-3. view.initialize()          → view listeners + changed callbacks (+ effects)
-4. each piece's initialize()  → its listeners + changed callbacks (+ effects)
-```
-
-So an operator's `setupUILayout` can already use elements the view created
-(`gradum(this.view.panel).addChild(...)`), and the view never needs to know the operator
-exists. A piece added later at runtime (`gradum(el).addOperator(...)`) runs all four phases
-on its own.
-
-An element with no view class runs the same phases on itself — `GradumElement` has
-`setupUIElements` / `setupUILayout` / `setupUIListeners` / `setupChangedCallbacks` too (§5g).
-
-### 4b. `@effect` — Reactive Rendering
-
-`@effect` methods re-run automatically whenever a signal they read changes. The method
-body is tracked: every `@signal`, `@dataSignal`, `@nestedModelSignal`,
-`@isolatedModelSignal` read inside it becomes a dependency.
-
-```typescript
-// node.view.ts
-@effect private updatePosition() {
-  gradum(this).setStyle("transform",
-          `translate(${this.model.position.x}px, ${this.model.position.y}px)`);
-}
-
-@effect protected updateColor() {
-  gradum(this).setStyle("backgroundColor", this.model.color);
-}
-```
-
-**Critical rule**: never call another `@effect` method directly from inside an `@effect`.
-Doing so causes the inner method's signal reads to be captured under the outer method's
-tracking context — creating phantom dependencies that fire the wrong effects.
-
-```typescript
-// WRONG — updateOrientation will secretly subscribe to duration changes
-@effect private updateOrientation() {
-  gradum(this).toggleClass("vertical-clip", this.model.orientation === Direction.vertical);
-  this.reloadSize(); // ← reloadSize is also @effect; its reads bleed into updateOrientation
-}
-
-// CORRECT — let each @effect subscribe to its own signals independently
-@effect private updateOrientation() {
-  gradum(this).toggleClass("vertical-clip", this.model.orientation === Direction.vertical);
-  // reloadSize() already reads orientation, so it fires on its own
-}
-```
-
-If you genuinely need to read a signal without subscribing to it, wrap the read in
-`untrack(() => ...)` rather than restructuring the effect.
-
-### 4c. GradumObserver — Reactive Collections
-
-A `GradumObserver` watches a model collection and creates/destroys instances as items are
-added, updated, or deleted. **Observers live in the view**, created in
-`setupChangedCallbacks()`.
-
-```typescript
-// project.view.ts
-protected setupChangedCallbacks() {
-  super.setupChangedCallbacks();
-
-  this.cardsObserver = this.model.cards.generateObserver({
-    onAdded: (data) => Card.create({data, parent: this.cardsParent}),
-    onDeleted: (data, instance, self, key) => {
-      if (this.model.cardsData.has(key as string)) return;
-      self.remove(key);
-    }
-  });
-
-  this.nodesObserver = this.model.nodes.generateObserver({
-    onAdded: (data) => Node.create({data, parent: this.cardsParent}),
-  });
-}
-```
-
-```typescript
-// timeline.view.ts
-protected setupChangedCallbacks() {
-  this.clipsObserver = this.model.generateObserver({
-    onAdded: (data, self, ...keys) =>
-            this.element.onClipAdded(data, self, keys[0] as number, keys[1] as number),
-  }, GradumModel.ALL);
-
-  this.clipsObserver.onUpdated.add(() => this.element.onClipChanged());
-  this.clipsObserver.onDeleted.add(() => this.element.onClipChanged());
-  super.setupChangedCallbacks();
-}
-```
-
-**Callback signatures** (note `self` sits in a *different position* in `onAdded` than in
-the other two):
-
-```typescript
-onAdded  (data, self, ...keys)            => ComponentType | void
-        onUpdated(data, instance, self, ...keys)  => void
-        onDeleted(data, instance, self, ...keys)  => void
-```
-
-- `data` = the raw item, `self` = the observer, `...keys` = path to the item
-  (e.g. `[cardIndex, clipIndex]` for depth-2)
-- `instance` = whatever `onAdded` returned
-
-**Full `generateObserver` properties:**
-
-| Property | Purpose |
-|---|---|
-| `onAdded` / `onUpdated` / `onDeleted` | Item lifecycle callbacks |
-| `onInitialize(self)` | Fired when the observer initializes |
-| `onDestroy(self)` | Fired when the observer is destroyed |
-| `initialize` | Initialize immediately on creation |
-| `customConstructor` | Use a `GradumObserver` subclass |
-| `replaceOnUpdate(prev, next, instance, self, ...keys)` | Return `true` to destroy and recreate the instance instead of updating it |
-
-Each callback is also exposed as a `Delegate`, so you can subscribe after construction:
-`observer.onAdded.add(fn)`, `observer.onUpdated.add(fn)`, `observer.onDeleted.add(fn)`,
-`observer.onInitialize.add(fn)`, `observer.onDestroy.add(fn)`.
-
-**Observer API.** `GradumObserver` extends `GradumNestedMap`, so instances are addressable
-by key path:
-
-| Member | Purpose |
-|---|---|
-| `get(...keys)` / `has(...keys)` | Lookup by key path |
-| `getFlat(flatKey, depth?)` / `hasFlat(...)` / `setFlat(...)` | Lookup by flat index across nested paths |
-| `values` / `keys` / `entries` / `paths` / `size` | Whole-collection accessors |
-| `getValuesAt(...keys)` / `getKeysAt(...)` / `getEntriesAt(...)` / `getSizeAt(...)` | Scoped to a subtree |
-| `getKey(value)` / `getKeys(value)` / `getFlatKey(value)` | Reverse lookup |
-| `remove(...keys)` / `removeValue(v)` / `removeValues(v)` | Removal |
-| `flattenKey(...keys)` / `scopeKey(flatKey, depth?)` | Convert between nested and flat keys |
-| `detach(...keys)` | Stop tracking without destroying |
-| `clear(removeFromDom?)` / `destroy(removeFromDom?)` | Teardown (defaults to removing from DOM) |
-| `initialize()` / `isInitialized` | Manual initialization |
-
-**Depth selection.** Pass `GradumModel.ALL` at any level to observe all entries there:
-
-```typescript
-// depth 2 — keys[0] = cardIndex, keys[1] = clipIndex
-this.clipsObserver = this.model.generateObserver({...}, GradumModel.ALL);
-
-// depth 3
-this.clipsObserver = this.model.generateObserver({...}, GradumModel.ALL, GradumModel.ALL);
-
-// only the children of one specific child
-this.clipsObserver = this.model.generateObserver({...}, "myChildId", GradumModel.ALL);
-```
-
-For a flat YMap of objects (cards in a project), observe the nested model:
-```typescript
-this.cardsObserver = this.model.cards.generateObserver({...});
-```
-
-`generateDeepObserver(...)` is the variant that fires for the registered depth **and all
-deeper levels**, where `generateObserver(..., GradumModel.ALL)` notifies only at that depth.
-
-### 4d. Emitter — Internal Events
-
-The `emitter` is a shared event bus within one component tree (element + view + operators
-share the same emitter). Use it for decoupled internal signaling:
-
-```typescript
-// in view (setupUIListeners)
-gradum(this.scrubberContainer).on(DefaultEventName.click, (e) =>
-        this.emitter.fire("containerClicked", e));
-
-// in operator (setupChangedCallbacks)
-this.emitter.add("containerClicked", (e) => snapWhenShooting(e));
-```
-
-**View fires, operators listen** is the normal direction, but either side can do both.
-
-| Method | Purpose |
-|---|---|
-| `fire(event, ...args)` / `add(event, cb)` / `remove(event, cb?)` | Named events |
-| `fireKey(value, ...keys)` / `addKey(cb, ...keys)` / `removeKey(cb, ...keys)` | Key-path events, for reacting to specific model keys |
-
----
-
-## 5. The Element
-
-The element is the public API surface — the actual `HTMLElement` custom element.
-
-### 5a. `defaultProperties`
-
-Declares which classes fill each role. Merged with instance-level overrides at `create()`:
-
-```typescript
-export class ClipRenderer extends Renderer<ClipRendererView, ClipRendererModel> {
-  public static defaultProperties: RendererProperties = {
-    view: ClipRendererView,
-    model: ClipRendererModel,
-    operators: [ClipRendererFrameOperator, ClipRendererVisibilityOperator, ClipRendererVideoOperator]
-  };
-}
-```
-
-The full set of MVC roles accepted: **`view`, `model`, `emitter`, `operators`,
-`handlers`, `interactors`, `tools`, `constrainers`**. Every plural role accepts either a
-single class or an array, and either constructors or already-built instances.
-
-### 5b. `@expose` — Delegating Properties to Model or View
-
-`@expose(rootKey, exposeSetter?)` wires an element accessor to a property on an inner instance:
-
-```typescript
-// card.ts
-@expose("model") public accessor duration: number;           // getter + setter (default)
-@expose("model", false) public accessor title: string;       // getter only
-@expose("view", false) public accessor timeline: Timeline;   // getter only
-```
-
-| `rootKey` | Resolves to |
-|---|---|
-| `"model"` | `this.model.propName` |
-| `"view"` | `this.view.propName` |
-| `"view.scrubber"` | `this.view.scrubber.propName` (dot paths supported) |
-| `"renderer"` | `this.renderer.propName` |
-
-The second argument **`exposeSetter`** controls whether a setter is generated:
-
-- **`true` (default)** — getter *and* setter. Assignments delegate to the target.
-- **`false`** — getter only. The field is read-only; no setter is wired up.
-
-> **Diagnosing:** if an `@expose`'d field reads fine but assignments silently do nothing
-> (or TypeScript says it has no setter), it was declared with `false` as the second
-> argument. Remove the `false` to regenerate the setter.
-
-There is also an **imperative form** for wiring a single property at runtime:
-`expose(host, rootKey, key, exposeSetter?)`.
-
-### 5c. `initialize()` on the Element
-
-Runs after the element, view, model, and all operators are fully constructed. Use it for
-callbacks needing the fully wired component, metadata, and selection wiring:
-
-```typescript
-// clip.ts
-public initialize() {
-  super.initialize();
-  gradum(this).metadata.set(true, "dragAndDroppable");
-  gradum(this).onSelected.add(value => (this.view as any)?.showHandles?.(value));
-  gradum(this).on(DefaultEventName.click, () => {
-    const context = GradumContextManager.instance;           // the selection (§9b)
-    if (context.has(this)) context.clear();
-    else context.set(this);
-    return true;
-  });
-}
-```
-
-```typescript
-// card.ts
-public initialize() {
-  super.initialize();
-  const onDataChanged = () => {
-    this.renderer.cardData = this.data;
-    this.view.playback.card = this;
-    this.view.timeline.card = this;
-  };
-  this.model.onDataChanged.add(() => onDataChanged());
-  requestAnimationFrame(() => requestAnimationFrame(() => onDataChanged()));
-}
-```
-
-The double `requestAnimationFrame` defers initial data wiring until after paint and after
-Y.js data has loaded.
-
-### 5d. `createData()` — Static Data Factory
-
-Every component that persists to Y.js has a static `createData()` returning a
-`YMap & SyncedType`:
-
-```typescript
-// clip.ts
-public static createData(data: SyncedClip = {}): YMap & SyncedClip {
-  gradum(data).applyDefaults({
-    startTime: 0,
-    endTime: 5,
-    content: [],
-    color: Color.random().toString(),
-  });
-  data.content = Text.createDataList(data.content);
-  return createYMap<SyncedClip>(data);
-}
-```
-
-For lists:
-```typescript
-public static createDataList(data: YArray<SyncedClip> | SyncedClip[] = []) {
-  if (data instanceof YArray) return data;
-  const array = createYArray([]);
-  data?.forEach(clip => array.push([Clip.createData(clip)]));
-  return array;
-}
-```
-
-Always check `if (data instanceof YArray) return data` in list factories — the data may
-already be a Y.js array from a loaded document.
-
-**Y.js helpers exported by Gradum Kit:** `createYDoc`, `createYMap`, `createYArray`,
-`jsonToYjs`, `addInYArray`, `addInYMap`, `removeFromYArray`, `deepObserveAll`,
-`deepObserveAny`.
-
-### 5d-2. Attach / Detach and Public Events
-
-`define()` wraps `connectedCallback` on the prototype it registers, so **an override of
-`connectedCallback` in a subclass does not run**. Use the element's delegates instead:
-
-```typescript
-// clock.ts
-public initialize() {
-  super.initialize();
-  this.onAttach.add(() => this.timer = setInterval(() => this.now = new Date(), 1000));
-  this.onDetach.add(() => clearInterval(this.timer));
-}
-```
-
-Give a widget its own events as public `Delegate`s and fire them from its view; the parent
-decides what they mean:
-
-```typescript
-// checkItem.ts
 public readonly onDelete: Delegate<() => void> = new Delegate();
-// checkItem.view.ts — delete button
-gradum(this.deleteButton).on("click", () => { this.element.onDelete.fire(); this.element.remove(); });
 ```
 
-### 5e. Registering with the DOM
+### 10.5 Lifecycle, hierarchy and metadata
+
+| Need | Use |
+|---|---|
+| Code needing the wired component | `initialize()`, after `super.initialize()` |
+| Reacting to entering, leaving or moving in the DOM | `this.onAttach.add(fn)`, `onDetach`, `onAdopt` |
+| Children | `gradum(this).addChild(x)`, `remChild`, `childrenArray` (§18.1) |
+| An ancestor | `gradum(this).closest(Workspace)` or `closest("my-workspace")` |
+| Small per-element flags | `gradum(this).metadata.set(value, key)`, `.get(key)` |
+
+Prefer the delegates to overriding `connectedCallback` or `disconnectedCallback`. An override must call
+`super`, or the element's defaults and delegates are skipped.
+
+`metadata` is a small model attached to any element. It suits traits that shared code reads, such as
+`"selectable"`. Call `metadata.makeSignal(key)` if an effect must react to a key.
+
+### 10.6 Simple elements without a view or model
+
+An element can do everything itself. A default model is created for its `@dataSignal` fields:
 
 ```typescript
-define(Card, "vc-card");
-define(ClipRenderer, "vc-clip-renderer");
-```
-
-Signature: `define(Base, elementName?, className?, options?)`. The tag name is optional —
-omitted, Gradum Kit derives it from the class name. Always call at the bottom of the
-element file.
-
-`define()` also registers non-element classes (models, views, operators) in the Gradum Kit
-registry, which powers `getRegisteredEntry`, `findRegistered`, `getRegisteredElements`,
-`getRegisteredMvc`, `getAllRegistered`, and `getRegisteredByCategories`.
-
-### 5f. The `onCardAdded` Pattern
-
-The `Timeline` model has an `onCardAdded: (cardId: string, index: number) => Card`
-callback that the cards observer calls to resolve a card ID to a Card element.
-
-**Default implementation** (set in `Timeline.initialize()`):
-```typescript
-this.model.onCardAdded = (cardId) => gradum(this).closest("vc-project")?.getCard(cardId);
-```
-
-**For contexts without a `vc-project` ancestor** (e.g. the camera's ClipTimeline), override
-`onCardAdded` BEFORE calling the card setter:
-
-```typescript
-// camera.ts
-@auto() public set card(value: Card) {
-  this.view.timeline.model.onCardAdded = () => value;  // must come FIRST
-  this.view.timeline.card = value;
-}
-```
-
-Order matters: `timeline.card = value` triggers `model.cards = [value]`, which
-synchronously fires `cardsObserver.onAdded(value.dataId, ...)`, which calls
-`onCardAdded(value.dataId)`. If it isn't set yet, it returns null and the observer bails —
-no clips ever load.
-
-### 5g. Small Components: the Element as Its Own View
-
-For a small component, skip the view and model classes. The element itself can declare
-`@dataSignal`s (a default model is created for them), `@effect`s, and the `setupUI*`
-phases:
-
-```typescript
-// text.ts
-export class Text extends GradumElement {
-  @dataSignal() position: Point = new Point();
-  @dataSignal() text: string = "";
-
-  public initialize() {
-    this.contentEditable = "plaintext-only";
-    super.initialize();
-  }
-
-  protected setupUIListeners() {
-    super.setupUIListeners();
-    gradum(this).on("input", (e: Event) => {
-      if (e.target === this) this.text = this.innerText;
-    });
-  }
+export class Panel extends GradumElement {
+  @dataSignal() public position: Point = new Point();
 
   @effect protected updatePosition() {
     gradum(this).setStyle("transform", `translate(${this.position.x}px, ${this.position.y}px)`);
   }
-
-  @effect protected updateText() {
-    if (this.innerText !== this.text) this.innerText = this.text;
-  }
 }
-define(Text, "my-text");
+define(Panel, "my-panel");
 ```
 
-Subclasses can still add UI (`Clock extends Circle` adds its hands in `setupUIElements` /
-`setupUILayout`) and operators/interactors attach to it like to any other component. Move
-the rendering into a view class once you want layout variants (§1b).
+It can also use the `setupUI*` phases, `@listener`, operators and the rest. Operators and tools treat
+it like any other component.
 
-> **Editable text pattern:** guard the `@effect` with
-> `if (el.innerText !== model.text)` so writing back what the user just typed doesn't reset
-> the caret.
+## 11. Views
+
+### 11.1 Phases
+
+| Method | Intended for | `super` call |
+|---|---|---|
+| `setup()` | very early setup, inside the constructor | recommended |
+| `setupUIElements()` | creating child elements and storing references | recommended |
+| `setupUILayout()` | adding children to the DOM | recommended |
+| `setupUIListeners()` | DOM and event listeners | **required** in operators, interactors, tools and constrainers, where it attaches `@listener`/`@behavior` |
+| `setupChangedCallbacks()` | emitter callbacks, observers, model callbacks | **required** everywhere but in elements: it starts the `@effect`s |
+
+Calling `super` everywhere is the simple habit that is always right.
+
+- Subclass **field initializers run after `setup()`**, so fields don't have their values there.
+- `setup()` currently runs **twice** in tools and constrainers. Keep it idempotent.
+
+The phases are separate for two reasons. Pieces can rely on each other's DOM (§9.1), and a subclass
+can override one concern without repeating the rest (§27).
+
+### 11.2 Reactive rendering with `@effect`
+
+```typescript
+@effect protected updateLabel() {
+  this.labelElement.textContent = this.model.label;
+}
+```
+
+An effect runs once when it starts, records every signal it reads, and reruns when one changes.
+Reruns are batched in a microtask, so several writes in a row cause one rerun and **the DOM is not
+updated synchronously after an assignment**.
+
+- Only signals *read during the run* are tracked. Read them before any early return that depends on
+  something else.
+- `untrack(() => ...)` reads without subscribing.
+- Never call one `@effect` method from another. The caller also subscribes to everything the callee
+  reads. Move shared code to a plain method.
+- Starting another effect inside an effect, for example by creating a component, ends tracking for the
+  rest of that run. Read the signals first.
+- `@effect` is started on elements, views, operators, interactors, tools, constrainers and
+  handlers. It is **not** started on models.
+- `effect(fn)` is the standalone form. It returns a function that disposes it.
+
+### 11.3 Replacing a view
+
+```typescript
+Note.create({view: CompactNoteView, data});   // at creation
+note.view = CompactNoteView;                   // later
+gradum(note).removeView();
+```
+
+Replacing a view on an initialized element detaches the view, operators and interactors, then rebuilds
+them around the new view. Data and identity remain.
+
+### 11.4 Ownership and cleanup
+
+When a piece is detached, Gradum Kit removes or disposes what it created **during setup**:
+
+- nodes added with `gradum(...).addChild` / `addChildBefore`
+- observers created by `generateObserver` / `generateDeepObserver`
+- emitter subscriptions
+- `@listener` and `@behavior` bindings, and effects
+
+Nodes added later can be registered with `this.own(node)`. Timers, `window` listeners, subscriptions to
+`Delegate`s, and state written onto other objects remain the piece's own to undo, in `detach()`:
+
+```typescript
+public detach() {
+  clearTimeout(this.timeout);
+  return super.detach();
+}
+```
+
+Attaching the piece again rebuilds it.
+
+## 12. Models and State Management
+
+### 12.1 Choosing a model
+
+| Class | Data | Use when |
+|---|---|---|
+| `GradumModel` | plain objects, arrays, maps | state local to this client |
+| `GradumYModel` | `YMap` / `YArray` | state synchronized or persisted through Y.js |
+
+```typescript
+export class NoteModel extends GradumModel {
+  @dataSignal() public position: Point = new Point();
+  @dataSignal() public label: string = "Untitled";
+}
+
+const model = NoteModel.create({data: {label: "Hi"}, initialize: true});
+```
+
+Creating the model through its element is more common: `Note.create({data})`. Standalone models need
+`create({..., initialize: true})`; the option is ignored by the constructor.
+
+`GradumModel.from(data)` gives a proxy that reads like the plain object, with the model at `$model`.
+
+### 12.2 Signal decorators
+
+| Decorator | Stored in | Meaning |
+|---|---|---|
+| `@signal` | the instance | reactive, transient: hover, locked, open |
+| `@dataSignal(...keys)` | the model's data | reactive and part of the data. Key defaults to the field name |
+| `@nestedModelSignal(...keys)` | a nested model | reads return a model for that sub-data. Assign data, or a model to share |
+| `@isolatedModelSignal(...keys)` | a nested model | the same, without writing into the parent's data |
+
+- A `@dataSignal` initializer is a **default**, written only when the key is undefined.
+- Signals compare by assignment. Mutating an object in place (`list.push(x)`) notifies nobody. Assign a
+  new value, or call `markDirty(target, key)`. `Point` is immutable, so `position.add(delta)`
+  already gives a new value.
+- On an element, view or operator, `@dataSignal` uses the attached model's data.
+
+Programmatic equivalents: `signal`, `effect`, `getSignal`, `setSignal`, `trackSignal`, `markDirty`,
+`markDirtyPath`, `untrack`, `initializeEffects`, `disposeEffect`.
+
+### 12.3 `@auto`: shaping a setter
+
+`@auto()` stores a setter's value and generates its getter. It can be combined with `@signal`:
+
+```typescript
+@signal @auto({preprocessValue: (value: number) => Math.min(1, Math.max(0, value))})
+public set opacity(value: number) {}
+```
+
+| Option | Effect |
+|---|---|
+| `defaultValue` / `defaultValueCallback` | value returned while unset |
+| `initialValue` / `initialValueCallback` | value assigned at construction |
+| `preprocessValue` | transform before storing |
+| `callBefore` / `callAfter` | side effects around storing |
+| `cancelIfUnchanged` | skip identical values (**on by default**) |
+| `setIfUndefined` | run the setter when the value is read while undefined |
+| `executeSetterBeforeStoring` | run the setter's body before storing, not after |
+| `returnDefinedGetterValue` | return the value of a getter you defined |
+| `override` | replace an inherited accessor |
+
+The setter's body runs on assignment only. To react to signals, use `@effect`.
+
+### 12.4 Reading and writing
+
+Keys form a path: the **value comes first, keys follow**.
+
+| Method | Purpose |
+|---|---|
+| `get(...keys)`, `has(...keys)` | read |
+| `set(value, ...keys)` | write |
+| `add(value, ...keys)` | insert at a key or index, shifting later entries of an array |
+| `push(value, ...keys)` | append, returning the index, or a random key for maps |
+| `delete(...keys)` | remove |
+| `nest(...keys)` | the model wrapping that entry, created once and reused |
+| `setNested(model, ...keys)`, `getNested`, `removeNested` | place, read or unlink a nested model |
+| `keys`, `values`, `entries`, `dataSize`, `toJSON()` | inspect |
+
+`modelConstructor` decides the class of nested models:
+
+```typescript
+export class NotesModel extends GradumModel {
+  public modelConstructor = NoteModel;   // nest(id) returns a NoteModel
+}
+```
+
+Writing through the parent (`parent.set(value, "notes", id)`) and through the nested model
+(`parent.notes.set(value, id)`) are equivalent.
+
+### 12.5 Change propagation
+
+```text
+model.label = "New"
+  ├─ effects that read model.label rerun (microtask)
+  ├─ model.onKeyChanged fires (value, ...keys)
+  ├─ emitter.addKey(callback, "label") callbacks fire
+  ├─ matching observers update
+  └─ with bubbleChanges on, the parent model announces it too
+```
+
+- `onKeyChanged` fires when a key changes.
+- `onDataChanged(old, new)` fires when the whole data object is replaced. On creation it fires
+  *before* `initialize()`, and only listeners added in the model's `setup()` hear it.
+- `bubbleChanges` (off by default) makes a model announce its nested models' changes under the full path:
+  changing `x` in the model nested at `a` is announced as `a`, `x`.
+- `enabledCallbacks = false` silences a model's callbacks and observers.
+
+### 12.6 Observing collections
+
+An observer keeps one instance per entry of a collection. It typically lives in a view's
+`setupChangedCallbacks`:
+
+```typescript
+this.notesObserver = this.model.notes.generateObserver({
+  onAdded: (data, self, id) => Note.create({model: this.model.notes.nest(id) as NoteModel, parent: this.element})
+});
+```
+
+| Callback | Signature | Default |
+|---|---|---|
+| `onAdded` | `(data, self, ...keys) => instance` | none |
+| `onUpdated` | `(data, instance, self, ...keys)` | sets `instance.data` and `dataId` |
+| `onDeleted` | `(data, instance, self, ...keys)` | removes the instance from the observer and the DOM |
+
+- `onAdded` fires for entries already present, and `onUpdated` follows it immediately.
+- A custom `onDeleted` **replaces** the default, so it has to call `self.remove(...keys)`.
+- `replaceOnUpdate(prev, next, instance, self, ...keys)` returns `true` to recreate the instance.
+- Other options: `onInitialize`, `onDestroy`, `customConstructor`, `initialize`.
+
+Keys after the options choose the depth: `generateObserver({...}, GradumModel.ALL)` observes entries one
+level deeper, and `generateObserver({...}, "groupId")` the entries of one child.
+`generateDeepObserver` also reports every deeper level.
+
+An observer is a nested map of instances: `get(...keys)`, `has`, `values`, `size`, `getKey(instance)`,
+`remove(...keys)`, `detach(...keys)` (forget without removing), `clear()`, `destroy()`.
+
+### 12.7 Sharing models
+
+Several elements can attach to the **same model instance**:
+
+```typescript
+Note.create({model, parent: workspace});
+NoteEntry.create({model, parent: sidebar});
+```
+
+Both stay current, whichever one is edited. `model.attachedElements` lists them, and
+`model.detach(element)` releases one.
+
+With plain data, share the **model instance**. Two `GradumModel`s created from the same object both see
+its values, but a change made through one doesn't notify the other.
+
+A model can hold an application's whole collection of objects, with representations generated from it
+(§28.4).
+
+### 12.8 Y.js data
+
+```typescript
+const {doc, map} = createYDoc("content", {notes: createYMap({})});
+const notes = map.get("notes") as YMap;
+
+notes.set("a", createYMap({label: "Hi"}));
+```
+
+- `GradumYModel` observes its Y type, so local edits, remote edits and direct Y.js calls all arrive
+  through the same signals and observers.
+- Unlike plain data, the same `YMap` can be wrapped by several `GradumYModel`s. They stay consistent
+  through Y.js.
+- Store serializable values only. For a `Point`, store `{x, y}` and convert at the boundary, for
+  example in the model's accessor.
+- Helpers: `createYDoc`, `createYMap`, `createYArray`, `jsonToYjs`, `addInYMap` (async, generates an
+  id), `addInYArray`, `removeFromYArray`, `deepObserveAny`, `deepObserveAll`. Nested plain objects
+  aren't converted by `createYMap`. Use `jsonToYjs` for that.
+
+Nested models work as with plain data, so a synchronized collection can be observed through
+`@nestedModelSignal` and `nest(id)` (§12.6). Alternatively, give each entry's element its own `YMap`:
+
+```typescript
+// The element's model is a GradumYModel created with {data: notes}
+this.model.generateObserver({
+  onAdded: (data) => SyncedNote.create({data, parent: this.element})
+});
+```
+
+### 12.9 Escape hatches
+
+`model.data` is the raw data. Writing to a plain object through it notifies nobody. Direct Y.js calls
+are fine, since the model observes them. `doc.transact(...)` groups several Y.js writes.
+
+## 13. Operators
+
+### 13.1 Role and access
+
+An operator is one feature attached to one element: its logic, and the UI it needs. It reads
+`this.element`, `this.view`, `this.model` and `this.emitter`, and `gradum(this)` targets the element.
+
+Operators have the phases, effects and ownership described in §11. §22 builds a full one.
+
+Type the operator's element as loosely as the feature allows, for example
+`GradumOperator<Node>`, so that it can be attached to other components.
+
+### 13.2 Adding, finding and removing
+
+```typescript
+static defaultProperties = {operators: LockOperator};       // by class
+Note.create({operators: [LockOperator, TagOperator]});       // merged with the defaults
+
+gradum(note).operators = TagOperator;                        // adds, doesn't replace
+gradum(note).addOperator(TagOperator);                       // the same, one at a time
+gradum(note).getOperator("tag");
+gradum(note).removeOperator("tag");                          // its UI and listeners go with it
+```
+
+`addOperator` and the plural setters accept a class or an instance you configured yourself, such as
+`new TagOperator({element: note})`. `addInteractor`, `addTool`, `addConstrainer` and `addHandler` do too. A
+handler's constructor receives its model directly: `new NotesHandler(model)`.
+
+**Keys.** A piece's key is its class name without the role suffix, and without the element's class name if
+that is its prefix: `LockOperator` → `lock`, and `NoteLockOperator` on `Note` → `lock`. Set
+`public keyName = "..."` to choose it. Two pieces of one role can't share a key on an element. The
+second is skipped with a warning.
+
+### 13.3 The emitter
+
+One element and its pieces share an emitter, which lets them cooperate without references to each
+other:
+
+```typescript
+this.emitter.add("lockChanged", (locked: boolean) => ...);
+this.emitter.fire("lockChanged", true);
+this.emitter.addKey(value => ..., "position");   // model key changes
+```
+
+`fire` returns the last defined value returned by a callback. From outside, use `gradum(el).emitter`.
+
+### 13.4 Dependencies
+
+An operator can require other pieces, such as a particular view field. That is a legitimate choice for
+component-specific features. It simply limits where the operator can go. Document the
+requirement if it isn't evident from the types.
+
+## 14. Handlers
+
+A handler holds model-level logic. It sees `this.model` and no element or view.
+
+```typescript
+export class NotesHandler extends GradumHandler<NotesModel> {
+  public duplicate(id: string): string {
+    return this.model.push({...this.model.get(id)}) as string;
+  }
+}
+```
+
+List it in the `handlers` of the element, which attaches it to the model. Read it with
+`model.getHandler("notes")` or `@handler()`. For a model used without an element, call
+`model.addHandler(new NotesHandler(model))`, with `keyName` set **explicitly** on the handler: the
+key is derived only when an element attaches it, and a handler without one is silently dropped. Handlers support `setup()`, `initialize()` and `@effect`.
+
+Prefer a method on the model while there are only a few. A handler becomes useful when a group of
+operations forms its own subject, or is reused by several models. If the logic needs the element, it is
+an operator.
+
+## 15. Interactors
+
+An interactor is an operator specialized in listening.
+
+```typescript
+export class HoverInteractor extends GradumInteractor<Node> {
+  @listener() protected mouseenter() { gradum(this).toggleClass("hovered", true); }
+  @listener() protected mouseleave() { gradum(this).toggleClass("hovered", false); }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `target` | node the listeners are bound to. Defaults to the element. Reassigning rebinds |
+| `toolName` | only listen while that tool is active |
+| `manager` | event manager to use |
+| `options` | listener options, such as `{capture: true}` |
+
+To listen elsewhere, override `target` as an accessor: `public accessor target = document;`.
+
+`@listener()` takes its event from the method's name: `click`, `dragStart`, `keyPressed`. Or be
+explicit: `@listener({type, target, toolName, options})`. It also works on elements, views and
+operators.
+
+**Interactor or tool?** An interactor belongs to a component and responds to what happens on *it*,
+whatever the tool, unless `toolName` is set. A tool belongs to an action and applies to *any* target. A
+resize handle is an interactor that gives a component an affordance. What dragging it *does* can be a
+tool, which the handle embeds (§25).
+
+Interactors can own UI through the usual phases.
+
+## 16. Tools
+
+### 16.1 Defining
+
+```typescript
+export class MoveTool extends GradumTool {
+  public toolName = "move";
+
+  @behavior() public drag(e: GradumDragEvent, target: Node, options: ToolBehaviorOptions) { ... }
+}
+```
+
+`@behavior()` maps a method to an event, as `@listener()` does. Its arguments are the event, the object
+the tool is being applied to, and options including `isEmbedded` and `embeddedTarget`.
+
+### 16.2 Carrying, activating, applying
+
+Attaching a tool to an element makes that element **carry** it:
+
+```typescript
+GradumButton.create({text: "Move", tools: MoveTool, parent: toolbar});
+```
+
+Clicking the carrier activates the tool. Its behaviours then apply to whatever the user acts on.
+
+| Member | Meaning |
+|---|---|
+| `toolName` | identity. Elements carrying the same name share one tool |
+| `activationEvent`, `clickMode`, `key` | how it is activated, and for which button or key |
+| `customActivation(element, manager)` | replaces the default click activation. An empty method disables it |
+| `onActivate` / `onDeactivate` | the tool became, or stopped being, current |
+| `onEngage` / `onDisengage` | this carrier's tool starts or stops being the one applied |
+| `activeClasses`, `activeClassesTarget` | classes applied while active |
+| `embeddedTarget` | object the tool always applies to |
+
+Programmatic activation: `GradumEventManager.instance.setTool(carrier, ClickMode.left)`, with
+`getCurrentToolName()` and `onToolChange`.
+
+> **Behaviours are registered once per tool name.** The first instance runs them for every carrier. If
+> carriers have different settings, copy them onto the shared instance when one is engaged:
+> `onEngage(target, shared) { shared.axis = this.axis; }`. A variant that should exist beside the
+> original needs its own `toolName`.
+
+### 16.3 Embedded tools
+
+An embedded tool acts on a fixed target whenever its carrier is used, with no activation:
+
+```typescript
+gradum(handle).embedTool(target);   // the handle must already carry a tool
+```
+
+If another tool is active, it is offered the event first, with the handle as its target.
+
+### 16.4 Propagation
+
+A behaviour or listener returning nothing **lets the event continue**. Return
+`Propagation.stopPropagation` once the event has been handled, otherwise the parents' turn comes next.
+
+| Return value | Effect |
+|---|---|
+| `Propagation.propagate`, or nothing | continue |
+| `Propagation.stopPropagation` | stop after this step, so that parents don't receive it |
+| `Propagation.stopImmediatePropagation` | also skip remaining handlers in this step |
+
+Dispatch has two passes along the event's path:
+
+1. **Capture, root → target.** Only listeners bound with `{capture: true}`. Stopping here cancels the
+   second pass.
+2. **Bubble, target → root.** Everything else, *including tool behaviours*.
+
+On each object in the bubble pass, the order is:
+
+1. listeners bound to the active tool
+2. the active tool's behaviours
+3. the embedded tool, if the object has one
+4. ordinary listeners
+
+Each step runs only if the previous one let the event continue. So a tool that handles an event and
+stops it also prevents ordinary listeners on that object. Move events are an exception: they go once
+through the stack under the pointer, topmost first.
+
+### 16.5 Excluding objects
+
+`gradum(el).ignoreTool("move")` and `ignoreAllTools(true)` exempt an object **and everything inside
+it**. `isToolIgnored(name)` asks.
+
+### 16.6 Selection and context
+
+`GradumContextManager.instance` holds the objects the user is currently working with:
+
+| Member | Purpose |
+|---|---|
+| `set(obj)`, `add(obj)`, `remove(obj)`, `clear()` | change the context |
+| `has(obj)`, `objects`, `size`, `apply(fn)` | read it |
+| `closest(type)`, `closestAll(type)` | ancestors of the context's objects |
+| `updateSelected` | whether to update `gradum(obj).selected` (default true) |
+| `removeDescendants` | whether removing an object also removes those inside it |
+
+Pieces react through `gradum(el).onSelected`, or the `selected` class. A **model** can be added as
+well. All its attached elements are then marked selected, which suits an object shown in several places.
+Remove an object from the context when it leaves the application.
+
+## 17. Constrainers
+
+### 17.1 Three mechanisms
+
+| Decorator | Timing | Answers | Return value |
+|---|---|---|---|
+| `@checker()` | before an event is handled, or on `check()` | is this allowed? | `false` blocks it |
+| `@mutator()` | only when code calls `mutate()` | what should this value become? | the new value |
+| `@solver()` | after an event is handled, or on `solve()` | is everything in order? If not, repair it | optional propagation |
+
+```typescript
+export class BoundsConstrainer extends GradumConstrainer<Node> {
+  public constrainerName = "bounds";
+
+  @solver() protected keepInside(properties: ConstrainerCallbackProperties) { ... }
+  @checker() protected allowed(properties: ConstrainerCallbackProperties) { return true; }
+  @mutator() protected clamp(properties: ConstrainerMutatorProperties) { return properties.value; }
+}
+
+const constrainer = gradum(workspace).getConstrainer("bounds");
+constrainer.mutate({mutation: "clamp", value: 12});
+```
+
+**`constrainerName` is required.** Without it, nothing is registered, and no error appears.
+
+Callbacks receive `{constrainer, constrainerHost, target, event, eventType, eventTarget, toolName,
+eventOptions, manager}`. In solvers, `target` is the object being processed and `eventTarget` the one
+the user acted on. In event checkers, use `eventTarget`.
+
+### 17.2 Objects, queue and order
+
+| Member | Meaning | Default |
+|---|---|---|
+| `objectList` | objects concerned | live children of the element |
+| `triggerList` | objects whose events start a solve | the object list |
+| `defaultQueue` | objects processed on each solve | the object list |
+| `priority` | order among constrainers, lower first | 10 |
+| `maxPasses` | times an object can be processed in one solve | 5 |
+| `active` | whether it is applied | true |
+
+The event's target is processed first, then the queue. With `defaultQueue = []`, only the target
+is. Use `queue(...)` to request others, and `getObjectPasses(obj)`, `getObjectData(obj)` and
+`setObjectData(obj, data)` for per-solve state.
+
+### 17.3 When solvers run
+
+Solvers run automatically **while an event is dispatched through a tool**, active or embedded, on a
+trigger object or inside one. They don't run when a property is assigned in code, a remote
+change arrives, or a shortcut acts on something outside the event's path. In those cases, ask:
+
+```typescript
+gradum(workspace).getConstrainer("bounds").solve({eventTarget: object});
+```
+
+- Solvers run several times per event. Write them to be **idempotent**, and assign only if the
+  value differs.
+- A programmatic solve has no `eventType`. A solver limited to certain events should let an undefined
+  type through.
+- Returning `Propagation.stopPropagation` skips the remaining solvers for that object.
+
+### 17.4 Activation and removal
+
+Set `constrainer.active`, or call `gradum(host).activateConstrainer(name)` / `deactivateConstrainer(name)`.
+
+`onActivate` and `onDeactivate` are called when the state actually changes. They aren't called when the
+constrainer is created, although it starts out active. `removeConstrainer` turns it off first, then its
+solvers, checkers and mutators stop running. Adding it again sets it up anew.
+
+## 18. Shared Infrastructure and APIs
+
+### 18.1 The `gradum()` selector
+
+`gradum(x)` wraps any object and returns the same wrapper each time. `g`, `gr` and `$` are aliases. On a
+view, operator or other piece it targets the **element**, so `gradum(this)` works in all of them.
+`gradum(obj, true)` targets the object itself.
+
+| Area | Members |
+|---|---|
+| Hierarchy | `addChild`, `addChildBefore`, `addToParent`, `remChild`, `removeAllChildren`, `remove`, `childAt`, `childrenArray`, `siblings`, `indexInParent`, `closest`, `findInParents`, `findInSubTree`, `hitParent`, `bringToFront`, `sendToBack`, `childHandler` |
+| Style, class | `setStyle`, `setStyles`, `appendStyle`, `closestRoot`, `addClass`, `removeClass`, `toggleClass`, `hasClass` |
+| Selection | `selected`, `onSelected`, `defaultSelectedClasses` |
+| Events | `on`, `onTool`, `removeListener`, `removeAllListeners`, `hasListener`, `executeAction`, `preventDefaults`, `bypassManagerOn`, `hitResolver` |
+| Element | `setProperties`, `setAttribute`, `removeAttribute`, `focus`, `blur`, `clone`, `destroy`, `feedforward` |
+| Pieces | `model`, `view`, `emitter`, `metadata`, `data`, `dataId`, `dataIndex`, and `add*` / `get*` / `remove*` per role |
+| Tools | `makeTool`, `isTool`, `applyTool`, `embedTool`, `getToolNames`, `ignoreTool`, `ignoreAllTools`, `isToolIgnored`, `addToolBehavior`, `onToolActivate`, `onToolEngage` |
+| Constrainers | `makeConstrainer`, `addSolver`, `addChecker`, `addMutator`, `solveConstrainer`, `checkConstrainer`, `mutate`, `activateConstrainer`, `getConstrainerObjectList` |
+| Transitions | `show(bool)`, `isShown`, `showTransition`, `applyReifect`, `toggleReifect` |
+| Objects | `apply`, `applyDefaults`, `extract`, `getDifference`, `getIntersection` |
+
+`childHandler` redirects children to an inner node, so `addChild` on a component can fill its content
+area. Use `show()` in preference to toggling `display`, so transitions apply.
+
+`feedforward()` gives a temporary copy of an element, for previewing a result. `hitResolver` lets objects
+that are painted, and have no DOM node, take part in event dispatch.
+
+### 18.2 Events
+
+Use `DefaultEventName` with `on()`. It resolves to the `gradum-*` events when the event manager handles
+them, and to native names otherwise:
+
+```typescript
+gradum(button).on(DefaultEventName.click, () => {
+  this.emitter.fire("toggleLock");
+  return Propagation.stopPropagation;
+});
+```
+
+`GradumEventName` holds the fixed `gradum-*` names, used for example to compare `eventType` in a solver.
+
+| Event | Useful members |
+|---|---|
+| `GradumEvent` | `position`, `scaledPosition`, `target`, `keys`, `toolName`, `clickMode`, `inputDevice`, `closest(type)` |
+| `GradumDragEvent` | the above, with `origins`, `positions`, `deltaPosition`, `scaledDeltaPosition` |
+| `GradumWheelEvent` | `delta` |
+| `GradumKeyEvent` | `keyPressed`, `keyReleased` |
+
+- Events travel through the hierarchy, so a listener on a container also hears its children. Compare
+  `e.target` if only the container matters.
+- Drags start after `moveThreshold` pixels, and keep the target they started on.
+- `GradumEventManager.instance` configures the rest: `moveThreshold`, `longPressDuration`,
+  `preventDefaultWheel`, `authorizeEventScaling`, `scaleEventPosition`, and `lock()` / `unlock()`.
+
+For a container that pans or zooms, set `scaleEventPosition` to convert screen positions into its own
+coordinates. `scaledPosition` and `scaledDeltaPosition` then follow. Without it, they equal the raw
+values.
+
+### 18.3 Choosing a communication channel
+
+| Between | Typical channel |
+|---|---|
+| Data and rendering | signals and `@effect` |
+| Pieces of one component | `emitter` |
+| A component and the outside | fields and methods, `Delegate`s |
+| A collection and its components | `GradumObserver` |
+| Representations of one object | a shared model |
+| A tool and its target | the target's methods and properties |
+
+### 18.4 Data structures and ready-made components
+
+Data structures: `Point` (immutable: `add`, `sub`, `mul`, `div`, `bound`, `round(step)`, `equals`),
+`Color`, `GradumRect`, `Delegate`, `GradumNodeList`, `GradumMap`, `GradumNestedMap`, `GradumWeakSet`,
+`GradumQueue`.
+
+Components: `GradumButton`, `GradumIcon`, `GradumIconSwitch`, `GradumIconToggle`, `GradumInput`,
+`GradumNumericalInput`, `GradumRichElement`, `GradumLabelElement`, `GradumSelect`, `GradumDropdown`,
+`GradumDrawer`, `GradumPopup`, `GradumMarkingMenu`, `GradumSelectWheel`. `Reifect` and
+`StatefulReifect` describe transitions between states.
+
+Plain elements have creation functions: `div({classes: "label"})`, `span`, `input`, and so on.
 
 ---
 
-## 6. Operators
+# PART III. Development Procedures and Patterns
 
-Operators attach to one element and implement **one feature** of it: its logic and any UI
-it needs. They get `.element`, `.view`, `.model`, `.emitter`, support `@signal`,
-`@dataSignal` and `@effect`, and have the four setup phases (§4a). Only handlers are
-UI-free.
+This part follows one generic application: a **workspace** containing **objects** that can be
+created, selected, moved, resized, locked and listed in a side panel.
 
-### 6a. An Operator With UI
+**The workspace is a teaching device.** Each section separates three things: the general procedure,
+the reasoning behind this example's choices, and cases where another approach fits better. What the
+example does is how to deal with *that* case. Take the way of thinking from it, and let the actual
+request and the developer's instructions decide the solution.
+
+## 19. Starting a New Application
+
+**Procedure**
+
+1. List the things the user will see, create and manipulate. The main ones are candidate components.
+2. Decide which data exists, and whether more than one representation needs it (§12.7).
+3. Build the smallest version that runs, often with simple elements (§10.6).
+4. Add user actions as tools, and features as needs appear (§22).
+5. Extract pieces when there is a reason to (§8).
+
+**Example.** The entry point creates the components and the controls that carry tools:
 
 ```typescript
-// square.lockOperator.ts
-export class SquareLockOperator extends GradumOperator {
-  @signal public locked: boolean = false;
-  protected lockButton: SideButton;
+// index.ts
+const model = WorkspaceModel.create({initialize: true});
+
+Workspace.create({model, parent: document.body});
+ObjectList.create({model, parent: document.body});
+
+const toolbar = div({classes: "toolbar", parent: document.body});
+GradumButton.create({text: "Select", tools: SelectTool, parent: toolbar});
+GradumButton.create({text: "Move", tools: MoveTool, parent: toolbar});
+GradumButton.create({text: "Create", tools: CreateObjectTool, parent: toolbar});
+```
+
+**Reasoning.** The model is created first because two components represent the same objects. With the
+workspace alone, `Workspace.create({parent: document.body})` would be enough, and the workspace would
+create its own model. The toolbar is a plain `div` because nothing about it needs a component yet.
+
+**Another approach fits when** the application is one widget, which can be a single element with no
+toolbar, or when the project already has an entry point and its own conventions. Follow those.
+
+## 20. Organizing Components and Files
+
+One possible layout:
+
+```text
+src/
+├── index.ts
+├── components/
+│   ├── workspace/
+│   │   ├── workspace.ts
+│   │   ├── workspace.model.ts
+│   │   ├── workspace.view.ts
+│   │   ├── workspace.objectsHandler.ts
+│   │   └── workspace.gridConstrainer.ts
+│   ├── object/
+│   │   ├── object.ts
+│   │   ├── object.model.ts
+│   │   └── object.view.ts
+│   └── objectList/
+│       └── objectList.ts
+├── interactors/
+│   └── resize.interactor.ts
+├── operators/
+│   └── lock.operator.ts
+└── tools/
+    ├── select.tool.ts
+    ├── move.tool.ts
+    ├── resize.tool.ts
+    └── createObject.tool.ts
+```
+
+Conventions used here:
+
+- `<component>.<role>.ts` for a component's own pieces, such as `object.resizeInteractor.ts`
+- shared folders for pieces used by several components
+- a component's stylesheet beside it
+
+**Reasoning.** Opening `object/` shows what an object is made of, and a feature is found by its file
+name. Tools are shared because they belong to actions, not to one component.
+
+This is an example, not a mandate. Small related classes can share a file. A piece can begin inside a
+component's folder and move when a second component uses it. In an existing project, its current
+organization wins.
+
+## 21. Creating and Extending Components
+
+### 21.1 Procedure
+
+1. **Element**, with the public properties. Stop here if it is enough.
+2. **Model**, when state needs its own place: sharing, synchronization or logic.
+3. **View**, when the DOM is substantial or may vary.
+4. **Operators, interactors, constrainers**, as features arrive.
+
+### 21.2 The object
+
+Its data:
+
+```typescript
+// components/object/object.model.ts
+export type ObjectData = {position?: Point, size?: Point, label?: string};
+
+export class ObjectModel extends GradumModel {
+  @dataSignal() public position: Point = new Point();
+  @dataSignal() public size: Point = new Point(120, 80);
+  @dataSignal() public label: string = "Object";
+}
+```
+
+Its representation:
+
+```typescript
+// components/object/object.view.ts
+export class ObjectView extends GradumView<any, ObjectModel> {
+  protected labelElement: HTMLElement;
 
   protected setupUIElements() {
     super.setupUIElements();
-    this.lockButton = SideButton.create({leftIcon: "unlock", classes: "lock-button"});
+    this.labelElement = div({classes: "object-label"});
   }
 
   protected setupUILayout() {
     super.setupUILayout();
-    gradum(this).addChild(this.lockButton);          // gradum(this) → this.element
+    gradum(this).addChild(this.labelElement);
+  }
+
+  @effect protected updatePosition() {
+    const {x, y} = this.model.position;
+    gradum(this).setStyle("transform", `translate(${x}px, ${y}px)`);
+  }
+
+  @effect protected updateSize() {
+    gradum(this).setStyles({width: this.model.size.x + "px", height: this.model.size.y + "px"});
+  }
+
+  @effect protected updateLabel() {
+    this.labelElement.textContent = this.model.label;
+  }
+}
+```
+
+The element, which gives it an identity and a public interface. `LockOperator` and `ResizeInteractor`
+are built in §22 and §25; the object works without them:
+
+```typescript
+// components/object/object.ts
+export class WorkspaceObject extends GradumElement<any, any, ObjectModel> {
+  public static defaultProperties: any = {
+    view: ObjectView,
+    model: ObjectModel,
+    operators: LockOperator,
+    interactors: ResizeInteractor
+  };
+
+  @expose("model") public position: Point;
+  @expose("model") public size: Point;
+  @expose("model") public label: string;
+
+  public readonly onDelete: Delegate<() => void> = new Delegate();
+
+  public initialize() {
+    super.initialize();
+    gradum(this).metadata.set(true, "selectable");
+    this.onDetach.add(() => GradumContextManager.instance.remove(this));
+  }
+
+  public move(delta: Point) {
+    this.position = this.position.add(delta);
+  }
+
+  public delete() {
+    this.onDelete.fire();
+  }
+}
+
+define(WorkspaceObject, "my-object");
+```
+
+**Reasoning.** `delete()` announces instead of removing the element. Whoever owns the collection
+decides what deletion means, and the element's removal follows from the data. In an application where
+the element *is* the only record, `gradum(this).remove()` would be simpler and right.
+
+### 21.3 The workspace
+
+The workspace holds a collection of object data, and shows one component for each entry.
+
+```typescript
+// components/workspace/workspace.model.ts
+export class ObjectsModel extends GradumModel {
+  public modelConstructor = ObjectModel;
+}
+
+export class WorkspaceModel extends GradumModel {
+  public modelConstructor = ObjectsModel;
+
+  @nestedModelSignal() public objects: ObjectsModel;
+  @handler() public objectsHandler: WorkspaceObjectsHandler;
+
+  public initialize() {
+    if (!this.has("objects")) this.set({}, "objects");
+    super.initialize();
+  }
+}
+```
+
+```typescript
+// components/workspace/workspace.objectsHandler.ts
+export class WorkspaceObjectsHandler extends GradumHandler<WorkspaceModel> {
+  public create(data: ObjectData = {}): string {
+    const id = randomId();
+    this.model.objects.set(data, id);
+    return id;
+  }
+
+  public delete(id: string) {
+    this.model.objects.delete(id);
+  }
+}
+```
+
+```typescript
+// components/workspace/workspace.view.ts
+export class WorkspaceView extends GradumView<any, WorkspaceModel> {
+  public objectsObserver: GradumObserver<ObjectData, WorkspaceObject>;
+
+  protected setupChangedCallbacks() {
+    super.setupChangedCallbacks();
+    this.objectsObserver = this.model.objects.generateObserver({
+      onAdded: (data, self, id) => {
+        const object = WorkspaceObject.create({
+          model: this.model.objects.nest(id) as ObjectModel,
+          parent: this.element
+        }) as WorkspaceObject;
+        object.onDelete.add(() => this.model.objectsHandler.delete(id as string));
+        return object;
+      }
+    }) as any;
+  }
+}
+```
+
+```typescript
+// components/workspace/workspace.ts
+export class Workspace extends GradumElement<WorkspaceView, any, WorkspaceModel> {
+  public static defaultProperties: any = {
+    view: WorkspaceView,
+    model: WorkspaceModel,
+    handlers: WorkspaceObjectsHandler,
+    constrainers: WorkspaceGridConstrainer
+  };
+
+  public createObject(data?: ObjectData): string {
+    return this.model.objectsHandler.create(data);
+  }
+
+  public getObject(id: string): WorkspaceObject {
+    return this.view.objectsObserver.get(id) as WorkspaceObject;
+  }
+}
+
+define(Workspace, "my-workspace");
+```
+
+**Reasoning.** Creating an object writes data, and the observer produces the component. That way, undo,
+loading, synchronization and a second representation all work through one path. The model makes sure
+`objects` exists, because writes and observers on a nested model without data do nothing and report
+nothing.
+
+**Another approach fits when** the workspace is the only place objects appear and nothing is saved.
+Then `WorkspaceObject.create({parent: workspace, data})` is enough, with no collection, handler or
+observer.
+
+### 21.4 Extending, attaching, removing
+
+```typescript
+// A subclass adds to what it inherits
+export class ImageObject extends WorkspaceObject {
+  public static defaultProperties: any = {view: ImageObjectView};
+}
+
+// One instance differs
+WorkspaceObject.create({view: CompactObjectView, parent: workspace});
+
+// At runtime
+gradum(object).operators = TagOperator;
+gradum(object).removeOperator("tag");
+```
+
+Use a subclass when the variation has a name of its own, creation options when only an instance
+differs, and runtime attachment when the capability comes and goes.
+
+## 22. Implementing a New Feature
+
+**Procedure**
+
+1. State the feature in one sentence, and note what it needs: state, UI, reactions, data.
+2. Choose its place (§4). If the choice is between a new piece and an existing one, consider how much
+   code would be duplicated.
+3. Give it the weakest requirements that work.
+4. Attach it, and check what removing it leaves behind.
+
+**Example: locking.** "A locked object doesn't respond to tools. A button toggles it." It has state, UI
+and behaviour, and nothing in the object depends on it, so this example uses an operator.
+
+```typescript
+// operators/lock.operator.ts
+export class LockOperator extends GradumOperator<Node> {
+  @signal public locked: boolean = false;
+  protected lockButton: GradumButton;
+
+  protected setupUIElements() {
+    super.setupUIElements();
+    this.lockButton = GradumButton.create({text: "Lock", classes: "lock-button"});
+  }
+
+  protected setupUILayout() {
+    super.setupUILayout();
+    gradum(this).addChild(this.lockButton);
   }
 
   protected setupUIListeners() {
     super.setupUIListeners();
-    gradum(this.lockButton).on("click", () => this.emitter.fire("toggleLock"));
+    gradum(this.lockButton).on(DefaultEventName.click, () => {
+      this.locked = !this.locked;
+      return Propagation.stopPropagation;
+    });
   }
 
   protected setupChangedCallbacks() {
     super.setupChangedCallbacks();
-    this.emitter.add("lock", () => this.locked = true);
-    this.emitter.add("unlock", () => this.locked = false);
-    this.emitter.add("toggleLock", () => this.locked = !this.locked);
+    this.emitter.add("setLock", (value: boolean) => this.locked = value);
   }
 
-  @effect protected updateLock() {
+  @effect protected applyLock() {
     gradum(this.element).ignoreAllTools(this.locked).toggleClass("locked", this.locked);
-    this.emitter.fire("lockChanged", this.locked);
+    this.lockButton.text = this.locked ? "Unlock" : "Lock";
   }
 
-  @effect protected updateLockIcon() {
-    this.lockButton.leftIcon = this.locked ? "lock" : "unlock";
+  public detach() {
+    gradum(this.element).ignoreAllTools(false).toggleClass("locked", false);
+    return super.detach();
   }
 }
 ```
 
-Exposing the feature's inputs as emitter events (`lock` / `unlock` / `toggleLock`) is what
-lets a subclass or another piece drive it without touching its internals (see
-`NoteLockOperator` in §1b).
+**Reasoning**
 
-### 6b. Ownership: Operators Clean Up Their DOM
+- The element is typed `Node`, so anything can be lockable.
+- `"setLock"` on the emitter lets other pieces lock the component without a reference to this class.
+- `locked` is transient here. If it should be saved, use a `@dataSignal` (§28.1).
+- Gradum Kit removes the button on detach, but `ignoreAllTools` is state written on the *element*,
+  so the operator undoes it.
+- A locked object ignores tools on everything inside it. Its button still works, since it uses an
+  ordinary listener.
 
-Every node an operator adds with `gradum(...).addChild` / `addChildBefore` **during its
-`setupUIElements` / `setupUILayout`** is recorded as owned by it — wherever it was added
-(on the element, inside a view element, anywhere). `detach()` / `gradum(el).removeOperator(key)`
-removes those nodes; adding the operator again rebuilds them.
-
-- Only the nodes the operator added directly are owned. A component it creates manages
-  its own inner nodes.
-- Nodes added outside those two phases (in a listener, later on) are not recorded. Call
-  `this.own(node)` to mark one; it returns the node. This includes temporary overlays
-  added outside the element (a drag preview on `document.body`): own them, or they outlive
-  the operator.
+**Attach it elsewhere.** The same operator on a panel:
 
 ```typescript
-gradum(this.view.panel).addChild(this.label);          // in setupUILayout → owned
-const tip = this.own(div({parent: this.element}));     // later → owned explicitly
+// components/panel/panel.ts
+export class Panel extends GradumElement {
+  public static defaultProperties: any = {operators: LockOperator};
+
+  @dataSignal() public position: Point = new Point();
+
+  @effect protected updatePosition() {
+    gradum(this).setStyle("transform", `translate(${this.position.x}px, ${this.position.y}px)`);
+  }
+}
+
+define(Panel, "my-panel");
 ```
 
-Observers created with `generateObserver` / `generateDeepObserver` while the operator sets
-itself up (any phase) are recorded the same way and destroyed on `detach()`.
-
-**Views work the same way:** a view owns the nodes it adds in its UI phases and the
-observers it creates, has `own()`, and has `detach()`, which the element calls when its view
-or model is replaced (§1b).
-
-### 6c. Logic-Only Operators
+**Specialize it.** Suppose one kind of object is locked whenever it isn't selected:
 
 ```typescript
-// timeline.clipOperator.ts
-export class TimelineClipOperator extends GradumOperator<Timeline, TimelineView, TimelineModel> {
+// operators/selectionLock.operator.ts
+export class SelectionLockOperator extends LockOperator {
+  public keyName = "lock";   // same key, so it takes the inherited operator's place
+  protected readonly followSelection = (selected: boolean) => this.locked = !selected;
+
   protected setupChangedCallbacks() {
     super.setupChangedCallbacks();
-    this.emitter.add("containerClicked", (e) => snapWhenShooting(e));
+    gradum(this.element).onSelected.add(this.followSelection);
   }
 
-  @effect public reloadCurrentClip() {
-    this.model.indexInfo = this.view.getClipIndexAtTimestamp();
-    if (!this.model.indexInfo || !this.view.currentClip) return;
-    this.element.renderer.setFrame(this.view.currentClip, this.model.indexInfo?.offset);
-    this.emitter.fire("clipReloaded");
+  public detach() {
+    gradum(this.element).onSelected.remove(this.followSelection);
+    return super.detach();
   }
 }
 ```
 
-Declare on the element with `@operator()`:
-```typescript
-@operator() protected timeOperator: TimelineTimeOperator;
-@operator() protected clipOperator: TimelineClipOperator;
-```
+**Another approach fits when**
 
-And in `defaultProperties`:
-```typescript
-public static defaultProperties = {
-  operators: [TimelinePlayOperator, TimelineClipOperator, TimelineTimeOperator],
-};
-```
+- the feature is a property and an effect: adding a color to the object belongs in its model and view
+- the variation is a setting: a field on the existing operator beats a subclass
+- the feature concerns several objects at once: consider the container, or a constrainer (§26)
+- the developer asks for it inside the element: put it there
 
-Call operator methods publicly from the element:
-```typescript
-public play(startTime = this.model.currentTime) {
-  return this.playOperator.play(true);
-}
-```
+## 23. Changing Layouts and Representations
 
-Operators can also be added and removed at runtime through the selector:
-`gradum(el).addOperator(...)`, `gradum(el).getOperator(name)`, `gradum(el).removeOperator(...)`.
-The same trio exists for handlers, interactors, tools, and constrainers.
+**Procedure**
 
----
+1. Is it the *same component* looking different (a view), or a *second place* showing the data (another
+   component sharing the model)?
+2. For a view: does it share most of the existing structure? Extend. Otherwise write it independently.
+3. Keep the public interface unchanged, so tools and operators continue to work.
 
-## 7. Handlers
-
-Handlers are lightweight model-level helpers — no element or view access.
+**Example: another view.** A compact object that keeps the label and ignores the size:
 
 ```typescript
-// timeline.timeHandler.ts
-export class TimelineTimeHandler extends GradumHandler<TimelineModel> {
-  public isCurrentTimeOutsideBounds(): boolean {
-    return this.model.currentTime < 0
-            || this.model.currentTime >= this.model.totalDuration - this.model.timeIncrementS * 3;
-  }
-
-  public resetTimeIfOutsideBounds() {
-    if (this.isCurrentTimeOutsideBounds()) this.model.currentTime = 0;
-  }
-}
-```
-
-Declare on the model with `@handler()`:
-```typescript
-@handler() public timeHandler: TimelineTimeHandler;
-```
-
-And in `defaultProperties`:
-```typescript
-public static defaultProperties = {
-  handlers: [TimelineTimeHandler],
-};
-```
-
----
-
-## 8. Interactors
-
-Interactors handle tool-based events on a specific element, via `@listener()` methods that
-fire when a tool event reaches the element.
-
-```typescript
-// clip.selectInteractor.ts
-export class ClipSelectInteractor extends GradumInteractor<Clip, ClipView, ClipModel> {
-  public toolName = "select";
-
-  @listener() public drag(e: GradumDragEvent) {
-    const timeline = this.getClosestTimeline(e);
-    if (timeline) this.timelineIndicatorIndex = timeline.getClipFromPosition(e).closestIntersection;
-    return Propagation.propagate;
-  }
-
-  @listener() public dragEnd(e: GradumDragEvent) {
-    return Propagation.propagate;
-  }
-}
-```
-
-Declare on the element:
-```typescript
-public static defaultProperties = {
-  interactors: ClipSelectInteractor
-};
-```
-
-Interactors can target a different element than the one they're attached to:
-```typescript
-export class CanvasNavigationInteractor extends GradumInteractor<Canvas, CanvasView, CanvasModel> {
-  public accessor target = document;  // listens on document
-
-  @listener() scroll(e: GradumWheelEvent) { this.pan(e); }
-  @listener() pinch(e: GradumWheelEvent) { this.zoom(e); }
-}
-```
-
-**Method-name → event-name inference.** If `@listener()` is given no explicit `type`, the
-event name is derived from the method name via `DefaultEventName` — `drag` → `gradum-drag`,
-`dragEnd` → `gradum-drag-end`, `click` → `gradum-click`. Pass
-`@listener({type: "..."})` to override. Both `@listener()` and `@behavior()` accept the
-same options (`type`, `target`, `toolName`, `options`, `manager`); anything omitted is
-resolved from the enclosing instance when `attachListenersAndBehaviors` runs, which the
-element lifecycle does for you.
-
-`@listener()` fires in the bubble phase; `@behavior()` (on Tools) fires in the capture phase.
-
-**Interactors can own UI too.** An interactor that creates a handle and embeds a tool in it
-is the clean way to add a manipulation affordance to a component:
-
-```typescript
-// square.resizeInteractor.ts
-export class SquareResizeInteractor extends GradumInteractor<Node> {
-  protected resizeHandle: ResizeHandle;
-
-  protected setupUIElements() {
-    super.setupUIElements();
-    this.resizeHandle = ResizeHandle.create({tools: ResizeTool});
-    gradum(this.resizeHandle).embedTool(this.element);   // dragging the handle resizes the square
-  }
-
+// components/object/object.compactView.ts
+export class CompactObjectView extends ObjectView {
   protected setupUILayout() {
     super.setupUILayout();
-    gradum(this).addChild(this.resizeHandle);
+    gradum(this).addClass("compact");
   }
+
+  @effect protected updateSize() {}
 }
 ```
 
-`embedTool(target)` makes interactions on the tool element (the handle) apply its tool to
-`target` instead of to the handle itself.
-
----
-
-## 9. Tools
-
-Tools fire `@behavior()` methods during the capture phase (document → target) for all
-elements in the path. They carry a `toolName`.
-
 ```typescript
-// select.tool.ts
-export class SelectTool extends GradumTool {
-  public toolName = "select";
-
-  @behavior() public click(e: GradumEvent, el: Node) {
-    if (!gradum(el).metadata?.get("selectable")) return Propagation.propagate;
-    const context = GradumContextManager.instance;           // the selection (§9b)
-    if (e.keys?.includes("Shift")) context.has(el) ? context.remove(el) : context.add(el);
-    else context.set(el);
-    return Propagation.stopPropagation;
-  }
-
-  @behavior() public dragStart(e: GradumDragEvent, el: Node) {
-    if ((e.target as Element)?.closest?.(".clip-handle")) return Propagation.stopPropagation;
-    if (gradum(el).metadata?.get("dragAndDroppable")) {
-      this.movableClone = MovableComponent.create({...});
-    }
-    return Propagation.stopPropagation;
-  }
-}
+WorkspaceObject.create({view: CompactObjectView, parent: workspace});
+object.view = CompactObjectView;   // or switch an existing one
 ```
 
-The `el` parameter is the element in the event path currently being processed — not
-necessarily `e.target`.
-
-`Propagation` has exactly three values:
-
-| Value | Effect |
-|---|---|
-| `Propagation.propagate` | Continue to the next element in the current loop |
-| `Propagation.stopPropagation` | Stop the **current** loop only; the other loop still runs |
-| `Propagation.stopImmediatePropagation` | Stop both loops |
-
-**Write tools against contracts, not classes (§1c).** Call the component's method for the
-action if it has one, and fall back to its field:
+**Example: a second representation.** A list entry for each object, beside the workspace:
 
 ```typescript
-// move.tool.ts
+// components/objectList/objectList.ts
+export class ObjectEntryView extends GradumView<any, ObjectModel> {
+  @effect protected updateText() {
+    this.element.textContent = `${this.model.label} (${this.model.size.x} × ${this.model.size.y})`;
+  }
+}
+
+export class ObjectEntry extends GradumElement<any, any, ObjectModel> {
+  public static defaultProperties: any = {view: ObjectEntryView, model: ObjectModel};
+}
+
+define(ObjectEntry, "my-object-entry");
+
+export class ObjectListView extends GradumView<any, WorkspaceModel> {
+  protected setupChangedCallbacks() {
+    super.setupChangedCallbacks();
+    this.model.objects.generateObserver({
+      onAdded: (data, self, id) => ObjectEntry.create({
+        model: this.model.objects.nest(id) as ObjectModel,
+        parent: this.element
+      })
+    });
+  }
+}
+
+export class ObjectList extends GradumElement<any, any, WorkspaceModel> {
+  public static defaultProperties: any = {view: ObjectListView, model: WorkspaceModel};
+}
+
+define(ObjectList, "my-object-list");
+```
+
+**Reasoning.** `nest(id)` returns the same model to both, so an entry updates as its object is
+resized, and deleting the data removes both. Nothing is copied, and the list never asks the workspace
+for its elements. The entry is its own component because it shares data with the object, and none of
+its behaviour.
+
+**Another approach fits when** the difference is only visual, where a CSS class or a property suffices,
+or when the second display is a momentary summary, where reading the values once can do.
+
+## 24. Implementing a New Tool
+
+### 24.1 Procedure
+
+1. Name the action, and the events it consists of (click, drag start, drag, drag end).
+2. Decide what a target must offer.
+3. For each event, consider this order:
+   1. **Check** whether the target permits the action. If not, propagate.
+   2. **Delegate** to the target's own method, if it has one.
+   3. **Fall back** to changing a property the target exposes.
+   4. **Propagate** if none applies, so that a parent gets its turn.
+4. Return `Propagation.stopPropagation` after handling the event.
+5. Attach the tool to a control, or embed it in a handle.
+
+### 24.2 Example: moving
+
+```typescript
+// tools/move.tool.ts
 export class MoveTool extends GradumTool {
   public toolName = "move";
 
-  @behavior() drag(e: GradumDragEvent, target: Node) {
-    const delta = gradum(target).closest("my-canvas") ? e.scaledDeltaPosition : e.deltaPosition;
-    if (typeof (target as any).move === "function") (target as any).move(delta);
-    else if ("position" in target && target.position instanceof Point) target.position = delta.add(target.position);
+  @behavior() public drag(e: GradumDragEvent, target: any) {
+    if (gradum(target).metadata.get("movable") === false) return Propagation.propagate;
+
+    const delta = this.adjust(e.scaledDeltaPosition);
+    if (typeof target.move === "function") target.move(delta);
+    else if (target.position instanceof Point) target.position = target.position.add(delta);
+    else return Propagation.propagate;
+
+    return Propagation.stopPropagation;
+  }
+
+  protected adjust(delta: Point): Point {
+    return delta;
+  }
+}
+```
+
+**Reasoning**
+
+- **Check first.** A tool is applied to things it didn't anticipate. Asking lets a component
+  decline without the tool knowing why.
+- **Delegate second.** Only the component knows what moving means for it. One that has to carry others
+  along does so in `move()`, and the tool stays unchanged.
+- **Fall back third.** Simple components then need no method. `Panel` in §22 moves because it has a
+  `position`.
+- **Propagate last.** The label inside an object is the first target of the event. It can't move, so the
+  event reaches the object.
+
+**Where does behaviour go?** If it describes *the action* (reading the gesture, adjusting the delta),
+it belongs to the tool. If it describes *what the action means for one component*, it belongs to that
+component. A tool that checks `target instanceof WorkspaceObject`, then `instanceof Panel`, has
+usually taken on the second kind.
+
+This order is a common pattern, not a requirement. A tool dedicated to one component can call it
+directly, and that is simpler.
+
+### 24.3 Example: creating, and selecting
+
+```typescript
+// tools/createObject.tool.ts
+export class CreateObjectTool extends GradumTool {
+  public toolName = "createObject";
+
+  @behavior() public click(e: GradumEvent, target: any) {
+    if (typeof target.createObject !== "function") return Propagation.propagate;
+    target.createObject({position: e.scaledPosition});
+    return Propagation.stopPropagation;
+  }
+}
+```
+
+```typescript
+// tools/select.tool.ts
+export class SelectTool extends GradumTool {
+  public toolName = "select";
+
+  @behavior() public click(e: GradumEvent, target: Node) {
+    if (!gradum(target).metadata.get("selectable")) return Propagation.propagate;
+
+    const context = GradumContextManager.instance;
+    if (!e.keys.includes("Shift")) context.set(target);
+    else if (context.has(target)) context.remove(target);
+    else context.add(target);
+    return Propagation.stopPropagation;
+  }
+}
+```
+
+A tool that acts on *the selection* reads the same context:
+`GradumContextManager.instance.apply(object => ...)`. The selection stays in one place, and the
+components only react to it.
+
+### 24.4 Interface, affordances and variants
+
+- **The control and the behaviour are separate.** A button carries the tool. The tool doesn't know about
+  the button, so a key or a menu entry can activate it as well.
+- **An affordance on the target is an interactor**, which can embed the tool (§25).
+- **A variant** can override a small hook, with its own name:
+
+```typescript
+// tools/horizontalMove.tool.ts
+export class HorizontalMoveTool extends MoveTool {
+  public toolName = "horizontalMove";
+
+  protected adjust(delta: Point): Point {
+    return new Point(delta.x, 0);
+  }
+}
+```
+
+If the variation is only a value, use a field on the tool. Remember that carriers share one instance
+(§16.2).
+
+**Another approach fits when** the interaction only makes sense on one component and has no notion of a
+current tool. A slider that follows the pointer is an interactor, or a listener.
+
+## 25. Implementing Interactors
+
+**Procedure**
+
+1. Decide whether it only listens, or also provides an affordance.
+2. Create the affordance in `setupUIElements`, and place it in `setupUILayout`.
+3. Attach the action: `@listener` methods, or an embedded tool.
+4. Prevent the affordance from triggering what is behind it.
+5. Attach it through `interactors`, and check that removal leaves nothing.
+
+**Example: a resize handle.** The action is a tool:
+
+```typescript
+// tools/resize.tool.ts
+export class ResizeTool extends GradumTool {
+  public toolName = "resize";
+
+  public customActivation() {}   // clicking the handle must not make "resize" the current tool
+
+  @behavior() public drag(e: GradumDragEvent, target: any) {
+    if (typeof target.resize === "function") target.resize(e.scaledDeltaPosition);
+    else if (target.size instanceof Point) target.size = target.size.add(e.scaledDeltaPosition);
     else return Propagation.propagate;
     return Propagation.stopPropagation;
   }
 }
 ```
 
-Creation tools follow the same rule for the container: call `target.addSquare?.(position)`
-if the container defines it, otherwise check for a capability (a container that accepts
-children), not `target instanceof Canvas`.
-
-**Variants of an existing tool** (resize from the centre, move along one axis, add a
-different kind of item) are usually a field or hook on the existing tool plus a short
-subclass, not a second copy of the tool (§1d).
-
-**Activating tools.** Attach a tool to a button; clicking the button makes it the active
-tool:
+The affordance is an interactor:
 
 ```typescript
-Toolbar.create({entries: [
-    GradumButton.create({leftIcon: "cursor", tools: MoveTool}),
-    GradumButton.create({leftIcon: "add-square", tools: AddSquareTool}),
-  ]});
-```
+// interactors/resize.interactor.ts
+export class ResizeHandle extends GradumElement {}
+define(ResizeHandle, "my-resize-handle");
 
-**Blocking tools on an element.** `gradum(el).ignoreAllTools(true)` (or `ignoreTool(name)`)
-makes tools skip that element — this is how locking works (§6a). Anything that reacts to a
-tool's result on its own (constrainers) should check `gradum(el).isToolIgnored(toolName)`.
+export class ResizeInteractor extends GradumInteractor<Node> {
+  protected handle: ResizeHandle;
 
-**Tool management through the selector:** `gradum(el).makeTool(...)`, `applyTool`,
-`getToolName` / `getToolNames`, `isTool`, `embedTool` / `isEmbeddedTool` /
-`getEmbeddedToolTarget`, `ignoreTool` / `ignoreAllTools` / `isToolIgnored`,
-`addToolBehavior` / `hasToolBehavior` / `removeToolBehaviors` / `clearToolBehaviors`,
-`onToolActivate` / `onToolDeactivate`.
+  protected setupUIElements() {
+    super.setupUIElements();
+    this.handle = ResizeHandle.create({tools: ResizeTool}) as ResizeHandle;
+    gradum(this.handle).embedTool(this.element);
+  }
 
----
-
-## 9b. Selection: `GradumContextManager`
-
-`GradumContextManager` holds the objects the user is currently focused on: the selection,
-as an object. **It is the single source of truth for what is selected.** Anything that
-selects or deselects (a select tool, a click handler, a shortcut, a "select all" button)
-changes the context, and anything that acts on "the selection" (delete, align, colour,
-group, an inspector panel) reads it.
-
-Like `GradumEventManager`, it has a default instance: `GradumContextManager.instance`
-(created on first access). Further managers can be created with `new` for separate
-selections; each registers in `GradumContextManager.allManagers`.
-
-| Member | Purpose |
-|---|---|
-| `set(obj)` | Make `obj` the whole selection: every other object is removed, then `obj` is added |
-| `add(obj)` | Add `obj` if it isn't in the selection already |
-| `remove(obj)` | Remove `obj` and, by default, every object in the selection that is inside it |
-| `clear()` | Empty the selection |
-| `objects` / `size` / `has(obj)` | Read the selection (`objects` is a copy, in the order added) |
-| `apply((obj, i) => ...)` | Run a callback on every selected object (safe to change the selection inside it) |
-| `closest(type)` / `closestAll(type)` | First / every distinct ancestor matching a tag, selector or constructor, across the selected objects |
-
-All changes return the manager, so they chain. The set holds any object, not just elements.
-
-**Elements or models.** Whether selecting one representation should select the others
-depends on the app. Put what fits in the context:
-- **An element**: only that representation is selected.
-- **A model**: the object is selected wherever it is shown. With `updateSelected` on,
-  every element attached to the model (`model.attachedElements`, at the time of the change)
-  gets `selected`. An element stays selected while it or its model is still in the
-  context. Elements attached to the model later are not selected automatically; select
-  them, or add them when they're created if the model is in the context.
-
-Code reading the selection then gets models or elements, so act on what you find: call
-the model's methods for a model, the element's for an element, or go from one to the other
-(`gradum(el).model`, `model.attachedElements`).
-
-**Two flags, each a field with a per-call override:**
-
-| Field (default) | Argument on | Effect |
-|---|---|---|
-| `updateSelected` (`true`) | `set`, `add`, `remove`, `clear` | `gradum(obj).selected` follows membership: `true` when added, `false` when removed |
-| `removeDescendants` (`true`) | `remove` (3rd argument) | Removing a node also removes the selected objects inside it, crossing shadow roots |
-
-```typescript
-const context = GradumContextManager.instance;
-context.set(square);              // select only this square (and deselect the rest)
-context.add(note);                       // add to the selection
-context.remove(group);                   // the group and anything selected inside it
-context.remove(group, true, false);      // only the group
-context.add(item, false);                // in the context, but its `selected` is left alone
-```
-
-**`gradum(el).selected` reflects the selection, it doesn't define it.** With
-`updateSelected` on, the context sets it for you, which toggles the element's selected CSS
-class and fires `gradum(el).onSelected`. So:
-- Change the selection through the context, not by assigning `gradum(el).selected`
-  directly. Assigning it directly leaves the context out of date.
-- To check whether something is selected, ask the context: `context.has(el)`.
-- To show selection (handles, outline), react to `gradum(this).onSelected` or style the
-  selected class. This is the component's view of the selection; the context stays the
-  authority.
-
-`gradum(el).selected` on its own is still fine for local, single-choice UI that isn't the
-user's focus (the selected entry of a dropdown or `GradumSelect`).
-
-**Acting on the selection.** Operators, shortcuts and toolbar buttons read the context
-and apply the same contract-first rules as tools (§1c):
-
-```typescript
-// delete shortcut
-GradumContextManager.instance.apply(object => {
-  if (typeof (object as any).delete === "function") (object as any).delete();
-  else if (object instanceof Element) object.remove();
-}).clear();
-
-// a colour button: only acts on what can be coloured
-GradumContextManager.instance.apply(object => {
-  if ("color" in object) object.color = "var(--accent)";
-});
-
-// which canvases does the selection touch?
-const canvases = GradumContextManager.instance.closestAll("my-canvas");
-```
-
-When a selected component is removed from the DOM, remove it from the context too
-(e.g. in `onDetach`), so the selection never holds a detached element:
-
-```typescript
-this.onDetach.add(() => GradumContextManager.instance.remove(this));
-```
-
----
-
-## 10. Constrainers
-
-Constrainers (formerly "substrates"/"enforcers") express declarative constraints that are
-solved over objects. `GradumConstrainer` extends `GradumOperator`, so it has the same
-element/view/model access and lifecycle.
-
-### When to use a constrainer
-
-Split behaviour by who owns it:
-
-| Piece | Owns | Example |
-|---|---|---|
-| Tool | What the user directly asked for | Move the object by the pointer's delta |
-| Constrainer | What must hold afterwards, or what follows from it, **whichever tool or code caused it** | Snap to the grid; stay within a min/max size; stay on a line; become part of whatever it was dropped onto, and stop being part of it when dragged off |
-| Operator | A feature of one component | A lock button, a resize handle |
-
-How to choose between an operator and a constrainer is in §1e. Constrainers run after
-interactions with the objects in their list (by default, the children of the element
-they're attached to), so every tool gets the rule without knowing about it, and turning
-the rule on or off is a single `activateConstrainer` / `deactivateConstrainer`.
-
-Signs it was put in the wrong place: a tool checking other objects (overlaps, distances,
-containers) during a drag; an operator listening to drags to fix positions or membership
-afterwards; the same check copied into several tools.
-
-### Rules about relationships between objects
-
-Some rules decide **which objects belong together** (which group, container or line holds
-which object), and others **what follows for the members** (align them, move them with
-their holder, keep them inside). They can live in one constrainer or two:
-
-- **Membership**: a constrainer on the shared container, which sees every object. After an
-  interaction it checks the relationship that decides membership (overlap, distance, being
-  dropped inside) and adds or removes the object. It adds it to the holder's constrainer
-  object list (`gradum(holder).getConstrainerObjectList().add(object)` / `.remove(object)`),
-  or calls the holder's or the object's own method for joining and leaving, if it has one
-  (§1c).
-- **Effect on members**: a constrainer on the holder, whose object list is its members,
-  enforcing whatever membership means.
-
-`demos/stickyLines` is a full example. The canvas's `CanvasConstrainer` decides which
-objects each line holds, by overlap. Each line's `StickyLineConstrainer` keeps the objects
-it holds on the line.
-
-### Writing solvers
-
-- `ConstrainerCallbackProperties` tells a solver what happened: `target` (the object being
-  solved), `eventType`, `eventTarget` (what the pointer has hold of), `toolName`. React only
-  to the moments that matter (often `dragEnd`, or every drag for live feedback), and skip
-  objects that ignore the tool (`gradum(object).isToolIgnored(toolName)`).
-- Solvers can run several times per event (up to `maxPasses` per object). Make them
-  idempotent and only write when something actually changes, or they keep rewriting the
-  same values.
-- An object's constrainers only run for events about objects in their trigger list (the
-  object list by default). If removing an object from a list mid-gesture would stop the
-  constrainer from hearing the rest of the gesture, keep it listed and skip it inside
-  the solver instead.
-
-Three method decorators:
-
-| Decorator | Role |
-|---|---|
-| `@solver()` | Computes/repairs values to satisfy the constraint |
-| `@checker()` | Reports whether the constraint currently holds |
-| `@mutator()` | Applies a mutation as part of constraint resolution |
-
-```typescript
-export class StickyLineConstrainer extends GradumConstrainer<StickyLine> {
-  @checker() public isAligned(obj: Square) { ... }
-  @solver()  public align(obj: Square) { ... }
-}
-```
-
-Declare with `@constrainer()` on the element and via `constrainers:` in `defaultProperties`.
-
-Put a constrainer on the **container** to enforce a rule over all its children. A
-`@solver()` receives `ConstrainerCallbackProperties` (`target`, `eventType`, `toolName`, …),
-so it can react to specific moments:
-
-```typescript
-// canvas.snapConstrainer.ts
-export class CanvasSnapConstrainer extends GradumConstrainer<Canvas> {
-  public constrainerName = "snap";
-  public gridSize = 40;
-  public defaultQueue = [];
-
-  @solver() protected snap(properties: ConstrainerCallbackProperties) {
-    if (properties.eventType !== GradumEventName.dragEnd) return;
-    const object = properties.target;
-    if (gradum(object).isToolIgnored(properties.toolName)) return;   // locked → leave it
-    if ("position" in object && object.position instanceof Point)
-      object.position = object.position.round(this.gridSize);
+  protected setupUILayout() {
+    super.setupUILayout();
+    gradum(this).addChild(this.handle);
   }
 }
-
-// canvas.ts
-public static defaultProperties = {constrainers: [CanvasSnapConstrainer, CanvasSizeConstrainer]};
 ```
 
-Only write when the value actually changes (`if (!clamped.equals(object.size))`) to avoid
-needless signal updates. `Point` helpers that suit constrainers: `round(step | Coordinate)`,
-`bound(min, max)`, `equals`, `add` / `sub` / `mul` / `div`.
+The handle is positioned in CSS, for instance `position: absolute; right: 0; bottom: 0`.
 
-The selector exposes the full runtime surface: `makeConstrainer`, `solveConstrainer` /
-`checkConstrainer` / `mutate`, `addSolver` / `addChecker` / `addMutator` (plus `remove*`
-and `clear*`), `activateConstrainer` / `deactivateConstrainer` / `toggleConstrainer` /
-`activateOnlyConstrainer` / `activateAllConstrainers`, priority and queue control
-(`setConstrainerPriority`, `setDefaultConstrainerQueue`, `setMaxPassesForConstrainer`),
-and the delegates `onConstrainerActivate` / `onConstrainerDeactivate` /
-`onConstrainerObjectListChange`.
+**Reasoning.** Embedding the tool makes the handle work whatever tool is active, and `ResizeTool`
+remains usable from a toolbar if its default activation is kept. A locked object's handle is disabled as
+well, because it is inside the object. Nothing here names `WorkspaceObject`: anything with a `size`
+or a `resize()` can have the handle.
 
----
+**Lifecycle.** `gradum(object).removeInteractor("resize")` removes the handle. To show it only while the
+object is selected, toggle it: `gradum(object).onSelected.add(value => gradum(handle).show(value))`.
 
-## 11. The `gradum()` Selector
-
-`gradum(element)` wraps any HTMLElement, GradumView, or GradumElement and exposes the
-Gradum Kit API. `g()`, `gr()`, and `$()` are exact aliases — pick whichever reads best.
+**Another approach fits when** the gesture needs no tool. Direct listeners on the handle are then shorter:
 
 ```typescript
-gradum(this).addChild(element, index?)      // add child (respects childHandler)
-gradum(this).remChild(element)
-gradum(this).setStyle("prop", value)
-gradum(this).setStyles({...})
-gradum(this).toggleClass("name", bool)
-gradum(this).show(bool)
-gradum(this).closest("vc-card")             // by custom element tag
-gradum(this).closest(Camera)                // by constructor
-gradum(this).on(DefaultEventName.click, handler)
-gradum(this).metadata.set(value, key)       // key-value store on the element
-gradum(this).selected                       // selection state (set by GradumContextManager, §9b)
-gradum(this).onSelected                     // Delegate fired on selection change
+gradum(this.handle).on(DefaultEventName.drag, (e: GradumDragEvent) => {
+  this.model.size = this.model.size.add(e.scaledDeltaPosition);
+  return Propagation.stopPropagation;
+});
 ```
 
-`gradum(x)` caches one selector per target, so repeated calls return the same wrapper.
-Pass `gradum(obj, true)` to operate on a wrapper object itself rather than its inner
-`element` field.
+## 26. Implementing Constraints
 
-The selector is assembled from modules, each contributing a slice of the API:
+**Procedure**
 
-| Module | Members |
-|---|---|
-| **hierarchy** | `addChild`, `addChildBefore`, `addToParent`, `remChild`, `removeChildAt`, `removeAllChildren`, `remove`, `childAt`, `childHandler`, `hasChild`, `indexInParent`, `indexOfChild`, `closest`, `findInParents`, `findInSubTree`, `bringToFront`, `sendToBack`, `childrenArray`, `childNodesArray`, `siblings`, `siblingNodes` |
-| **style** | `setStyle`, `setStyles`, `appendStyle`, `selected`, `defaultSelectedClasses`, `onSelected`, `closestRoot` |
-| **class** | `addClass`, `removeClass`, `toggleClass`, `hasClass` |
-| **event** | `on`, `onTool`, `bypassManagerOn`, `executeAction`, `preventDefault`, `hasListener`, `hasToolListener`, `hasListenersByType`, `removeListener`, `removeToolListener`, `removeListenersByType`, `removeAllListeners`, `boundListeners` |
-| **element** | `setProperties`, `setAttribute`, `removeAttribute`, `getFields`, `focus`, `blur`, `clone`, `destroy`, `feedforward`, `defaultFeedforwardProperties` |
-| **mvc** | `model`, `view`, `emitter`, `mvc`, `setMvc`, `initializeMvc`, `data`, `dataId`, `dataIndex`, `dataSize`, `metadata`, plus `add*`/`get*`/`remove*` for operators, handlers, interactors, tools, constrainers |
-| **misc** | `apply`, `applyDefaults`, `getDefaults`, `execute`, `extract`, `removeFields`, `getDifference`, `getIntersection` |
-| **reifect** | `show`, `showTransition`, `isShown`, `applyReifect`, `attachReifect`, `detachReifect`, `enableReifect`, `toggleReifect`, `reloadReifects`, `initializeReifect`, `reifects` |
-| **tool** | see §9 |
-| **constrainer** | see §10 |
+1. State the rule with no mention of an action: "objects sit on the grid".
+2. Choose the mechanism. Forbid with a checker, transform a proposed value with a mutator, repair
+   afterwards with a solver (§17.1).
+3. Choose the host, usually the smallest container of everything concerned.
+4. Choose the objects to process on each solve: only the changed one, or all.
+5. Make it idempotent, and write only when something changes.
+6. Find every way the state can change, and call `solve()` where no tool event is involved.
 
-Inside a **view** or an **operator** (interactor, tool, constrainer), `gradum(this)` targets
-the associated element (NOT the view/operator object) — `gradum(obj)` acts on `obj.element`
-whenever the object has one. `this.element` is the explicit reference. Both work;
-`gradum(this)` is idiomatic.
-
-**Showing and hiding:** `gradum(el).show(bool)` and `gradum(el).isShown` go through the
-element's show transition (default: toggles visibility). Prefer them to toggling
-`style.display` by hand.
-
-**Events bubble through the manager.** `gradum(host).on(type, fn)` is dispatched along the
-event path, so a host also receives the events of its children — including
-`mouseenter` / `mouseleave`, which natively don't bubble. When you mean the host itself,
-check the target:
+**Example: positions snap to a grid once a drag ends.**
 
 ```typescript
-// sideButton.ts — show on parent hover, hide 500ms after leaving
-protected readonly show = (e: Event) => {
-  if (e.target !== this.host) return;
-  clearTimeout(this.hideTimeout);
-  gradum(this).show(true);
-};
-protected readonly hide = (e: Event) => {
-  if (e.target !== this.host) return;
-  this.hideTimeout = setTimeout(() => gradum(this).show(false), this.hideDelay);
-};
-```
+// components/workspace/workspace.gridConstrainer.ts
+export class WorkspaceGridConstrainer extends GradumConstrainer<Node> {
+  public constrainerName = "grid";
+  public defaultQueue: object[] = [];   // only the changed object matters
+  public step: number = 20;
 
-A `gradum(...).on` listener returning `Propagation.stopPropagation` stops it there (e.g. a
-button inside a canvas object that shouldn't also trigger the object's click).
+  @solver() protected snap(properties: ConstrainerCallbackProperties) {
+    const {eventType} = properties;
+    if (eventType && eventType !== GradumEventName.dragEnd) return;
 
----
+    const target = properties.target as any;
+    if (!(target?.position instanceof Point)) return;
 
-## 12. Event Propagation
-
-Gradum Kit's event system runs **two sequential loops** over `e.composedPath()`
-(`gradumEventManager.dispatchOperator.ts`):
-
-1. **Capture loop** (document → target, iterating the path in reverse): runs `@behavior`
-   tool methods
-2. **Bubble loop** (target → document): runs `@listener` interactor methods and
-   `gradum(el).on()` listeners
-
-Each loop breaks as soon as a handler returns anything other than `Propagation.propagate`.
-
-`gradum(el).on()` listeners run in the bubble loop alongside `@listener()`. They are
-identified by `toolName === undefined` and fire LAST (after `@listener()` methods).
-
-`stopPropagation` from a `@listener()` or `.on()` method stops the CURRENT bubble loop but
-does not prevent the capture loop from having run — use `stopImmediatePropagation` to
-suppress both.
-
-Example: a handle's `.on(drag, ...)` fires correctly even though SelectTool's
-`@behavior(drag)` also runs — they are in different loops. To prevent SelectTool from
-creating a `MovableComponent` when dragging a handle, guard in the behavior:
-
-```typescript
-@behavior() public dragStart(e: GradumDragEvent, el: Node) {
-  if ((e.target as Element)?.closest?.(".clip-handle")) return Propagation.stopPropagation;
+    const snapped = target.position.round(this.step);
+    if (!snapped.equals(target.position)) target.position = snapped;
+  }
 }
 ```
 
-`e.target` is the element at the original pointer-down position, not necessarily the
-element in the path at the current loop step.
-
-**Event names.** `DefaultEventName` merges key, click, move, drag, and wheel groups with
-native DOM names. Gradum-specific names all carry the `gradum-` prefix:
-
-```
-gradum-click, gradum-click-start, gradum-click-end, gradum-long-press
-gradum-move, gradum-drag, gradum-drag-start, gradum-drag-end
-gradum-scroll, gradum-pinch, gradum-select-input
-gradum-key-pressed, gradum-key-released
-```
-
-Native passthroughs include `wheel`, `scroll`, `input`, `change`, `focus`, `focusIn`,
-`focusOut`, `blur`, `resize`, `compositionStart`, `compositionEnd`.
-
-Event classes: `GradumEvent`, `GradumDragEvent`, `GradumKeyEvent`, `GradumWheelEvent`.
-
----
-
-## 13. Y.js Data Flow
-
-```
-Y.js document (YDoc)
-  └─ YMap "document_content"          ← ProjectModel.data
-       ├─ YMap "cards"                ← ProjectModel.cards (@nestedModelSignal)
-       │    ├─ "abc123" → YMap        ← one Card's data (SyncedCard)
-       │    │    ├─ "title" → string  ← CardModel.title (@dataSignal)
-       │    │    └─ "syncedClips" → YArray ← CardModel.syncedClips (@dataSignal)
-       │    │         ├─ 0 → YMap     ← one Clip's data (SyncedClip)
-       │    │         │    ├─ "startTime" → number
-       │    │         │    └─ "color" → string
-       │    │         └─ 1 → YMap
-```
-
-When Y.js data changes (local or remote):
-1. `GradumYModel.observeChanges` fires
-2. It calls the matching `GradumObserver` callbacks (`onAdded` / `onUpdated` / `onDeleted`)
-3. `onAdded` creates the DOM element via `.create({data})`
-4. The element's model wires `@dataSignal` fields to the Y.js data
-5. `@effect` methods in the view react to signal changes
-
-When local code writes to a model signal:
-```typescript
-this.model.color = "red";  // @dataSignal → set("color", "red")
-```
-→ fires the Y.js observer → fires `onUpdated` if an observer is watching → fires `@effect`
-methods that read `this.model.color`.
-
----
-
-## 14. Common Patterns and Recipes
-
-### Adding a feature to existing components
-
-1. Check whether it is really a new feature or a variation of an existing piece (§1d). If
-   it is a variation, see the next recipe instead.
-2. Pick the role (§1b table). Usually an operator; an interactor if it's a tool handle; a
-   constrainer if it's a rule over a container's children.
-3. Create `myThing.featureOperator.ts` (or a shared `operators/feature.operator.ts` if
-   several components will use it). Build its UI in `setupUIElements`, place it in
-   `setupUILayout`, wire it in `setupUIListeners` / `setupChangedCallbacks`, render with
-   `@effect`. Declare any data it needs with `@dataSignal` right on the operator.
-4. Add it to `operators:` of each component that should have it. Done — no other file
-   changes. Removing it from the list removes the feature, UI included.
-
-### Needing a variation of something that already exists
-
-If a new file would duplicate significant code, or if generalizing is simpler, do not
-copy the class (§1d). Find the value or step that differs, turn it into a field or a
-`protected` method on the existing class (defaulting to today's behaviour), and make the
-variant a subclass that sets the field or overrides the method. Existing uses of the
-class must keep working without changes. Otherwise, write the variant as a new file.
-
-### Varying a feature for one component
-
-Subclass the operator, override the phase you need (calling `super`), and list the
-subclass on that component instead. `NoteLockOperator extends SquareLockOperator` adds
-"lock while typing" with ~10 lines (§1b).
-
-### Changing how a component reacts to a tool
-
-Don't touch the tool. Define (or override) the action's method on the component:
-`move(delta)`, `resize(delta)`. The tool calls it in place of writing the field (§1c). An
-empty method opts the component out.
-
-### Changing a layout
-
-Subclass the view, override `setupUIElements` / `setupUILayout`, and either set it as the
-component's default `view` or pass it per instance: `Note.create({view: NoteChecklistView})`.
-A subclass can drop a parent's element in its layout (`gradum(this.contentElement).remove()`)
-and add its own.
-
-### A widget that attaches to whatever parent it's added to
-
-Hook `onAttach` / `onDetach` and read `this.parentElement` (SideButton: shows on its
-parent's hover, positioned with a `level` signal → CSS variable). The parent needs no code
-for it; an operator just creates it and adds it in `setupUILayout`.
-
-### Creating a new synced component
-
-1. Define `SyncedMyThing` in `myThing.types.ts`
-2. Write `MyThingModel extends GradumYModel` with `@dataSignal()` per synced field
-3. Write `MyThingView extends GradumView` with `setupUIElements`, `setupUILayout`, `@effect`
-4. Write `MyThing extends GradumElement` with `@expose`, `createData()`, `defaultProperties`
-5. Add `static createData()` ending in `createYMap(data)`
-6. Call `define(MyThing, "vc-my-thing")` at the bottom
-
-### Adding an observer for a flat YMap collection
+A change made by a command needs the explicit call:
 
 ```typescript
-this.myObserver = this.model.myCollection.generateObserver({
-  onAdded: (data) => MyComponent.create({data, parent: this.myParent}),
-  onDeleted: (data, instance) => instance.remove()
-});
+object.position = new Point(33, 33);
+gradum(workspace).getConstrainer("grid").solve({eventTarget: object});
 ```
 
-Access instances: `this.myObserver.values`, `this.myObserver.get(id)`.
+**Reasoning.** The move tool knows nothing about the grid, so any tool that moves objects benefits from
+it. The solver accepts an undefined `eventType` so that programmatic solves work. The queue is empty
+because one object's snapping never affects another's. A rule such as "objects don't overlap" would
+need the whole list.
 
-### Adding an observer for a two-level nested YArray
+**Test it** through each path: dragging, an embedded handle, a keyboard command, loading, and a remote
+change if the data is synchronized. Deactivate it and check that the rest still works.
+
+**Another approach fits when**
+
+- the rule concerns one value: `@auto({preprocessValue})` on the model, such as a minimum size
+- the rule must hold for *every* write without exception, including remote ones: enforce it in the model
+- the rule belongs to one action: put it in that tool
+
+## 27. Organizing UI Creation, Layout, and Listeners
+
+| Phase | Question | Example |
+|---|---|---|
+| `setupUIElements` | What exists? | `this.labelElement = div()` |
+| `setupUILayout` | Where is it? | `gradum(this).addChild(this.labelElement)` |
+| `setupUIListeners` | What does it respond to? | `gradum(button).on(...)` |
+| `setupChangedCallbacks` | What does it follow? | `this.emitter.add(...)`, observers |
+
+**Why separate them?** A subclass can then change one answer. Here, the order changes and nothing else:
 
 ```typescript
-this.clipsObserver = this.model.generateObserver({
-  onAdded: (data, self, cardIndex, clipIndex) =>
-          this.element.onClipAdded(data, self, cardIndex as number, clipIndex as number),
-}, GradumModel.ALL);
+export class HeaderObjectView extends ObjectView {
+  protected header: HTMLElement;
+
+  protected setupUIElements() {
+    super.setupUIElements();
+    this.header = div({classes: "object-header"});
+  }
+
+  protected setupUILayout() {
+    gradum(this).addChild(this.header);
+    gradum(this.header).addChild(this.labelElement);
+  }
+}
 ```
 
-Use `this.clipsObserver.getFlat(index, 2)` for flat access across all cards.
+Omitting `super.setupUILayout()` is deliberate here, because the view replaces the layout. The other
+methods keep their `super` call.
 
-### Sharing a model between two views of the same data
+**Common lifecycle mistakes**
+
+| Symptom | Likely cause |
+|---|---|
+| Effects never run | `super.setupChangedCallbacks()` is missing |
+| `@listener`s of an operator or interactor never fire | `super.setupUIListeners()` is missing |
+| A child is `undefined` in the element's phases | the view's DOM isn't built yet (§9.1) |
+| A field is `undefined` in `setup()` | field initializers haven't run (§11.1) |
+| Duplicated UI after a view change | nodes added with plain `appendChild`, so not owned (§11.4) |
+| A measurement is 0 | the element isn't laid out yet. Use `requestAnimationFrame` |
+
+For a small component, one phase or an overridden `initialize()` can hold everything. The separation
+starts to pay when someone needs to override or navigate it.
+
+## 28. Managing State and Data
+
+### 28.1 Where does this state belong?
+
+| State | Typical place | Example |
+|---|---|---|
+| Should be saved, shared or undone | `@dataSignal` in the model | position, label |
+| Concerns the component, for the moment | `@signal` on the element | being edited |
+| Concerns one representation | `@signal` on the view | an open section |
+| Concerns one feature | `@signal` on the operator | locked |
+| Concerns the user's activity | the context or event manager | selection, current tool |
+| Concerns several components | a shared model, or their container | the objects |
+| Derived from other state | computed when needed | a bounding area |
+
+If two representations of an object should agree on a value, it belongs in their shared model. If each
+may differ, it belongs in each.
+
+### 28.2 The DOM is output
+
+Read positions, order and membership from the model, not from styles or children. The DOM can be
+behind (§11.2), and another representation can't see it. Measuring rendered sizes is a legitimate
+exception.
+
+### 28.3 Editable content
+
+When an effect writes to a field that the user is typing in, skip identical values, or the caret jumps:
 
 ```typescript
-this.timeline = ClipTimeline.create({
-  model: this.playback.timeline.model,  // ← same model instance
-  renderer: this.renderer,
-  card: this.element,
-  hasControls: false
-});
+@effect protected updateText() {
+  const text = this.model.label;
+  if (this.input.innerText !== text) this.input.innerText = text;
+}
 ```
 
-Both timelines share one `TimelineModel`; changes in one appear immediately in the other.
-If one of them needs data of its own, give it its own model holding the shared one in a
-`@nestedModelSignal` field (§3g).
+### 28.4 Collections
 
-### Something should always follow from an interaction
+In a component with a collection, one pattern is *write data, let observers create components*, as
+in §21.3. It is worth its cost when objects are saved, synchronized, undone or shown twice.
 
-Write a constrainer (§10), not extra code in a tool or an operator. Put it on the element
-whose children it governs. If it decides which objects belong to which holder, it updates
-the holders' lists or calls their join/leave methods. Its solver checks `eventType` for
-the moment that matters.
+For ordering or grouping that the user can change, store it as data: an order value, or a list of ids.
+Moving an object's data between collections ends its instance in one observer and creates another.
 
-### Adding another representation of an existing object
+### 28.5 Local or synchronized
 
-Build it as a full component over the same model or data (§3g), not as a controller for
-the existing representation. Give it the contracts the existing tools and operators use,
-implement actions on the object against the shared model, and keep display-only state to
-itself. Decide whether selecting it should select the other representations (§9b).
+Moving from local to synchronized data typically means:
 
-### Finding an ancestor from inside a view or operator
+1. `GradumYModel` in place of `GradumModel`
+2. `YMap`s created with `createYMap` in place of plain objects
+3. serializable values only, converted at the boundary
+
+Views, operators and tools that go through the component's properties don't change. Keep transient
+state, such as hover or the current selection, out of synchronized data unless others should see it.
+
+## 29. Reusing and Sharing Pieces
+
+| To reuse | Make it depend on | In the example |
+|---|---|---|
+| an operator on several components | `Node`, the emitter, common properties | `LockOperator` on objects and panels |
+| a tool on new targets | a method or property of the target | `MoveTool` with `move()` or `position` |
+| an interactor elsewhere | the embedded tool's contract | `ResizeInteractor` on anything with a `size` |
+| a constrainer in another container | properties of the listed objects | the grid, hosted by another container |
+| a view for a variant | protected phases and effects | `CompactObjectView` |
 
 ```typescript
-const card = gradum(this).closest("vc-card");   // by tag name
-const camera = gradum(this).closest(Camera);    // by constructor
+WorkspaceObject.defaultProperties = {...};             // always
+Panel.create({interactors: ResizeInteractor});         // this one
+OtherContainer.create({constrainers: WorkspaceGridConstrainer});
 ```
 
-From inside a view, `gradum(this)` targets the view's element. From inside an operator,
-`gradum(this.view)` or `gradum(this.element)` both work.
+**Component file or shared file?** Start beside the component. Move the piece to a shared folder, and drop
+the component's name from the class, when something else uses it.
 
-### Selecting things, or acting on what is selected
+**Avoid premature generalization.** Options nobody sets, base classes with one subclass, and "manager"
+layers added for later make code harder to change. Two similar pieces are often fine as two pieces.
+When a third appears, what really varies is usually clear.
 
-Go through `GradumContextManager.instance` (§9b): `set` / `add` / `remove` /
-`clear` to change the selection, `objects` / `has` / `apply` to read or act on it. Don't
-keep a separate list of selected objects anywhere else, and don't assign
-`gradum(el).selected` directly for the user's selection; react to `onSelected` to show it.
+## 30. General Development Guidelines and Common Mistakes
 
-### Preventing effect cross-contamination
+Each of these is a default, with its reason and its exception.
 
-If effect A calls effect B directly, B's signal reads are captured under A's tracking
-context. Symptom: A fires when B's dependencies change. Fix: never call an `@effect` from
-another `@effect`; or wrap the read in `untrack(...)`.
+### 30.1 Prefer contracts to classes
 
----
+**Why:** naming a class ties a piece to it, and each new component then needs an edit.
 
-## 15. Class Relationship Summary
-
-```
-GradumElement (vc-card, vc-clip, vc-timeline, …)
-  ├─ .view       → GradumView        (DOM, @effect, GradumObserver) — optional
-  ├─ .model      → GradumYModel      (@dataSignal, @nestedModelSignal, @signal) — auto-created if omitted
-  ├─ operators   → GradumOperator[]  (one feature each: logic + owned UI, @effect, emitter)
-  ├─ handlers    → GradumHandler[]   (registered on model, model-only helpers, no UI)
-  ├─ interactors → GradumInteractor[](@listener tool-event handlers, may own UI)
-  ├─ tools       → GradumTool[]      (@behavior capture-phase handlers)
-  └─ constrainers→ GradumConstrainer[](@solver / @checker / @mutator)
+```typescript
+if (target instanceof WorkspaceObject) target.position = ...;        // objects only
+if (target.position instanceof Point) target.position = ...;         // anything positioned
 ```
 
-Element base classes provided by the library:
+**Otherwise:** for code that truly serves one component, the class check is clearer and better typed.
 
-```
-GradumBaseElement       ← shared foundation
-GradumElement           ← extends HTMLElement; the normal choice
-GradumHeadlessElement   ← same MVC wiring, no HTMLElement (no DOM node)
-GradumProxiedElement    ← wraps an existing element via proxy
+### 30.2 Avoid unnecessary dependencies
+
+**Why:** a piece reaching into another's internals breaks when those change. Use public properties, the
+emitter or the model.
+
+```typescript
+this.view.panel.header.button.text = "Locked";     // needs that exact structure
+this.emitter.fire("lockChanged", true);            // whoever cares reacts
 ```
 
-Inheritance used in the VideoClipper project:
-```
-GradumElement → Node → Card
-GradumElement → Clip
-GradumElement → Timeline → ClipTimeline
-GradumElement → Renderer → ClipRenderer
-GradumElement → Playback
-GradumElement → Project → Canvas
-GradumElement → Camera
+**Otherwise:** an operator written for one view can use that view's fields.
 
-GradumYModel → NodeModel → CardModel
-GradumYModel → ClipModel
-GradumYModel → TimelineModel
-GradumYModel → ProjectModel → CanvasModel
-GradumYModel → RendererModel → ClipRendererModel
+### 30.3 Avoid hardcoded collections of types
 
-GradumView → NodeView → CardView
-GradumView → ClipView
-GradumView → TimelineView → ClipTimelineView
-GradumView → PlaybackView
-GradumView → ProjectView → CanvasView
-GradumView → CameraView
+**Why:** a `switch` over kinds of objects has to be found and edited for each new kind. Let each kind
+answer for itself, or keep the mapping in one place:
+
+```typescript
+const objectTypes = {object: WorkspaceObject, image: ImageObject};
+const ObjectType = objectTypes[data.type];
 ```
+
+**Otherwise:** a closed set of two or three cases that won't grow is fine as a condition.
+
+### 30.4 Don't duplicate behaviour
+
+**Why:** copies diverge. Extract a method, extend the class, or share the piece.
+
+**Otherwise:** code that looks alike for unrelated reasons should stay apart.
+
+### 30.5 Extend an existing piece, or add one?
+
+Add a piece for an independent feature. Extend one when a new piece would repeat much of it, or when the
+change is plainly simpler there: a field, an option, a protected hook.
+
+**Otherwise:** whichever the developer asks for.
+
+### 30.6 Operator or constrainer?
+
+An operator *does* something for its component. A constrainer keeps something *true*, whichever piece
+made the change. "Can be aligned with a button" is an operator. "Always stays aligned" is a constrainer.
+
+**Otherwise:** a one-line rule for a single value belongs in the model (§26).
+
+### 30.7 Keep data separate from its representation
+
+**Why:** a second view, saving and synchronization all need data that exists without elements. Let the
+view follow the model, and don't copy one component's data into another.
+
+**Otherwise:** a small widget, shown once and never saved, can be its own data.
+
+### 30.8 Use the existing infrastructure before building some
+
+**Why:** custom versions miss the lifecycle, cleanup and tools' integration.
+
+| Before writing | Consider |
+|---|---|
+| an event bus | `emitter`, `Delegate` |
+| a selection list | `GradumContextManager` |
+| pointer tracking for drags | `drag` events, with their deltas |
+| code to re-render after changes | signals and `@effect` |
+| a loop syncing children with data | `GradumObserver` |
+
+**Otherwise:** when the toolkit doesn't cover the need, or another library is already used for it.
+
+### 30.9 Respect lifecycles
+
+**Why:** most "it doesn't update" and "it's still there" problems come from here. Call `super`, create DOM
+in the setup phases, and undo in `detach()` what the toolkit doesn't own (§11.4, §27).
+
+**Otherwise:** listeners on nodes that disappear with the component need no cleanup.
+
+### 30.10 Be deliberate with propagation
+
+**Why:** a handled event that isn't stopped also reaches the container, so one click selects an object and
+creates another. Stop what you handle, and propagate what you don't (§16.4).
+
+**Otherwise:** let it continue when a parent should also react, such as a counter of interactions.
+
+### 30.11 Bypass the toolkit knowingly
+
+`appendChild`, `addEventListener`, `model.data.x = ...` and direct style writes all work. They skip
+ownership, tool dispatch or notifications.
+
+**Otherwise:** they are appropriate for third-party libraries, performance-sensitive drawing, or
+isolated details. A short comment helps the next reader.
+
+### 30.12 Silent failures worth knowing
+
+| Nothing happens, because | See |
+|---|---|
+| two pieces have the same key (a warning is logged) | §13.2 |
+| the constrainer has no `constrainerName` | §17.1 |
+| the solver needed a tool event, or an `eventTarget` | §17.3 |
+| the nested model has no data | §21.3 |
+| an object was mutated in place | §12.2 |
+| the `@effect` is on a model | §11.2 |
+| `embedTool` was called on an element carrying no tool | §16.3 |
+| the object, or an ancestor, ignores tools | §16.5 |
+
+### 30.13 Before finishing
+
+- Does it do what the developer asked, in the way they asked?
+- Was anything added that nobody needs?
+- Does it work when attached, removed, and attached again?
+- Does it follow the project's existing conventions?
+
+If this guide and the request disagree, **the request wins**.

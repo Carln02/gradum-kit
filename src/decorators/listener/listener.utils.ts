@@ -19,8 +19,8 @@ type ListenerConstructorType = {
  * @description A listener declaration recorded by `@listener` or `@behavior`. It is a
  * {@link ListenerProperties} without its callback, since the method itself supplies that at attach time.
  * @property {PropertyKey} methodName - The decorated method, resolved against the instance when attached.
- * @property {"listener" | "behavior"} kind - Which phase the declaration belongs to: `"listener"` runs in
- * the bubble loop, `"behavior"` in the capture loop.
+ * @property {"listener" | "behavior"} kind - What the declaration is bound as: `"listener"` as an event
+ * listener on its target, `"behavior"` as a behavior of the tool declaring it.
  */
 export type DecoratorListenerProperties = Omit<ListenerProperties, "callback"> & {
     methodName: PropertyKey,
