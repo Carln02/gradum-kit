@@ -22,8 +22,18 @@ In practice:
 
 1. **Follow explicit decisions.** If the developer asks for one class, a certain file layout, or
    a direct mutation, implement that. Don't add a lecture or a second version.
-2. **Leave working code alone.** Don't restructure, split or rename existing code because this
-   guide would have organized it differently.
+2. **Restructure when a new request makes it worthwhile.** A request sometimes shows that a small
+   restructuring would help, such as abstracting two or three specific classes into a more general
+   one. What to do depends on where the existing structure came from:
+   - **The developer wrote it or asked for it, or you can't tell:** propose the restructuring and ask
+     before doing it. Say what would change and what it makes easier. If they decline, implement the
+     request within the current structure.
+   - **Claude Code wrote it, and the developer never asked for that structure:** go ahead and
+     restructure, then mention it in your summary. The conversation, or a `Co-Authored-By: Claude`
+     line in the git history, can show this.
+
+   In both cases, the reason is the request at hand, not only that this guide would have organized
+   the code differently.
 3. **Don't add abstractions because they are described here.** Every piece is optional.
 4. **Use the guide where the request is silent.** It supplies defaults for open decisions. The
    conventions already present in the project come before those defaults.
@@ -47,7 +57,7 @@ reusing the code.
 3. [Optionality, Composition, and Replaceability](#3-optionality-composition-and-replaceability)
 4. [Extending Components Through Composition](#4-extending-components-through-composition)
 5. [Views and Alternative Representations](#5-views-and-alternative-representations)
-6. [Constraints as Independent Pieces](#6-constraints-as-independent-pieces)
+6. [Constrainers: Rules as Independent Pieces](#6-constrainers-rules-as-independent-pieces)
 7. [Reuse Within and Across Applications](#7-reuse-within-and-across-applications)
 8. [Incremental Architecture and Gradual Decomposition](#8-incremental-architecture-and-gradual-decomposition)
 
@@ -216,23 +226,34 @@ two truths that have to be reconciled.
 While only one representation exists, its component can keep the data to itself. The question of
 sharing arises with the second one.
 
-## 6. Constraints as Independent Pieces
+## 6. Constrainers: Rules as Independent Pieces
 
 Many rules don't belong to a single action: objects stay inside their container, sizes align to a
 step, two things remain attached. If each action enforced the rule, each would repeat it, and the
 next action could forget it.
 
-A constraint can be its own piece, stating *what must hold*, independently of *what caused the
-change*. Whether an object was dragged, nudged with a key, or repositioned by a command, the rule is
-the same rule. Actions stay simple, and the rule can be added, replaced or suspended without
-touching them.
+A **constrainer** is the piece that holds such a rule. It states *what must hold*, independently of
+*what caused the change*. Whether an object was dragged, nudged with a key, or repositioned by a
+command, the same constrainer applies the same rule. Actions stay simple, and the constrainer can be
+added, replaced or suspended without touching them.
 
-Applying a rule to a given kind of change still takes some wiring. Independence means the rule is
-written once, not that it applies itself everywhere by magic.
+A constrainer belongs to a component and concerns a set of objects, often the ones that component
+contains. The workspace's constrainer keeps every shape inside the bounds, so no shape has to know
+about the bounds.
 
-Not every validation needs to be a constraint. A value that must stay between 0 and 1 belongs
-with that value. A condition of one action belongs with that action. Constraints earn their place
-when a rule concerns several objects, or several ways of changing them.
+It can uphold its rule in three ways, alone or combined:
+
+- **Check:** refuse an action that would break the rule. A locked shape can't be moved.
+- **Adjust:** correct a value before it is used. A requested width becomes the nearest step.
+- **Solve:** repair the situation after a change. A shape dropped outside the bounds is brought back in,
+  and a shape attached to it follows.
+
+Applying a constrainer to a given kind of change can still take some wiring. Independence means the
+rule is written once, not that it applies itself everywhere by magic.
+
+Not every validation needs a constrainer. A value that must stay between 0 and 1 belongs with that
+value. A condition of one action belongs with that action. Constrainers earn their place when a rule
+concerns several objects, or several ways of changing them.
 
 ## 7. Reuse Within and Across Applications
 
@@ -247,7 +268,18 @@ a second use shows what actually varies.
 
 ## 8. Incremental Architecture and Gradual Decomposition
 
-An architecture doesn't need to be decided at the start. A component can grow through stages.
+How much to decompose depends on the size of what is being written.
+
+- **Small:** start simple, with one piece in one file.
+- **Large:** decompose from the start. When a component would take more than about 100 lines, give its
+  distinct responsibilities their own pieces, each in its own file. Don't write everything in one file
+  and leave the splitting for later.
+
+The 100 lines are an order of magnitude, not a limit to count against. Split by responsibility, never
+by length alone: a 130-line piece that does one thing can stay whole, while cutting it in two
+arbitrary halves only makes it harder to follow.
+
+A component that starts small can then grow through stages.
 
 1. **Start simple.** One piece holds the state, appearance and behaviour.
 2. **Extract what becomes distinct.** When the appearance needs a variant, it becomes a view. When
@@ -260,9 +292,10 @@ Each step answers a need that has appeared. Signals that a step is worth taking:
 - the same code is about to be written a second time
 - a part must vary while the rest stays the same
 - a part must be turned on and off, or attached to something else
+- a file is growing past about 100 lines, or the change being made will take it there
 - a piece has become hard to read because it does unrelated things
 
-Without such a signal, staying simple is a legitimate choice, including permanently.
+Without such a signal, a small component can stay simple, including permanently.
 
 ---
 
@@ -391,7 +424,7 @@ first, and the inherited one is skipped with a console warning.
 
 ```typescript
 @expose("model") public position: Point;
-@expose("model", false) public id: string;     // assignments are silently ignored
+@expose("model", false) public id: string;     // assignments are ignored, with a warning
 ```
 
 Dotted roots such as `"view.toolbar"` work, and methods can be exposed as well. The element is
@@ -1087,7 +1120,8 @@ request and the developer's instructions decide the solution.
 2. Decide which data exists, and whether more than one representation needs it (§12.7).
 3. Build the smallest version that runs, often with simple elements (§10.6).
 4. Add user actions as tools, and features as needs appear (§22).
-5. Extract pieces when there is a reason to (§8).
+5. Give large components separate pieces and files from the start. Extract from small ones as they
+   grow (§8).
 
 **Example.** The entry point creates the components and the controls that carry tools:
 
@@ -1151,13 +1185,17 @@ Conventions used here:
 **Reasoning.** Opening `object/` shows what an object is made of, and a feature is found by its file
 name. Tools are shared because they belong to actions, not to one component.
 
-This is an example, not a mandate. Small related classes can share a file. A piece can begin inside a
+This is an example, not a mandate. Small related classes can share a file, as long as it stays under
+about 100 lines. Beyond that, give each piece its own file (§8). A piece can begin inside a
 component's folder and move when a second component uses it. In an existing project, its current
 organization wins.
 
 ## 21. Creating and Extending Components
 
 ### 21.1 Procedure
+
+First estimate the size (§8). If the component is small, go through these steps only as far as it
+needs. If it will take more than about 100 lines, plan its pieces now and write each in its own file.
 
 1. **Element**, with the public properties. Stop here if it is enough.
 2. **Model**, when state needs its own place: sharing, synchronization or logic.
@@ -1900,7 +1938,8 @@ the component's name from the class, when something else uses it.
 
 **Avoid premature generalization.** Options nobody sets, base classes with one subclass, and "manager"
 layers added for later make code harder to change. Two similar pieces are often fine as two pieces.
-When a third appears, what really varies is usually clear.
+When a third appears, what really varies is usually clear. If a new request reveals such an abstraction in
+existing code, see rule 2 of [How to use this guide](#how-to-use-this-guide) for when to ask first.
 
 ## 30. General Development Guidelines and Common Mistakes
 
@@ -2021,6 +2060,7 @@ isolated details. A short comment helps the next reader.
 
 - Does it do what the developer asked, in the way they asked?
 - Was anything added that nobody needs?
+- Is any new file well past 100 lines while holding several responsibilities? If so, split it (§8).
 - Does it work when attached, removed, and attached again?
 - Does it follow the project's existing conventions?
 

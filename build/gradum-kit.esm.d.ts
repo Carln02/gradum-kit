@@ -1406,7 +1406,8 @@ declare class GradumModel<DataType = any, DataKeyType extends KeyType = any, IdT
      */
     accessor enabledCallbacks: boolean;
     /**
-     * @description Whether changes bubble up from nested models to their parent.
+     * @description Whether changes made in nested models are also announced by this model, under the full path
+     * from this model: changing `x` in the model nested at `a` is announced as `a`, `x`.
      */
     accessor bubbleChanges: boolean;
     /**
@@ -1498,11 +1499,14 @@ declare class GradumModel<DataType = any, DataKeyType extends KeyType = any, IdT
      */
     private readonly nestedLinks;
     /**
-     * @private
-     * @description The key of a provided nested model whose data this model is currently replacing, so the
-     * change it reports back is not announced twice.
+     * @description The path this model is currently changing through a nested model, if any. It announces that
+     * change itself, so the nested model's own announcement of it is not relayed.
      */
-    private writingNestedKey;
+    private drivenPath;
+    /**
+     * @description The models this one is nested in, as functions relaying its changes to them.
+     */
+    private readonly parentRelays;
     /**
      * @protected
      * @description Listeners relaying changes from nested models up to this one.
@@ -2025,6 +2029,35 @@ declare class GradumModel<DataType = any, DataKeyType extends KeyType = any, IdT
      * @param {boolean} [deleted=false] - Whether the entry was removed.
      */
     protected keyChanged(keys: KeyType[], value?: unknown, deleted?: boolean): void;
+    /**
+     * @private
+     * @function drive
+     * @template Type - What the work returns.
+     * @description Change a nested model as part of a change this model announces itself.
+     * @param {KeyType[]} path - The path this model announces. An undefined last key stands for any key.
+     * @param {() => Type} work - The work changing the nested model.
+     * @returns {Type} Whatever the work returned.
+     */
+    private drive;
+    /**
+     * @private
+     * @function isDriving
+     * @description Whether a path is part of the change this model is making through a nested model.
+     * @param {KeyType[]} path - The path to test.
+     * @param {KeyType[]} [driven] - The path being changed.
+     * @returns {boolean} Whether the path is the one being changed, or lies below it.
+     */
+    private isDriving;
+    /**
+     * @protected
+     * @function hearsNestedChanges
+     * @description Whether this model already hears by itself about changes made to a container inside one of
+     * its nested models, in which case they are not relayed to it. Override this method for data that
+     * notifies every model observing it.
+     * @param {any} container - The container holding the changed entry.
+     * @returns {boolean} `false` for plain data.
+     */
+    protected hearsNestedChanges(container: any): boolean;
     private matchObserverAndNotify;
     private static flattenSize;
     /**
@@ -2148,7 +2181,8 @@ declare class GradumModel<DataType = any, DataKeyType extends KeyType = any, IdT
      *
      * A model this one created follows this model's data at the key. A provided model works the other way
      * around: it owns its data, and this model follows it, so replacing that data from anywhere is reflected
-     * here. Changes inside either kind are relayed up when {@link GradumModel.bubbleChanges} is on.
+     * here. Changes inside either kind are relayed up, under this model's key, when {@link GradumModel.bubbleChanges}
+     * is on.
      * @param {DataKeyType} key - The key.
      * @param {GradumModel} child - The nested model.
      */
@@ -3318,9 +3352,10 @@ type GradumToolProperties<ElementType extends object = object, ViewType extends 
  * @template {GradumModel} ModelType - The element's model type, if any.
  * @template {GradumEmitter} EmitterType - The element's emitter type, if any.
  * @description A named mode that changes what interacting with an element does. Its `@behavior` methods run
- * during the capture phase of the event loop, before any interactor sees the event, so a tool can claim an
- * interaction and stop it reaching the element underneath. Only the active tool for a given click mode
- * receives events.
+ * during the bubble pass of the event loop, from the event's target upwards. On each element they come before
+ * the listeners that are not tied to a tool, so a tool can claim an interaction and stop it reaching those
+ * listeners and the element's ancestors. Only the active tool for a given click mode receives events, along
+ * with any tool embedded in the element.
  */
 declare class GradumTool<ElementType extends object = object, ViewType extends GradumView = GradumView<any, any>, ModelType extends GradumModel = GradumModel, EmitterType extends GradumEmitter = GradumEmitter> extends GradumOperator<ElementType, ViewType, ModelType, EmitterType> {
     /**
@@ -3866,6 +3901,14 @@ declare class GradumConstrainer<ElementType extends object = object, ViewType ex
      * it up, and attaches all the defined solvers.
      */
     initialize(): void;
+    /**
+     * @function detach
+     * @override
+     * @description Let go of everything the constrainer set up on its element. It is deactivated, which fires
+     * `onDeactivate` if it was active, and its solvers, checkers and mutators no longer run. Adding the
+     * constrainer again sets it up anew.
+     */
+    detach(): void;
     /**
      * @function getObjectPasses
      * @description Retrieve how many times the given object has been processed for the current resolving session
@@ -6318,7 +6361,7 @@ type DefineOptions = {
  * @property {RegistryCategory.GradumOperator} GradumOperator - MVC pieces.
  * @property {RegistryCategory.GradumHandler} GradumHandler - Model-only helper.
  * @property {RegistryCategory.GradumInteractor} GradumInteractor - Tool-event listener holder.
- * @property {RegistryCategory.GradumTool} GradumTool - Capture-phase behavior holder.
+ * @property {RegistryCategory.GradumTool} GradumTool - Tool behavior holder.
  * @property {RegistryCategory.GradumConstrainer} GradumConstrainer - Constraint solver.
  * @property {RegistryCategory.GradumView} GradumView - View.
  * @property {RegistryCategory.GradumEmitter} GradumEmitter - Emitter.
@@ -11939,6 +11982,15 @@ declare class GradumYModel<DataType = any, DataKeyType extends KeyType = any, Id
      * @param {any} value - The Y.js type to stop observing. Non-Y values are ignored.
      */
     protected detachNestedObservers(value: any): void;
+    /**
+     * @protected
+     * @function hearsNestedChanges
+     * @override
+     * @description Whether this model observes the given Y.js container itself.
+     * @param {any} container - The container holding the changed entry.
+     * @returns {boolean} `true` if its changes already reach this model through Y.js.
+     */
+    protected hearsNestedChanges(container: any): boolean;
     private getPathToTarget;
 }
 
@@ -13333,12 +13385,13 @@ interface GradumTool<ElementType extends object = object> {
 interface GradumConstrainer {
         /**
          * @function onActivate
-         * @description Function to execute when the constrainer is activated.
+         * @description Function to execute when the constrainer is turned on. Not called when it is first
+         * created, even though it starts out active.
          */
         onActivate(): void;
         /**
          * @function onDeactivate
-         * @description Function to execute when the constrainer is deactivated.
+         * @description Function to execute when the constrainer is turned off, or removed while active.
          */
         onDeactivate(): void;
     }
@@ -13592,10 +13645,10 @@ interface GradumSelector<Type extends object = Node> {
          * @function addOperator
          * @category MVC
          * @description Adds the given operator to the element's MVC structure.
-         * @param {GradumOperator} operator - The operator to add.
+         * @param {MvcInstanceOrConstructor<GradumOperator>} operator - The operator to add, or a class to create it from.
          * @returns {this} Itself, allowing for method chaining.
          */
-        addOperator(operator: GradumOperator): this;
+        addOperator(operator: MvcInstanceOrConstructor<GradumOperator>): this;
         /**
          * @function removeOperator
          * @category MVC
@@ -13618,10 +13671,10 @@ interface GradumSelector<Type extends object = Node> {
          * @category MVC
          * @description Adds the given handler to the element's model.
          * If no model is set, this operation is a no-op.
-         * @param {GradumHandler} handler - The handler to add.
+         * @param {MvcInstanceOrConstructor<GradumHandler>} handler - The handler to add, or a class to create it from.
          * @returns {this} Itself, allowing for method chaining.
          */
-        addHandler(handler: GradumHandler): this;
+        addHandler(handler: MvcInstanceOrConstructor<GradumHandler>): this;
         /**
          * @function removeHandler
          * @category MVC
@@ -13643,10 +13696,10 @@ interface GradumSelector<Type extends object = Node> {
          * @function addInteractor
          * @category MVC
          * @description Adds the given interactor to the element's MVC structure.
-         * @param {GradumInteractor} interactor - The interactor to add.
+         * @param {MvcInstanceOrConstructor<GradumInteractor>} interactor - The interactor to add, or a class to create it from.
          * @returns {this} Itself, allowing for method chaining.
          */
-        addInteractor(interactor: GradumInteractor): this;
+        addInteractor(interactor: MvcInstanceOrConstructor<GradumInteractor>): this;
         /**
          * @function removeInteractor
          * @category MVC
@@ -13667,10 +13720,10 @@ interface GradumSelector<Type extends object = Node> {
          * @function addTool
          * @category MVC
          * @description Adds the given tool to the element's MVC structure.
-         * @param {GradumTool} tool - The tool to add.
+         * @param {MvcInstanceOrConstructor<GradumTool>} tool - The tool to add, or a class to create it from.
          * @returns {this} Itself, allowing for method chaining.
          */
-        addTool(tool: GradumTool): this;
+        addTool(tool: MvcInstanceOrConstructor<GradumTool>): this;
         /**
          * @function removeTool
          * @category MVC
@@ -13691,14 +13744,15 @@ interface GradumSelector<Type extends object = Node> {
          * @function addConstrainer
          * @category MVC
          * @description Adds the given constrainer to the element's MVC structure.
-         * @param {GradumConstrainer} constrainer - The constrainer to add.
+         * @param {MvcInstanceOrConstructor<GradumConstrainer>} constrainer - The constrainer to add, or a class to create it from.
          * @returns {this} Itself, allowing for method chaining.
          */
-        addConstrainer(constrainer: GradumConstrainer): this;
+        addConstrainer(constrainer: MvcInstanceOrConstructor<GradumConstrainer>): this;
         /**
          * @function removeConstrainer
          * @category MVC
-         * @description Removes the given constrainer from the element's MVC structure and unlinks it.
+         * @description Removes the given constrainer from the element's MVC structure and unlinks it. It is
+         * deactivated first, and its solvers, checkers and mutators stop running.
          * @param {string | GradumConstrainer} keyOrInstance - The constrainer's key or instance to remove.
          * @returns {this} Itself, allowing for method chaining.
          */

@@ -10015,30 +10015,6 @@
         return undefined;
     }
     /**
-     * @function getSuperMethod
-     * @group Utilities
-     * @category Prototype
-     *
-     * @description Find the inherited implementation a wrapper is standing in for, so a decorator or patched
-     * method can call through to it. The wrapper itself is skipped, which is what stops a patched method from
-     * finding and recursing into itself.
-     * @param {object} object - The object whose ancestors to search.
-     * @param {PropertyKey} key - The member to look for.
-     * @param {Function} wrapperFn - The wrapping function to skip over.
-     * @returns {Function} The inherited implementation, or `undefined` if there is none.
-     */
-    function getSuperMethod(object, key, wrapperFn) {
-        let currentObject = Object.getPrototypeOf(object);
-        while (currentObject && currentObject !== Object.prototype) {
-            const descriptor = Object.getOwnPropertyDescriptor(currentObject, key);
-            const fn = descriptor?.value ?? descriptor?.get ?? descriptor?.set;
-            if (typeof fn === "function" && fn !== wrapperFn)
-                return fn;
-            currentObject = Object.getPrototypeOf(currentObject);
-        }
-        return undefined;
-    }
-    /**
      * @function getSuperDescriptor
      * @group Utilities
      * @category Prototype
@@ -12877,7 +12853,7 @@
      * @property {RegistryCategory.GradumOperator} GradumOperator - MVC pieces.
      * @property {RegistryCategory.GradumHandler} GradumHandler - Model-only helper.
      * @property {RegistryCategory.GradumInteractor} GradumInteractor - Tool-event listener holder.
-     * @property {RegistryCategory.GradumTool} GradumTool - Capture-phase behavior holder.
+     * @property {RegistryCategory.GradumTool} GradumTool - Tool behavior holder.
      * @property {RegistryCategory.GradumConstrainer} GradumConstrainer - Constraint solver.
      * @property {RegistryCategory.GradumView} GradumView - View.
      * @property {RegistryCategory.GradumEmitter} GradumEmitter - Emitter.
@@ -13054,6 +13030,20 @@
     }
     /**
      * @internal
+     * @function getOriginalCallback
+     * @description Get the lifecycle callback a hook installed on the given prototype stands in for: the one the
+     * prototype declares, or else the one it inherits. Looked up from the prototype rather than from the instance,
+     * whose class may override the callback and reach the hook through `super`. Call before installing the hook.
+     * @param {object} prototype - The prototype about to receive the hook.
+     * @param {string} key - The name of the callback.
+     * @returns {() => Function} A function returning the callback, or `undefined` if there is none.
+     */
+    function getOriginalCallback(prototype, key) {
+        const declared = Object.getOwnPropertyDescriptor(prototype, key)?.value;
+        return () => declared ?? Object.getPrototypeOf(prototype)?.[key];
+    }
+    /**
+     * @internal
      * @function applyDefine
      * @template {new (...args: any[]) => HTMLElement} T - The class being defined.
      * @description The shared body behind {@link define} in both its decorator and imperative forms. Registers
@@ -13108,8 +13098,9 @@
         });
         if (options.injectAttributeBridge !== false && !utils$9.skipAttributeChangedCallback(prototype)) {
             utils$9.prototype(prototype).setupAttributeChangedCallback = true;
+            const original = getOriginalCallback(prototype, "attributeChangedCallback");
             const wrapper = function (name, oldValue, newValue) {
-                getSuperMethod(this, "attributeChangedCallback", wrapper)?.call(this, name, oldValue, newValue);
+                original()?.call(this, name, oldValue, newValue);
                 if (newValue === oldValue)
                     return;
                 if (utils$9.data(this).attributeBridgePass)
@@ -13134,8 +13125,9 @@
         }
         if (!utils$9.skipConnectedCallback(prototype)) {
             utils$9.prototype(prototype).setupConnectedCallback = true;
+            const original = getOriginalCallback(prototype, "connectedCallback");
             const wrapper = function () {
-                getSuperMethod(this, "connectedCallback", wrapper)?.call(this);
+                original()?.call(this);
                 if (!(this instanceof HTMLElement))
                     return;
                 for (const attribute of this.constructor.observedAttributes ?? []) {
@@ -13347,7 +13339,8 @@
             set enabledCallbacks(value) { this.#enabledCallbacks_accessor_storage = value; }
             #bubbleChanges_accessor_storage = (__runInitializers(this, _enabledCallbacks_extraInitializers), __runInitializers(this, _bubbleChanges_initializers, void 0));
             /**
-             * @description Whether changes bubble up from nested models to their parent.
+             * @description Whether changes made in nested models are also announced by this model, under the full path
+             * from this model: changing `x` in the model nested at `a` is announced as `a`, `x`.
              */
             get bubbleChanges() { return this.#bubbleChanges_accessor_storage; }
             set bubbleChanges(value) { this.#bubbleChanges_accessor_storage = value; }
@@ -13446,6 +13439,29 @@
             nestedModels = new Map();
             /**
              * @protected
+             * @readonly
+             * @description The nested models that were provided through {@link GradumModel.setNested} rather than
+             * created by this model, with whether each is isolated. This model links to them but never clears them,
+             * since other models or elements may be using them.
+             */
+            providedNestedModels = new Map();
+            /**
+             * @private
+             * @readonly
+             * @description For each nested model, the function that removes the listeners linking it to this model.
+             */
+            nestedLinks = new Map();
+            /**
+             * @description The path this model is currently changing through a nested model, if any. It announces that
+             * change itself, so the nested model's own announcement of it is not relayed.
+             */
+            drivenPath;
+            /**
+             * @description The models this one is nested in, as functions relaying its changes to them.
+             */
+            parentRelays = new Set();
+            /**
+             * @protected
              * @description Listeners relaying changes from nested models up to this one.
              */
             nestedListeners = new Set();
@@ -13528,9 +13544,11 @@
                     const key = keys[i];
                     if (nested && i === keys.length - 1)
                         trackSignal(nested?.signals.get(key));
-                    else
-                        nested = nested?.nestedModels.get(key);
-                    current = this.getAction(current, key);
+                    const child = nested?.nestedModels.get(key);
+                    //An isolated nested model's data isn't stored in its parent's data, so read it from the model.
+                    current = child && nested.providedNestedModels.get(key)?.isolated
+                        ? child.data : this.getAction(current, key);
+                    nested = child;
                 }
                 return current;
             }
@@ -13656,10 +13674,17 @@
                     model.data = value;
                     return true;
                 }
+                //A provided nested model owns its data: write through it, and its link updates this model's data.
+                if (model?.providedNestedModels.has(key)) {
+                    const nested = model.getNested(key);
+                    const previous = nested.data;
+                    model.drive([key], () => nested.data = value);
+                    return nested.data !== previous;
+                }
                 if (model) {
                     const nested = model.getNested(key);
                     if (nested)
-                        nested.data = value;
+                        model.drive([key], () => nested.data = value);
                 }
                 if (!data || typeof data !== "object")
                     return false;
@@ -13676,7 +13701,7 @@
                 else {
                     const nested = this.getNested(keys[0]);
                     if (nested)
-                        bool = nested.set(value, ...keys.slice(1));
+                        bool = this.drive(keys, () => nested.set(value, ...keys.slice(1)));
                     else
                         bool = this.internalSet(undefined, this.get(keys[0], ...keys.slice(1, -1)), value, keys[keys.length - 1]);
                 }
@@ -13758,7 +13783,7 @@
                 else {
                     const nested = this.getNested(keys[0]);
                     if (nested)
-                        key = nested.add(value, ...keys.slice(1));
+                        key = this.drive(keys, () => nested.add(value, ...keys.slice(1)));
                     else
                         key = this.internalAdd(undefined, this.get(keys[0], ...keys.slice(1, -1)), value, keys[keys.length - 1]);
                 }
@@ -13874,6 +13899,13 @@
              * @param {KeyType} key - The key to remove.
              */
             internalDelete(model, data, key) {
+                //A provided nested model is only unlinked, never cleared: others may be using it.
+                const provided = model?.providedNestedModels.get(key);
+                if (provided) {
+                    model.removeNested(key);
+                    if (provided.isolated)
+                        return;
+                }
                 if (!data || !this.hasAction(data, key))
                     return;
                 if (model) {
@@ -13897,7 +13929,7 @@
                 else {
                     const nested = this.getNested(keys[0]);
                     if (nested)
-                        nested.delete(...keys.slice(1));
+                        this.drive(keys, () => nested.delete(...keys.slice(1)));
                     else {
                         const parentData = this.get(keys[0], ...keys.slice(1, -1));
                         if (typeof parentData !== "object")
@@ -13939,6 +13971,7 @@
                         observer.set(instance, ...newPath);
                     }
                 });
+                this.parentRelays.forEach(relay => relay.shiftIndices(basePath, fromIndex, offset));
             }
             /**
              * @function deleteFlat
@@ -14036,9 +14069,11 @@
             diffAction(oldData, newData) {
                 this._data = newData;
                 for (const [key, child] of this.nestedModels) {
+                    if (this.syncProvidedNested(key))
+                        continue;
                     const newVal = this.getAction(newData, key);
                     if (child.data !== newVal)
-                        child.data = newVal;
+                        this.drive([key], () => child.data = newVal);
                 }
                 const oldKeys = new Set(this.getKeysAction(oldData));
                 const newKeys = new Set(this.getKeysAction(newData));
@@ -14105,11 +14140,13 @@
                     return;
                 this.isInitialized = true;
                 for (const [key, child] of this.nestedModels) {
+                    if (this.syncProvidedNested(key))
+                        continue;
                     const newData = this.get(key);
                     if (child.data !== newData)
-                        child.data = newData;
+                        this.drive([key], () => child.data = newData);
                     else if (!child.isInitialized)
-                        child.initialize();
+                        this.drive([key], () => child.initialize());
                 }
                 for (const key of this.keys)
                     this.keyChanged([key]);
@@ -14124,9 +14161,16 @@
             clear(clearData = true) {
                 if (clearData)
                     this._data = undefined;
-                this.nestedModels.forEach(nested => nested.clear(clearData));
-                if (clearData)
+                this.nestedModels.forEach((nested, key) => {
+                    if (!this.providedNestedModels.has(key))
+                        nested.clear(clearData);
+                });
+                if (clearData) {
+                    this.nestedLinks.forEach(unlink => unlink());
+                    this.nestedLinks.clear();
                     this.nestedModels.clear();
+                    this.providedNestedModels.clear();
+                }
                 this.signals.clear();
                 if (clearData)
                     this.nestedListeners.clear();
@@ -14342,7 +14386,7 @@
                     return;
                 this.signals.get(key)?.emit();
                 markDirtyPath(this, keys);
-                if (deleted)
+                if (deleted && keys.length === 1)
                     this.signals.delete(key);
                 if (!this.enabledCallbacks)
                     return;
@@ -14350,6 +14394,50 @@
                     this.nestedListeners.forEach(({ listener }) => listener(keys, value));
                 this.onKeyChanged.fire(value, ...keys);
                 this.changeObservers.forEach(({ observer, keys: pattern, deep }) => this.matchObserverAndNotify(observer, keys, pattern, [], value, deleted, deep));
+                this.parentRelays.forEach(relay => relay.keyChanged(keys, value, deleted));
+            }
+            /**
+             * @private
+             * @function drive
+             * @template Type - What the work returns.
+             * @description Change a nested model as part of a change this model announces itself.
+             * @param {KeyType[]} path - The path this model announces. An undefined last key stands for any key.
+             * @param {() => Type} work - The work changing the nested model.
+             * @returns {Type} Whatever the work returned.
+             */
+            drive(path, work) {
+                const previous = this.drivenPath;
+                this.drivenPath = path;
+                try {
+                    return work();
+                }
+                finally {
+                    this.drivenPath = previous;
+                }
+            }
+            /**
+             * @private
+             * @function isDriving
+             * @description Whether a path is part of the change this model is making through a nested model.
+             * @param {KeyType[]} path - The path to test.
+             * @param {KeyType[]} [driven] - The path being changed.
+             * @returns {boolean} Whether the path is the one being changed, or lies below it.
+             */
+            isDriving(path, driven = this.drivenPath) {
+                return !!driven && path.length >= driven.length
+                    && driven.every((key, i) => isUndefined(key) || path[i] === key);
+            }
+            /**
+             * @protected
+             * @function hearsNestedChanges
+             * @description Whether this model already hears by itself about changes made to a container inside one of
+             * its nested models, in which case they are not relayed to it. Override this method for data that
+             * notifies every model observing it.
+             * @param {any} container - The container holding the changed entry.
+             * @returns {boolean} `false` for plain data.
+             */
+            hearsNestedChanges(container) {
+                return false;
             }
             matchObserverAndNotify(observer, incomingKeys, pattern, prefixKeys, value, deleted, deep = false) {
                 if (!observer.isInitialized)
@@ -14513,21 +14601,157 @@
                 if (model.nestedModels.has(key))
                     return model.nestedModels.get(key);
                 const child = this.modelConstructor.create({ ...properties, data: model.get(key), initialize: this.isInitialized });
-                model.onKeyChanged.add((value, changedKey) => {
-                    if (changedKey !== key)
-                        return;
-                    if (child.data !== value)
-                        child.data = value;
-                });
-                child.onKeyChanged.add((_value, ...keys) => {
-                    if (!model.enabledCallbacks || !model.bubbleChanges)
-                        return;
-                    model.keyChanged(keys, model.get(key));
-                });
                 model.nestedModels.set(key, child);
+                model.linkNested(key, child);
                 return child;
             }
             ;
+            /**
+             * @function setNested
+             * @description Use a model you already have as the nested model at a key path, instead of one this model
+             * creates. Reading the path (`nest(...)`, `getNested(...)`, a `@nestedModelSignal` field) then gives back
+             * that same instance, so everything holding it (other models, elements, views) shares its signals and
+             * hears its changes in real time.
+             *
+             * By default the provided model's data is also stored in this model's data at that key, and kept there
+             * when the provided model's data is replaced. Pass `{isolated: true}` to leave this model's data alone,
+             * e.g. when the data is a Y.js type that already lives elsewhere in the document (a Y.js type can only
+             * have one parent). Either way, `get(...)` at that path reads through the provided model.
+             *
+             * This model never clears a provided model; removing the key or clearing this model only unlinks it.
+             * Pass `undefined` to unlink the model at that key.
+             * @param {GradumModel | undefined} model - The model to nest, or `undefined` to remove the current one.
+             * @param {...[...KeyType[], GradumNestedModelOptions?]} keysAndOptions - The key path, optionally followed by
+             * `{isolated}`.
+             * @returns {this} This model, for chaining.
+             *
+             * @example
+             * ```ts
+             * const note = NoteModel.create({data: {title: "Groceries"}, initialize: true});
+             * const editor = NoteEditorModel.create({data: {draft: ""}, initialize: true});
+             * editor.setNested(note, "note");
+             * editor.nest("note") === note;              // true
+             * editor.set("Shopping", "note", "title");   // every element using `note` updates
+             * ```
+             */
+            setNested(model, ...keysAndOptions) {
+                const last = keysAndOptions[keysAndOptions.length - 1];
+                const options = last && typeof last === "object" ? keysAndOptions.pop() : {};
+                const keys = keysAndOptions;
+                if (keys.length === 0)
+                    return this;
+                const parent = keys.length > 1 ? this.nest(...keys.slice(0, -1)) : this;
+                parent.provideNested(keys[keys.length - 1], model, !!options.isolated);
+                return this;
+            }
+            /**
+             * @function removeNested
+             * @description Unlink the nested model at a key, whether this model created it or it was provided. A provided
+             * model is left as it is; this model's data at that key is not changed. Reading the key again with
+             * `nest(...)` creates a new nested model over that data.
+             * @param {DataKeyType} key - The key of the nested model.
+             * @returns {this} This model, for chaining.
+             */
+            removeNested(key) {
+                this.nestedLinks.get(key)?.();
+                this.nestedLinks.delete(key);
+                this.nestedModels.delete(key);
+                this.providedNestedModels.delete(key);
+                return this;
+            }
+            /**
+             * @protected
+             * @function provideNested
+             * @description Install a provided model as the nested model at one key of this model.
+             * @param {DataKeyType} key - The key.
+             * @param {GradumModel | undefined} model - The model, or `undefined` to remove the current one.
+             * @param {boolean} isolated - Whether to leave this model's data untouched.
+             */
+            provideNested(key, model, isolated) {
+                const current = this.providedNestedModels.get(key);
+                if (this.nestedModels.get(key) === model && current?.isolated === isolated)
+                    return;
+                this.removeNested(key);
+                if (model) {
+                    this.nestedModels.set(key, model);
+                    this.providedNestedModels.set(key, { isolated });
+                    this.linkNested(key, model);
+                    this.syncProvidedNested(key);
+                }
+                this.keyChanged([key]);
+            }
+            /**
+             * @private
+             * @function syncProvidedNested
+             * @description If the nested model at a key was provided and isn't isolated, make sure this model's data
+             * at that key is the provided model's data.
+             * @param {DataKeyType} key - The key.
+             * @returns {boolean} Whether the key holds a provided model (which this model must not re-point).
+             */
+            syncProvidedNested(key) {
+                const provided = this.providedNestedModels.get(key);
+                if (!provided)
+                    return false;
+                if (provided.isolated || !this.data || typeof this.data !== "object")
+                    return true;
+                const data = this.nestedModels.get(key).data;
+                if (this.getAction(this.data, key) !== data)
+                    this.setAction(this.data, data, key);
+                return true;
+            }
+            /**
+             * @private
+             * @function linkNested
+             * @description Connect a nested model to this one, and record how to disconnect it.
+             *
+             * A model this one created follows this model's data at the key. A provided model works the other way
+             * around: it owns its data, and this model follows it, so replacing that data from anywhere is reflected
+             * here. Changes inside either kind are relayed up, under this model's key, when {@link GradumModel.bubbleChanges}
+             * is on.
+             * @param {DataKeyType} key - The key.
+             * @param {GradumModel} child - The nested model.
+             */
+            linkNested(key, child) {
+                const unlinks = [];
+                if (this.providedNestedModels.has(key)) {
+                    const followChild = () => {
+                        this.syncProvidedNested(key);
+                        if (!this.isDriving([key]))
+                            this.keyChanged([key]);
+                    };
+                    child.onDataChanged.add(followChild);
+                    unlinks.push(() => child.onDataChanged.remove(followChild));
+                }
+                else {
+                    const followParent = (value, changedKey, ...deeperKeys) => {
+                        //A change deeper down comes with the value that changed, not with this child's data.
+                        if (changedKey !== key || deeperKeys.length > 0)
+                            return;
+                        if (child.data !== value)
+                            this.drive([key], () => child.data = value);
+                    };
+                    this.onKeyChanged.add(followParent);
+                    unlinks.push(() => this.onKeyChanged.remove(followParent));
+                }
+                const listens = (containerPath) => this.enabledCallbacks && this.bubbleChanges
+                    && !this.hearsNestedChanges(child.get(...containerPath));
+                const relay = {
+                    keyChanged: (keys, value, deleted) => {
+                        const path = [key, ...keys];
+                        if (listens(keys.slice(0, -1)) && !this.isDriving(path))
+                            this.keyChanged(path, value, deleted);
+                    },
+                    shiftIndices: (basePath, fromIndex, offset) => {
+                        const path = [key, ...basePath];
+                        //The change being made is to an entry of the list, one level below the list that shifts.
+                        if (listens(basePath) && !this.isDriving(path, this.drivenPath?.slice(0, -1)))
+                            this.shiftIndices(path, fromIndex, offset);
+                    }
+                };
+                child.parentRelays.add(relay);
+                unlinks.push(() => child.parentRelays.delete(relay));
+                this.nestedLinks.set(key, () => unlinks.forEach(unlink => unlink()));
+            }
         };
     })();
     addRegistryCategory(GradumModel);
@@ -15265,7 +15489,9 @@
         GradumSelector.prototype.initializeMvc = function () {
             if (!this.element)
                 return this;
-            const mvc = utils$8.peek(this.element);
+            //Created if missing: an element without any piece yet still has to be known as initialized, or the
+            //pieces added to it later would never initialize themselves.
+            const mvc = utils$8.data(this.element);
             if (!mvc)
                 return this;
             //Each UI phase runs across the view and every operator before the next starts, so an operator's
@@ -15335,11 +15561,24 @@
         // -------------------------------------------------------------------------
         // Manipulations
         // -------------------------------------------------------------------------
+        GradumSelector.prototype.removeView = function () {
+            if (this.element)
+                this.view = undefined;
+            return this;
+        };
+        GradumSelector.prototype.removeModel = function () {
+            if (this.element)
+                this.model = undefined;
+            return this;
+        };
         GradumSelector.prototype.getOperator = function (key) {
             return utils$8.peek(this.element)?.operators.get(key);
         };
-        GradumSelector.prototype.addOperator = function (operator) {
+        GradumSelector.prototype.addOperator = function (piece) {
             if (!this.element)
+                return this;
+            const operator = utils$8.generateInstance(piece, this.element);
+            if (!operator)
                 return this;
             if (!operator.keyName)
                 operator.keyName =
@@ -15364,8 +15603,11 @@
         GradumSelector.prototype.getHandler = function (key) {
             return utils$8.peek(this.element)?.model?.handlers.get(key);
         };
-        GradumSelector.prototype.addHandler = function (handler) {
+        GradumSelector.prototype.addHandler = function (piece) {
             if (!this.element)
+                return this;
+            const handler = utils$8.generateInstance(piece);
+            if (!handler)
                 return this;
             if (!handler.keyName)
                 handler.keyName =
@@ -15390,8 +15632,11 @@
         GradumSelector.prototype.getInteractor = function (key) {
             return utils$8.peek(this.element)?.interactors.get(key);
         };
-        GradumSelector.prototype.addInteractor = function (interactor) {
+        GradumSelector.prototype.addInteractor = function (piece) {
             if (!this.element)
+                return this;
+            const interactor = utils$8.generateInstance(piece, this.element);
+            if (!interactor)
                 return this;
             if (!interactor.keyName)
                 interactor.keyName =
@@ -15416,8 +15661,11 @@
         GradumSelector.prototype.getTool = function (key) {
             return utils$8.peek(this.element)?.tools.get(key);
         };
-        GradumSelector.prototype.addTool = function (tool) {
+        GradumSelector.prototype.addTool = function (piece) {
             if (!this.element)
+                return this;
+            const tool = utils$8.generateInstance(piece, this.element);
+            if (!tool)
                 return this;
             if (!tool.keyName)
                 tool.keyName =
@@ -15442,8 +15690,11 @@
         GradumSelector.prototype.getConstrainer = function (key) {
             return utils$8.peek(this.element)?.constrainers.get(key);
         };
-        GradumSelector.prototype.addConstrainer = function (constrainer) {
+        GradumSelector.prototype.addConstrainer = function (piece) {
             if (!this.element)
+                return this;
+            const constrainer = utils$8.generateInstance(piece, this.element);
+            if (!constrainer)
                 return this;
             if (!constrainer.keyName)
                 constrainer.keyName =
@@ -22311,6 +22562,17 @@
             });
         }
         /**
+         * @function detach
+         * @override
+         * @description Let go of everything the constrainer set up on its element. It is deactivated, which fires
+         * `onDeactivate` if it was active, and its solvers, checkers and mutators no longer run. Adding the
+         * constrainer again sets it up anew.
+         */
+        detach() {
+            detachConstrainer(this);
+            super.detach();
+        }
+        /**
          * @function getObjectPasses
          * @description Retrieve how many times the given object has been processed for the current resolving session
          * of the constrainer.
@@ -22539,10 +22801,29 @@
             const data = this.getConstrainerData(element, constrainer);
             if (!data)
                 return;
-            if (typeof activate === "boolean")
-                data.active = activate;
-            else
-                data.active = !data.active;
+            const active = typeof activate === "boolean" ? activate : !data.active;
+            if (data.active === active)
+                return;
+            data.active = active;
+            (active ? data.onActivate : data.onDeactivate).fire();
+        }
+        /**
+         * @description Remove a constrainer from the element for good, along with its solvers, checkers and
+         * mutators. A solving session in progress ends after the callback being executed.
+         */
+        deleteConstrainer(element, constrainer) {
+            const data = this.getConstrainerData(element, constrainer);
+            if (!data)
+                return;
+            this.activate(element, constrainer, false);
+            if (data.bridgedObjectList && data.bridgeHandler)
+                data.bridgedObjectList.onChanged.remove(data.bridgeHandler);
+            data.solvers.clear();
+            data.sortedSolvers = [];
+            data.checkers.clear();
+            data.mutators.clear();
+            data.queue = new GradumQueue();
+            this.data(element).constrainers.delete(constrainer);
         }
         getConstrainerData(element, constrainer) {
             return this.data(element)?.constrainers?.get(constrainer);
@@ -22617,6 +22898,8 @@
         }
         setField(element, constrainer, field, value) {
             const data = this.getConstrainerData(element, constrainer);
+            if (!data)
+                return;
             if (data.attachedInstance && data.attachedInstance instanceof GradumConstrainer)
                 data.attachedInstance[field] = value;
             else
@@ -22706,6 +22989,19 @@
     const utils$2 = new ConstrainerFunctionsUtils();
     /**
      * @internal
+     * @function detachConstrainer
+     * @description Remove the constrainer the given instance set up on its element, so that nothing it declared
+     * runs anymore. Does nothing if another instance has since taken over the name.
+     * @param {GradumConstrainer} instance - The constrainer being detached.
+     */
+    function detachConstrainer(instance) {
+        const host = gradum(instance).element;
+        if (utils$2.getConstrainerData(host, instance.constrainerName)?.attachedInstance !== instance)
+            return;
+        utils$2.deleteConstrainer(host, instance.constrainerName);
+    }
+    /**
+     * @internal
      * @function setupConstrainerFunctions
      * @description Install the constrainer functions (`makeConstrainer`, `solveConstrainer`, `mutate`, ...) onto the
      * {@link GradumSelector} prototype. Called once by
@@ -22713,7 +23009,8 @@
      */
     function setupConstrainerFunctions() {
         GradumSelector.prototype.makeConstrainer = function _makeConstrainer(constrainer, options) {
-            if (!utils$2.getConstrainerData(this, constrainer))
+            const isNew = !utils$2.getConstrainerData(this, constrainer);
+            if (isNew)
                 utils$2.createConstrainer(this, constrainer);
             if (options?.onActivate)
                 this.onConstrainerActivate(constrainer).add(options.onActivate);
@@ -22726,8 +23023,13 @@
                 // The instance may shadow the data's objectList — rewire the onObjectListChange bridge.
                 utils$2.ensureObjectListBridge(this, constrainer);
             }
-            if (options?.active || options?.active === undefined)
-                utils$2.activate(this, constrainer, true);
+            if (options?.active || options?.active === undefined) {
+                //A new constrainer starts out active, rather than being turned on: only the latter is announced.
+                if (isNew)
+                    utils$2.getConstrainerData(this, constrainer).active = true;
+                else
+                    utils$2.activate(this, constrainer, true);
+            }
             return this;
         };
         Object.defineProperty(GradumSelector.prototype, "constrainersNames", {
@@ -22768,7 +23070,7 @@
         };
         GradumSelector.prototype.activateOnlyConstrainer = function _activateOnlyConstrainers(constrainer = utils$2.getDefaultConstrainer(this)) {
             if (constrainer)
-                utils$2.getConstrainers(this).forEach(enf => utils$2.activate(this, constrainer, constrainer === enf));
+                utils$2.getConstrainers(this).forEach(enf => utils$2.activate(this, enf, constrainer === enf));
             return this;
         };
         GradumSelector.prototype.activateAllConstrainers = function _activateAllConstrainers() {
@@ -22809,7 +23111,7 @@
         };
         //QUEUE
         GradumSelector.prototype.getConstrainerQueue = function _getConstrainerQueue(constrainer = utils$2.getDefaultConstrainer(this)) {
-            return utils$2.getConstrainerData(this, constrainer).queue;
+            return utils$2.getConstrainerData(this, constrainer)?.queue;
         };
         GradumSelector.prototype.getDefaultConstrainerQueue = function _getDefaultConstrainerQueue(constrainer = utils$2.getDefaultConstrainer(this)) {
             const queue = utils$2.getField(this, constrainer, "defaultQueue");
@@ -22832,7 +23134,7 @@
         GradumSelector.prototype.getObjectPassesForConstrainer = function _getObjectPassesForConstrainer(object, constrainer = utils$2.getDefaultConstrainer(this)) {
             if (!object)
                 return 0;
-            const map = utils$2.getConstrainerData(this, constrainer).passes;
+            const map = utils$2.getConstrainerData(this, constrainer)?.passes;
             if (!map || !(map instanceof WeakMap))
                 return 0;
             return map.get(object) ?? 0;
@@ -22851,7 +23153,7 @@
         GradumSelector.prototype.setObjectDataForConstrainer = function _setObjectDataForConstrainer(object, data, constrainer = utils$2.getDefaultConstrainer(this)) {
             if (!data || typeof data !== "object")
                 data = {};
-            utils$2.getConstrainerData(this.element, constrainer).customData.set(object, data);
+            utils$2.getConstrainerData(this.element, constrainer)?.customData.set(object, data);
             return this;
         };
         //CHECKER
@@ -22859,15 +23161,15 @@
             if (!properties || !properties.name || !properties.callback)
                 return this;
             const constrainer = properties.constrainer || utils$2.getDefaultConstrainer(this);
-            utils$2.getConstrainerData(this, constrainer).checkers?.set(properties.name, properties.callback);
+            utils$2.getConstrainerData(this, constrainer)?.checkers?.set(properties.name, properties.callback);
             return this;
         };
         GradumSelector.prototype.removeChecker = function _removeChecker(name, constrainer = utils$2.getDefaultConstrainer(this)) {
-            utils$2.getConstrainerData(this, constrainer).checkers?.delete(name);
+            utils$2.getConstrainerData(this, constrainer)?.checkers?.delete(name);
             return this;
         };
         GradumSelector.prototype.clearCheckers = function _clearCheckers(constrainer = utils$2.getDefaultConstrainer(this)) {
-            utils$2.getConstrainerData(this, constrainer).checkers?.clear();
+            utils$2.getConstrainerData(this, constrainer)?.checkers?.clear();
             return this;
         };
         GradumSelector.prototype.checkConstrainer = function _checkConstrainer(properties) {
@@ -22877,7 +23179,7 @@
             if (!properties.constrainer)
                 return true;
             const constrainer = properties.constrainer || utils$2.getDefaultConstrainer(this);
-            for (const checker of utils$2.getConstrainerData(this, constrainer).checkers.values()) {
+            for (const checker of utils$2.getConstrainerData(this, constrainer)?.checkers.values() ?? []) {
                 if (!checker(properties))
                     return false;
             }
@@ -22906,15 +23208,15 @@
             if (!properties || !properties.name || !properties.callback)
                 return this;
             const constrainer = properties.constrainer || utils$2.getDefaultConstrainer(this);
-            utils$2.getConstrainerData(this, constrainer).mutators?.set(properties.name, properties.callback);
+            utils$2.getConstrainerData(this, constrainer)?.mutators?.set(properties.name, properties.callback);
             return this;
         };
         GradumSelector.prototype.removeMutator = function _removeMutator(name, constrainer = utils$2.getDefaultConstrainer(this)) {
-            utils$2.getConstrainerData(this, constrainer).mutators?.delete(name);
+            utils$2.getConstrainerData(this, constrainer)?.mutators?.delete(name);
             return this;
         };
         GradumSelector.prototype.clearMutators = function _clearMutators(constrainer = utils$2.getDefaultConstrainer(this)) {
-            utils$2.getConstrainerData(this, constrainer).mutators?.clear();
+            utils$2.getConstrainerData(this, constrainer)?.mutators?.clear();
             return this;
         };
         GradumSelector.prototype.mutate = function _mutate(properties) {
@@ -22923,7 +23225,7 @@
             utils$2.setupConstrainerCallbackProperties(this, properties);
             if (!properties.constrainer)
                 return this;
-            const mutation = utils$2.getConstrainerData(this, properties.constrainer).mutators?.get(properties.mutation);
+            const mutation = utils$2.getConstrainerData(this, properties.constrainer)?.mutators?.get(properties.mutation);
             if (mutation)
                 return mutation(properties);
         };
@@ -27506,9 +27808,6 @@
     let GradumSelectElement = (() => {
         let _classSuper = GradumElement;
         let _instanceExtraInitializers = [];
-        let _values_decorators;
-        let _values_initializers = [];
-        let _values_extraInitializers = [];
         let _selectedEntries_decorators;
         let _selectedEntries_initializers = [];
         let _selectedEntries_extraInitializers = [];
@@ -27567,7 +27866,6 @@
         return class GradumSelectElement extends _classSuper {
             static {
                 const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
-                _values_decorators = [expose("select")];
                 _selectedEntries_decorators = [expose("select")];
                 _selectedEntry_decorators = [expose("select", false)];
                 _selectedIndex_decorators = [expose("select")];
@@ -27612,7 +27910,6 @@
                 __esDecorate(this, null, _selectedSecondaryValue_decorators, { kind: "accessor", name: "selectedSecondaryValue", static: false, private: false, access: { has: obj => "selectedSecondaryValue" in obj, get: obj => obj.selectedSecondaryValue, set: (obj, value) => { obj.selectedSecondaryValue = value; } }, metadata: _metadata }, _selectedSecondaryValue_initializers, _selectedSecondaryValue_extraInitializers);
                 __esDecorate(this, null, _stringSelectedValue_decorators, { kind: "accessor", name: "stringSelectedValue", static: false, private: false, access: { has: obj => "stringSelectedValue" in obj, get: obj => obj.stringSelectedValue, set: (obj, value) => { obj.stringSelectedValue = value; } }, metadata: _metadata }, _stringSelectedValue_initializers, _stringSelectedValue_extraInitializers);
                 __esDecorate(this, null, _set_transitionReifect_decorators, { kind: "setter", name: "transitionReifect", static: false, private: false, access: { has: obj => "transitionReifect" in obj, set: (obj, value) => { obj.transitionReifect = value; } }, metadata: _metadata }, null, _instanceExtraInitializers);
-                __esDecorate(null, null, _values_decorators, { kind: "field", name: "values", static: false, private: false, access: { has: obj => "values" in obj, get: obj => obj.values, set: (obj, value) => { obj.values = value; } }, metadata: _metadata }, _values_initializers, _values_extraInitializers);
                 __esDecorate(null, null, _entriesClasses_decorators, { kind: "field", name: "entriesClasses", static: false, private: false, access: { has: obj => "entriesClasses" in obj, get: obj => obj.entriesClasses, set: (obj, value) => { obj.entriesClasses = value; } }, metadata: _metadata }, _entriesClasses_initializers, _entriesClasses_extraInitializers);
                 __esDecorate(null, null, _selectedEntriesClasses_decorators, { kind: "field", name: "selectedEntriesClasses", static: false, private: false, access: { has: obj => "selectedEntriesClasses" in obj, get: obj => obj.selectedEntriesClasses, set: (obj, value) => { obj.selectedEntriesClasses = value; } }, metadata: _metadata }, _selectedEntriesClasses_initializers, _selectedEntriesClasses_extraInitializers);
                 if (_metadata) Object.defineProperty(this, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
@@ -27649,8 +27946,24 @@
             set entries(value) {
                 this.select.entries = value;
             }
-            values = __runInitializers(this, _values_initializers, void 0);
-            #selectedEntries_accessor_storage = (__runInitializers(this, _values_extraInitializers), __runInitializers(this, _selectedEntries_initializers, void 0));
+            /**
+             * @description The values of the element's entries. Assigning a new list rebuilds the entries from it.
+             */
+            get values() {
+                return this.select.values;
+            }
+            set values(value) {
+                this.givenValues = value;
+                this.select.values = value;
+            }
+            /**
+             * @private
+             * @description The values last assigned to {@link values}, so the entries can be rebuilt from them when
+             * {@link createEntry} arrives after them. Entries can't always be asked for their values: an entry that
+             * isn't on the page yet may not report its text.
+             */
+            givenValues;
+            #selectedEntries_accessor_storage = __runInitializers(this, _selectedEntries_initializers, void 0);
             get selectedEntries() { return this.#selectedEntries_accessor_storage; }
             set selectedEntries(value) { this.#selectedEntries_accessor_storage = value; }
             #selectedEntry_accessor_storage = (__runInitializers(this, _selectedEntries_extraInitializers), __runInitializers(this, _selectedEntry_initializers, void 0));
@@ -27700,6 +28013,91 @@
             #stringSelectedValue_accessor_storage = (__runInitializers(this, _selectedSecondaryValue_extraInitializers), __runInitializers(this, _stringSelectedValue_initializers, void 0));
             get stringSelectedValue() { return this.#stringSelectedValue_accessor_storage; }
             set stringSelectedValue(value) { this.#stringSelectedValue_accessor_storage = value; }
+            //The select's callbacks and entry functions, forwarded so they can be given to the element (at creation or
+            //later) like any other select property. Without these, `create({onSelect})` stored the callback on the
+            //element and the select never saw it.
+            /**
+             * @description Fired when an entry's selected state changes, with the new state, the entry and its index.
+             * Assigning a function adds it as a listener.
+             */
+            get onSelect() {
+                return this.select.onSelect;
+            }
+            set onSelect(value) {
+                this.select.onSelect = value;
+            }
+            /**
+             * @description Fired when an entry's enabled state changes, with the new state, the entry and its index.
+             * Assigning a function adds it as a listener.
+             */
+            get onEnabled() {
+                return this.select.onEnabled;
+            }
+            set onEnabled(value) {
+                this.select.onEnabled = value;
+            }
+            /**
+             * @description Fired when an entry is added, with the entry and its index. Assigning a function adds it as
+             * a listener.
+             */
+            get onEntryAdded() {
+                return this.select.onEntryAdded;
+            }
+            set onEntryAdded(value) {
+                this.select.onEntryAdded = value;
+            }
+            /**
+             * @description Fired when an entry is removed, with the entry. Assigning a function adds it as a listener.
+             */
+            get onEntryRemoved() {
+                return this.select.onEntryRemoved;
+            }
+            set onEntryRemoved(value) {
+                this.select.onEntryRemoved = value;
+            }
+            /**
+             * @description Fired when an entry is clicked, with the entry and the event. Assigning a function adds it
+             * as a listener.
+             */
+            get onEntryClicked() {
+                return this.select.onEntryClicked;
+            }
+            set onEntryClicked(value) {
+                this.select.onEntryClicked = value;
+            }
+            /**
+             * @description Reads the value carried by an entry.
+             */
+            get getValue() {
+                return this.select.getValue;
+            }
+            set getValue(value) {
+                this.select.getValue = value;
+            }
+            /**
+             * @description Reads the secondary value carried by an entry.
+             */
+            get getSecondaryValue() {
+                return this.select.getSecondaryValue;
+            }
+            set getSecondaryValue(value) {
+                this.select.getSecondaryValue = value;
+            }
+            /**
+             * @description Builds an entry for a value in `values`. Entries already built from values (when `values`
+             * was given first) are rebuilt with it, keeping the selection.
+             */
+            get createEntry() {
+                return this.select.createEntry;
+            }
+            set createEntry(value) {
+                this.select.createEntry = value;
+                if (!value || !this.givenValues || this.select.entries.length === 0)
+                    return;
+                const selected = this.select.selectedIndices;
+                this.select.values = this.givenValues;
+                this.select.selectedEntries = selected.map(index => this.select.entries[index]).filter(entry => !!entry);
+            }
             /**
              * @function initialize
              * @description Set the element up and select its initial entry.
@@ -30674,6 +31072,17 @@
                         this.detachNestedObservers(value[i]);
                 }
             }
+            /**
+             * @protected
+             * @function hearsNestedChanges
+             * @override
+             * @description Whether this model observes the given Y.js container itself.
+             * @param {any} container - The container holding the changed entry.
+             * @returns {boolean} `true` if its changes already reach this model through Y.js.
+             */
+            hearsNestedChanges(container) {
+                return container instanceof AbstractType && this.observedYTypes.has(container);
+            }
             getPathToTarget(target) {
                 const search = (current, path) => {
                     if (current === target)
@@ -30702,9 +31111,10 @@
      * @template {GradumModel} ModelType - The element's model type, if any.
      * @template {GradumEmitter} EmitterType - The element's emitter type, if any.
      * @description A named mode that changes what interacting with an element does. Its `@behavior` methods run
-     * during the capture phase of the event loop, before any interactor sees the event, so a tool can claim an
-     * interaction and stop it reaching the element underneath. Only the active tool for a given click mode
-     * receives events.
+     * during the bubble pass of the event loop, from the event's target upwards. On each element they come before
+     * the listeners that are not tied to a tool, so a tool can claim an interaction and stop it reaching those
+     * listeners and the element's ancestors. Only the active tool for a given click mode receives events, along
+     * with any tool embedded in the element.
      */
     class GradumTool extends GradumOperator {
         /**
@@ -31825,18 +32235,29 @@
              * onto whatever part of it ends up nearest.
              */
             positions = new WeakMap();
+            /**
+             * @description The copy standing on the line for the object being dragged, while there is one.
+             */
+            feedforward;
             initialize() {
                 super.initialize();
                 this.objectList.list = [this.element];
-                //An object the line lets go of keeps nothing of its stay: no spot on the line to return to.
+                //An object the line lets go of keeps nothing of its stay: no spot to return to, and no feedforward.
                 this.onObjectListChange.add((object, status) => {
                     if (object === this.element || status === "added")
                         return;
                     this.positions.delete(object);
+                    if (this.feedforward && gradum(this.feedforward).feedforwardOrigin === object) {
+                        this.feedforward.remove();
+                        this.feedforward = undefined;
+                    }
                 });
             }
             ensureAlignment(properties) {
-                const target = properties.target;
+                const { target, eventTarget, eventType, toolName } = properties;
+                //Objects are moved by drag events. A plain move also arrives mid-drag, and would snap the dragged object.
+                if (eventType === GradumEventName.move)
+                    return;
                 //The line's own parts are in the list so that touching them solves the line, not so that the line
                 //aligns them to itself. Another line is skipped too: a line is not something a line holds.
                 if (!(target instanceof Element) || target instanceof StickyLine ||
@@ -31846,15 +32267,6 @@
                 //carries it. Without this, the pass that follows would snap it straight back.
                 if (!this.objectList.has(target))
                     return;
-                //An object whose feedforward is standing on the line is left where the pointer has it: the copy is
-                //what shows where it will land. Its old spot on the line goes with it, so when it is finally put
-                //down the line asks afresh, and it lands where its copy was rather than where it set off from.
-                for (const entry of this.objectList) {
-                    if (gradum(entry).feedforwardOrigin === target) {
-                        this.positions.delete(target);
-                        return;
-                    }
-                }
                 //The handles' own positions, read before they are made into points: `new Point(undefined)` is the
                 //origin and is perfectly truthy, so asking afterwards is asking nothing.
                 const startPosition = this.view.startHandle?.position;
@@ -31863,31 +32275,30 @@
                     return;
                 const start = new Point(startPosition);
                 const end = new Point(endPosition);
-                //What the target answers for. Usually itself — but the canvas hands the line a feedforward for an
-                //object being dragged, a copy that shows where the object will land while the object itself follows
-                //the pointer. A feedforward belongs wherever the object it stands for currently is.
-                const source = gradum(target).feedforwardOrigin ?? target;
-                //Where the thing being placed is now, and where whatever it answers for is. The two differ only for
-                //a feedforward: it is placed against the object's spot, but checked for drift against its own.
                 const anchor = getRect(target)?.origin;
-                const sourceAnchor = source === target ? anchor : getRect(source)?.origin;
-                if (!sourceAnchor)
+                if (!anchor)
                     return;
-                //A spot along the line is worked out when the object arrives and kept from then on, so that moving
-                //the line carries what it holds instead of re-projecting it. A feedforward is the exception: it is
-                //there precisely because its object is on the move, so its spot is asked again every pass.
-                if (!this.positions.has(target) || source !== target)
-                    this.positions.set(target, closestPointOnSegment(sourceAnchor, start, end).positionOnSegment(start, end));
+                //The object being dragged stays under the pointer, and its feedforward goes on the line instead.
+                //Resizing and rotating don't carry an object off the line, so those still act on the object itself.
+                const dragged = target === eventTarget && toolName === "select"
+                    && (eventType === GradumEventName.dragStart || eventType === GradumEventName.drag);
+                //An object keeps its spot along the line, so that moving the line carries it. Dragging the object is
+                //what changes the spot, and the last one is where it lands on release.
+                if (dragged || !this.positions.has(target))
+                    this.positions.set(target, closestPointOnSegment(anchor, start, end).positionOnSegment(start, end));
                 const position = this.positions.get(target);
                 if (typeof position !== "number")
                     return;
                 const destination = start.add(end.sub(start).mul(position));
-                //Facing is part of the constraint, so it is put back whether or not the object has drifted — turning
-                //something on the line without moving it should not leave it lying across the line.
-                this.applyRotation(target, Math.atan2(end.y - start.y, end.x - start.x));
-                if (anchor && Point.dist(anchor, destination) < Epsilon)
+                if (dragged)
+                    this.feedforward = gradum(target).feedforward({ parent: target.parentElement });
+                const placed = dragged ? this.feedforward : target;
+                //Facing is part of the constraint, so it is put back whether or not the object has drifted.
+                this.applyRotation(placed, Math.atan2(end.y - start.y, end.x - start.x));
+                const current = getRect(placed)?.origin;
+                if (current && Point.dist(current, destination) < Epsilon)
                     return;
-                this.applyPosition(target, destination);
+                this.applyPosition(placed, destination);
             }
             applyRotation(element, angle) {
                 //If element is undefined, not an Element, or doesn't have a rotation field --> return.
@@ -31986,32 +32397,10 @@
             //Define the substrate's name. Equivalent to gradum(canvas).makeSubstrate("main").
             constrainerName = (__runInitializers$1(this, _instanceExtraInitializers), "main");
             defaultQueue = [];
-            /**
-             * @description The feedforward currently standing on the lines in place of the object being dragged, and
-             * the object it stands for. One gesture moves one object, so there is never more than one of either.
-             */
-            feedforward;
-            feedforwardOrigin;
-            /**
-             * @description The tools whose drags are fed forward: the object stays under the pointer and a copy of
-             * it waits on the line until the pointer is released. Every other tool hands the lines the object itself
-             * — resizing or rotating never takes it off the line, so there is nothing to feed forward.
-             */
-            feedforwardTools = ["select"];
             refreshStickyLinesLists(properties) {
-                const type = properties.eventType;
-                //Nothing here moves on a move event: objects and lines alike are moved by the tools, on the drag
-                //events. A move only ever arrives mid-drag naming the object already under way without saying so,
-                //and acting on it would have the line take hold of the object itself halfway through the gesture.
-                if (type === GradumEventName.move)
-                    return;
                 const target = properties.target;
                 if (!target || gradum(target).isFeedforward)
                     return;
-                //Which of the passes names what the pointer has hold of. Every other pass is one where nothing is
-                //being dragged, so there is nothing to feed forward either.
-                const draggedTarget = type === GradumEventName.dragStart || type === GradumEventName.drag
-                    ? properties.eventTarget : undefined;
                 const lines = [];
                 const objects = [];
                 for (const entry of this.objectList) {
@@ -32019,93 +32408,17 @@
                         continue;
                     (entry instanceof StickyLine ? lines : objects).push(entry);
                 }
-                this.refreshFeedforward(draggedTarget, properties, lines, objects);
-                //A line that moves has to be asked the other way around: which objects does it now cover? Asking
-                //only which lines cover the object would leave a line sweeping across the canvas picking up nothing.
-                //It only ever picks up here, never lets go: what it holds travels with it, so an object leaves a
-                //line by being dragged off it — which is the other branch, where the object is the one that moved.
                 if (target instanceof StickyLine) {
-                    for (const object of this.findOverlaps(target, objects))
-                        this.hold(target, object);
+                    gradum(target).getConstrainerObjectList().add(...this.findOverlaps(target, objects));
                     return;
                 }
-                const overlaps = this.findOverlaps(target, lines);
                 for (const line of lines) {
-                    if (overlaps.includes(line))
-                        this.hold(line, target);
+                    const list = gradum(line).getConstrainerObjectList();
+                    if (this.overlaps(target, line))
+                        list.add(target);
                     else
-                        this.release(line, target);
+                        list.remove(target);
                 }
-            }
-            /**
-             * @description Have the line hold the object, and — while the object is being dragged — the feedforward
-             * for it alongside. The line places the copy and leaves the object alone, which is what lets the object
-             * follow the pointer while the line still shows where it will land.
-             *
-             * The object stays in the list either way. A constrainer is only woken by events naming something in
-             * its list, so a line that let go of the object while standing in for it would stop being told about
-             * the drag at all, and its copy would sit wherever it was last left.
-             * @param {object} line - The line doing the holding.
-             * @param {object} object - The object it should hold.
-             * @protected
-             */
-            hold(line, object) {
-                const list = gradum(line).getConstrainerObjectList();
-                list.add(object);
-                if (object === this.feedforwardOrigin)
-                    list.add(this.feedforward);
-            }
-            /**
-             * @description Have the line let go of the object, and of the feedforward stood there for it.
-             * @param {object} line - The line letting go.
-             * @param {object} object - The object it should let go of.
-             * @protected
-             */
-            release(line, object) {
-                const list = gradum(line).getConstrainerObjectList();
-                list.remove(object);
-                if (object === this.feedforwardOrigin)
-                    list.remove(this.feedforward);
-            }
-            /**
-             * @description Keep a feedforward for the object being dragged for as long as the gesture calls for
-             * one, and none once it does not. Releasing is what commits: the feedforward comes off the lines, and
-             * the object takes its place there on the same pass, so what waited on the line is what lands on it.
-             * @param {object} target - What the pointer has hold of, or nothing when it holds nothing.
-             * @param {ConstrainerCallbackProperties} properties - The current solver pass.
-             * @param {object[]} lines - The lines on the canvas.
-             * @param {object[]} objects - Everything else the canvas holds, which is everything a line can pick up.
-             * @protected
-             */
-            refreshFeedforward(target, properties, lines, objects) {
-                //Wanted for something held over a line by a tool that would carry it off one, until the drag ends —
-                //which is what commits, putting the object itself down where its feedforward was waiting.
-                const wanted = objects.includes(target)
-                    && properties.eventType !== GradumEventName.dragEnd
-                    && this.feedforwardTools.includes(properties.toolName)
-                    && lines.some(line => this.overlaps(target, line));
-                if (wanted) {
-                    const standing = this.feedforward;
-                    this.feedforwardOrigin = target;
-                    //Asking for it again on a later pass hands back the same copy, not a new one, and it takes
-                    //itself away when the pointer is released.
-                    this.feedforward = gradum(target).feedforward({ removeOnPointerRelease: true, parent: target instanceof Element ? target.parentElement : undefined });
-                    //A copy coming back from an earlier stint on a line still sits where that stint left it. It
-                    //starts again on the object it stands for, so it is never seen at the old spot in the moment
-                    //before the line takes it over.
-                    if (!standing && "position" in this.feedforward && "position" in target)
-                        this.feedforward["position"] = target["position"];
-                    return;
-                }
-                if (!this.feedforward)
-                    return;
-                for (const line of lines)
-                    gradum(line).getConstrainerObjectList().remove(this.feedforward);
-                //Off the lists is not enough: nothing places it any more, so left in the page it would hang where it
-                //last stood. The copy itself is kept — asking to feed it forward again puts this same one back.
-                this.feedforward["remove"]?.();
-                this.feedforward = undefined;
-                this.feedforwardOrigin = undefined;
             }
             /**
              * @description Retrieve all elements from the object list that overlap on the screen with the given element.
@@ -32134,7 +32447,6 @@
              * @return Whether they overlap.
              * @protected
              */
-            //Finds if element a overlaps with b
             overlaps(el1, el2) {
                 //Get bounding rects for each element.
                 const r1 = el1["getBoundingClientRect"]?.();

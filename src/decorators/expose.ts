@@ -37,7 +37,8 @@ function expose(rootKey: string, exposeSetter?: boolean): any;
  * @param {object} host - The host object to define the exposed property on.
  * @param {string} rootKey - The property key of the inner instance to expose from.
  * @param {string} key - The property key to expose.
- * @param {boolean} [exposeSetter=true] - Whether to expose a setter for the property. Defaults to true.
+ * @param {boolean} [exposeSetter=true] - Whether to expose a setter for the property. Defaults to true. Without
+ * one, assigning to the property logs a warning and changes nothing.
  *
  * @example
  * ```ts
@@ -65,7 +66,8 @@ function expose(...args: any[]): any {
  * @param {any} host - The object to define the property on.
  * @param {string} key - The property key to forward.
  * @param {string} rootKey - Dot path to the inner instance to forward to, e.g. `"view.scrubber"`.
- * @param {boolean} exposeSetter - Whether writes are forwarded. When `false` the property is read-only.
+ * @param {boolean} exposeSetter - Whether writes are forwarded. When `false` the property is read-only, and
+ * assigning to it logs a warning.
  */
 function applyExpose(host: any, key: string, rootKey: string, exposeSetter: boolean) {
     const nestedRoots = rootKey.split(".").filter(Boolean);
@@ -76,7 +78,14 @@ function applyExpose(host: any, key: string, rootKey: string, exposeSetter: bool
         configurable: true,
         enumerable: descriptor?.enumerable ?? true,
         get() { return getLowestRoot(this)?.[key]; },
-        set(value) { if (exposeSetter) { const r = getLowestRoot(this); if (r) r[key] = value; } },
+        set(value) {
+            if (!exposeSetter) {
+                console.warn(`"${key}" is exposed read-only from "${rootKey}", so the value assigned to it was ignored.`);
+                return;
+            }
+            const r = getLowestRoot(this);
+            if (r) r[key] = value;
+        },
     });
 }
 

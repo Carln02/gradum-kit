@@ -4,7 +4,8 @@ import {
     ConstrainerCallbackProperties,
     Point,
     gradum,
-    closestPointOnSegment
+    closestPointOnSegment,
+    GradumEventName
 } from "../../../../build/gradum-kit.esm";
 import {StickyLine} from "./stickyLine";
 import {getRect} from "../utils/getRect";
@@ -25,19 +26,30 @@ export class StickyLineConstrainer extends GradumConstrainer<StickyLine, StickyL
      */
     protected positions: WeakMap<object, number> = new WeakMap();
 
+    /**
+     * @description The copy standing on the line for the object being dragged, while there is one.
+     */
+    protected feedforward: Element;
+
     public initialize(): void {
         super.initialize();
         this.objectList.list = [this.element];
 
-        //An object the line lets go of keeps nothing of its stay: no spot on the line to return to.
+        //An object the line lets go of keeps nothing of its stay: no spot to return to, and no feedforward.
         this.onObjectListChange.add((object: object, status) => {
             if (object === this.element || status === "added") return;
             this.positions.delete(object);
+            if (this.feedforward && gradum(this.feedforward).feedforwardOrigin === object) {
+                this.feedforward.remove();
+                this.feedforward = undefined;
+            }
         });
     }
 
     @solver() protected ensureAlignment(properties: ConstrainerCallbackProperties) {
-        const target = properties.target;
+        const {target, eventTarget, eventType, toolName} = properties;
+        //Objects are moved by drag events. A plain move also arrives mid-drag, and would snap the dragged object.
+        if (eventType === GradumEventName.move) return;
         //The line's own parts are in the list so that touching them solves the line, not so that the line
         //aligns them to itself. Another line is skipped too: a line is not something a line holds.
         if (!(target instanceof Element) || target instanceof StickyLine ||
@@ -45,15 +57,6 @@ export class StickyLineConstrainer extends GradumConstrainer<StickyLine, StickyL
         //An object dragged off the line leaves the list mid-event, but the queue it was already in still
         //carries it. Without this, the pass that follows would snap it straight back.
         if (!this.objectList.has(target)) return;
-        //An object whose feedforward is standing on the line is left where the pointer has it: the copy is
-        //what shows where it will land. Its old spot on the line goes with it, so when it is finally put
-        //down the line asks afresh, and it lands where its copy was rather than where it set off from.
-        for (const entry of this.objectList) {
-            if (gradum(entry).feedforwardOrigin === target) {
-                this.positions.delete(target);
-                return;
-            }
-        }
 
         //The handles' own positions, read before they are made into points: `new Point(undefined)` is the
         //origin and is perfectly truthy, so asking afterwards is asking nothing.
@@ -63,32 +66,31 @@ export class StickyLineConstrainer extends GradumConstrainer<StickyLine, StickyL
         const start = new Point(startPosition);
         const end = new Point(endPosition);
 
-        //What the target answers for. Usually itself — but the canvas hands the line a feedforward for an
-        //object being dragged, a copy that shows where the object will land while the object itself follows
-        //the pointer. A feedforward belongs wherever the object it stands for currently is.
-        const source = gradum(target).feedforwardOrigin ?? target;
-
-        //Where the thing being placed is now, and where whatever it answers for is. The two differ only for
-        //a feedforward: it is placed against the object's spot, but checked for drift against its own.
         const anchor = getRect(target)?.origin;
-        const sourceAnchor = source === target ? anchor : getRect(source)?.origin;
-        if (!sourceAnchor) return;
+        if (!anchor) return;
 
-        //A spot along the line is worked out when the object arrives and kept from then on, so that moving
-        //the line carries what it holds instead of re-projecting it. A feedforward is the exception: it is
-        //there precisely because its object is on the move, so its spot is asked again every pass.
-        if (!this.positions.has(target) || source !== target)
-            this.positions.set(target, closestPointOnSegment(sourceAnchor, start, end).positionOnSegment(start, end));
+        //The object being dragged stays under the pointer, and its feedforward goes on the line instead.
+        //Resizing and rotating don't carry an object off the line, so those still act on the object itself.
+        const dragged = target === eventTarget && toolName === "select"
+            && (eventType === GradumEventName.dragStart || eventType === GradumEventName.drag);
+
+        //An object keeps its spot along the line, so that moving the line carries it. Dragging the object is
+        //what changes the spot, and the last one is where it lands on release.
+        if (dragged || !this.positions.has(target))
+            this.positions.set(target, closestPointOnSegment(anchor, start, end).positionOnSegment(start, end));
 
         const position = this.positions.get(target);
         if (typeof position !== "number") return;
-
         const destination = start.add(end.sub(start).mul(position));
-        //Facing is part of the constraint, so it is put back whether or not the object has drifted — turning
-        //something on the line without moving it should not leave it lying across the line.
-        this.applyRotation(target, Math.atan2(end.y - start.y, end.x - start.x));
-        if (anchor && Point.dist(anchor, destination) < Epsilon) return;
-        this.applyPosition(target, destination);
+
+        if (dragged) this.feedforward = gradum(target).feedforward({parent: target.parentElement}) as Element;
+        const placed = dragged ? this.feedforward : target;
+
+        //Facing is part of the constraint, so it is put back whether or not the object has drifted.
+        this.applyRotation(placed, Math.atan2(end.y - start.y, end.x - start.x));
+        const current = getRect(placed)?.origin;
+        if (current && Point.dist(current, destination) < Epsilon) return;
+        this.applyPosition(placed, destination);
     }
 
     protected applyRotation(element: Element, angle: number): boolean {

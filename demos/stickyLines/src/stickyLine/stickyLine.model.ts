@@ -1,4 +1,4 @@
-import {GradumModel, Point, signal} from "../../../../build/gradum-kit.esm";
+import {GradumModel, signal} from "../../../../build/gradum-kit.esm";
 
 export class StickyLineModel extends GradumModel {
     @signal thickness: number = 2;

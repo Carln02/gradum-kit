@@ -4966,7 +4966,7 @@ var Gradum = (function (exports, yjs) {
      * @property {RegistryCategory.GradumOperator} GradumOperator - MVC pieces.
      * @property {RegistryCategory.GradumHandler} GradumHandler - Model-only helper.
      * @property {RegistryCategory.GradumInteractor} GradumInteractor - Tool-event listener holder.
-     * @property {RegistryCategory.GradumTool} GradumTool - Capture-phase behavior holder.
+     * @property {RegistryCategory.GradumTool} GradumTool - Tool behavior holder.
      * @property {RegistryCategory.GradumConstrainer} GradumConstrainer - Constraint solver.
      * @property {RegistryCategory.GradumView} GradumView - View.
      * @property {RegistryCategory.GradumEmitter} GradumEmitter - Emitter.
@@ -5143,6 +5143,20 @@ var Gradum = (function (exports, yjs) {
     }
     /**
      * @internal
+     * @function getOriginalCallback
+     * @description Get the lifecycle callback a hook installed on the given prototype stands in for: the one the
+     * prototype declares, or else the one it inherits. Looked up from the prototype rather than from the instance,
+     * whose class may override the callback and reach the hook through `super`. Call before installing the hook.
+     * @param {object} prototype - The prototype about to receive the hook.
+     * @param {string} key - The name of the callback.
+     * @returns {() => Function} A function returning the callback, or `undefined` if there is none.
+     */
+    function getOriginalCallback(prototype, key) {
+        const declared = Object.getOwnPropertyDescriptor(prototype, key)?.value;
+        return () => declared ?? Object.getPrototypeOf(prototype)?.[key];
+    }
+    /**
+     * @internal
      * @function applyDefine
      * @template {new (...args: any[]) => HTMLElement} T - The class being defined.
      * @description The shared body behind {@link define} in both its decorator and imperative forms. Registers
@@ -5197,8 +5211,9 @@ var Gradum = (function (exports, yjs) {
         });
         if (options.injectAttributeBridge !== false && !utils$9.skipAttributeChangedCallback(prototype)) {
             utils$9.prototype(prototype).setupAttributeChangedCallback = true;
+            const original = getOriginalCallback(prototype, "attributeChangedCallback");
             const wrapper = function (name, oldValue, newValue) {
-                getSuperMethod(this, "attributeChangedCallback", wrapper)?.call(this, name, oldValue, newValue);
+                original()?.call(this, name, oldValue, newValue);
                 if (newValue === oldValue)
                     return;
                 if (utils$9.data(this).attributeBridgePass)
@@ -5223,8 +5238,9 @@ var Gradum = (function (exports, yjs) {
         }
         if (!utils$9.skipConnectedCallback(prototype)) {
             utils$9.prototype(prototype).setupConnectedCallback = true;
+            const original = getOriginalCallback(prototype, "connectedCallback");
             const wrapper = function () {
-                getSuperMethod(this, "connectedCallback", wrapper)?.call(this);
+                original()?.call(this);
                 if (!(this instanceof HTMLElement))
                     return;
                 for (const attribute of this.constructor.observedAttributes ?? []) {
@@ -5533,7 +5549,8 @@ var Gradum = (function (exports, yjs) {
             set enabledCallbacks(value) { this.#enabledCallbacks_accessor_storage = value; }
             #bubbleChanges_accessor_storage = (__runInitializers(this, _enabledCallbacks_extraInitializers), __runInitializers(this, _bubbleChanges_initializers, void 0));
             /**
-             * @description Whether changes bubble up from nested models to their parent.
+             * @description Whether changes made in nested models are also announced by this model, under the full path
+             * from this model: changing `x` in the model nested at `a` is announced as `a`, `x`.
              */
             get bubbleChanges() { return this.#bubbleChanges_accessor_storage; }
             set bubbleChanges(value) { this.#bubbleChanges_accessor_storage = value; }
@@ -5645,11 +5662,14 @@ var Gradum = (function (exports, yjs) {
              */
             nestedLinks = new Map();
             /**
-             * @private
-             * @description The key of a provided nested model whose data this model is currently replacing, so the
-             * change it reports back is not announced twice.
+             * @description The path this model is currently changing through a nested model, if any. It announces that
+             * change itself, so the nested model's own announcement of it is not relayed.
              */
-            writingNestedKey;
+            drivenPath;
+            /**
+             * @description The models this one is nested in, as functions relaying its changes to them.
+             */
+            parentRelays = new Set();
             /**
              * @protected
              * @description Listeners relaying changes from nested models up to this one.
@@ -5868,19 +5888,13 @@ var Gradum = (function (exports, yjs) {
                 if (model?.providedNestedModels.has(key)) {
                     const nested = model.getNested(key);
                     const previous = nested.data;
-                    model.writingNestedKey = key;
-                    try {
-                        nested.data = value;
-                    }
-                    finally {
-                        model.writingNestedKey = undefined;
-                    }
+                    model.drive([key], () => nested.data = value);
                     return nested.data !== previous;
                 }
                 if (model) {
                     const nested = model.getNested(key);
                     if (nested)
-                        nested.data = value;
+                        model.drive([key], () => nested.data = value);
                 }
                 if (!data || typeof data !== "object")
                     return false;
@@ -5897,7 +5911,7 @@ var Gradum = (function (exports, yjs) {
                 else {
                     const nested = this.getNested(keys[0]);
                     if (nested)
-                        bool = nested.set(value, ...keys.slice(1));
+                        bool = this.drive(keys, () => nested.set(value, ...keys.slice(1)));
                     else
                         bool = this.internalSet(undefined, this.get(keys[0], ...keys.slice(1, -1)), value, keys[keys.length - 1]);
                 }
@@ -5979,7 +5993,7 @@ var Gradum = (function (exports, yjs) {
                 else {
                     const nested = this.getNested(keys[0]);
                     if (nested)
-                        key = nested.add(value, ...keys.slice(1));
+                        key = this.drive(keys, () => nested.add(value, ...keys.slice(1)));
                     else
                         key = this.internalAdd(undefined, this.get(keys[0], ...keys.slice(1, -1)), value, keys[keys.length - 1]);
                 }
@@ -6125,7 +6139,7 @@ var Gradum = (function (exports, yjs) {
                 else {
                     const nested = this.getNested(keys[0]);
                     if (nested)
-                        nested.delete(...keys.slice(1));
+                        this.drive(keys, () => nested.delete(...keys.slice(1)));
                     else {
                         const parentData = this.get(keys[0], ...keys.slice(1, -1));
                         if (typeof parentData !== "object")
@@ -6167,6 +6181,7 @@ var Gradum = (function (exports, yjs) {
                         observer.set(instance, ...newPath);
                     }
                 });
+                this.parentRelays.forEach(relay => relay.shiftIndices(basePath, fromIndex, offset));
             }
             /**
              * @function deleteFlat
@@ -6268,7 +6283,7 @@ var Gradum = (function (exports, yjs) {
                         continue;
                     const newVal = this.getAction(newData, key);
                     if (child.data !== newVal)
-                        child.data = newVal;
+                        this.drive([key], () => child.data = newVal);
                 }
                 const oldKeys = new Set(this.getKeysAction(oldData));
                 const newKeys = new Set(this.getKeysAction(newData));
@@ -6339,9 +6354,9 @@ var Gradum = (function (exports, yjs) {
                         continue;
                     const newData = this.get(key);
                     if (child.data !== newData)
-                        child.data = newData;
+                        this.drive([key], () => child.data = newData);
                     else if (!child.isInitialized)
-                        child.initialize();
+                        this.drive([key], () => child.initialize());
                 }
                 for (const key of this.keys)
                     this.keyChanged([key]);
@@ -6581,7 +6596,7 @@ var Gradum = (function (exports, yjs) {
                     return;
                 this.signals.get(key)?.emit();
                 markDirtyPath(this, keys);
-                if (deleted)
+                if (deleted && keys.length === 1)
                     this.signals.delete(key);
                 if (!this.enabledCallbacks)
                     return;
@@ -6589,6 +6604,50 @@ var Gradum = (function (exports, yjs) {
                     this.nestedListeners.forEach(({ listener }) => listener(keys, value));
                 this.onKeyChanged.fire(value, ...keys);
                 this.changeObservers.forEach(({ observer, keys: pattern, deep }) => this.matchObserverAndNotify(observer, keys, pattern, [], value, deleted, deep));
+                this.parentRelays.forEach(relay => relay.keyChanged(keys, value, deleted));
+            }
+            /**
+             * @private
+             * @function drive
+             * @template Type - What the work returns.
+             * @description Change a nested model as part of a change this model announces itself.
+             * @param {KeyType[]} path - The path this model announces. An undefined last key stands for any key.
+             * @param {() => Type} work - The work changing the nested model.
+             * @returns {Type} Whatever the work returned.
+             */
+            drive(path, work) {
+                const previous = this.drivenPath;
+                this.drivenPath = path;
+                try {
+                    return work();
+                }
+                finally {
+                    this.drivenPath = previous;
+                }
+            }
+            /**
+             * @private
+             * @function isDriving
+             * @description Whether a path is part of the change this model is making through a nested model.
+             * @param {KeyType[]} path - The path to test.
+             * @param {KeyType[]} [driven] - The path being changed.
+             * @returns {boolean} Whether the path is the one being changed, or lies below it.
+             */
+            isDriving(path, driven = this.drivenPath) {
+                return !!driven && path.length >= driven.length
+                    && driven.every((key, i) => isUndefined(key) || path[i] === key);
+            }
+            /**
+             * @protected
+             * @function hearsNestedChanges
+             * @description Whether this model already hears by itself about changes made to a container inside one of
+             * its nested models, in which case they are not relayed to it. Override this method for data that
+             * notifies every model observing it.
+             * @param {any} container - The container holding the changed entry.
+             * @returns {boolean} `false` for plain data.
+             */
+            hearsNestedChanges(container) {
+                return false;
             }
             matchObserverAndNotify(observer, incomingKeys, pattern, prefixKeys, value, deleted, deep = false) {
                 if (!observer.isInitialized)
@@ -6857,7 +6916,8 @@ var Gradum = (function (exports, yjs) {
              *
              * A model this one created follows this model's data at the key. A provided model works the other way
              * around: it owns its data, and this model follows it, so replacing that data from anywhere is reflected
-             * here. Changes inside either kind are relayed up when {@link GradumModel.bubbleChanges} is on.
+             * here. Changes inside either kind are relayed up, under this model's key, when {@link GradumModel.bubbleChanges}
+             * is on.
              * @param {DataKeyType} key - The key.
              * @param {GradumModel} child - The nested model.
              */
@@ -6866,29 +6926,40 @@ var Gradum = (function (exports, yjs) {
                 if (this.providedNestedModels.has(key)) {
                     const followChild = () => {
                         this.syncProvidedNested(key);
-                        if (this.writingNestedKey !== key)
+                        if (!this.isDriving([key]))
                             this.keyChanged([key]);
                     };
                     child.onDataChanged.add(followChild);
                     unlinks.push(() => child.onDataChanged.remove(followChild));
                 }
                 else {
-                    const followParent = (value, changedKey) => {
-                        if (changedKey !== key)
+                    const followParent = (value, changedKey, ...deeperKeys) => {
+                        //A change deeper down comes with the value that changed, not with this child's data.
+                        if (changedKey !== key || deeperKeys.length > 0)
                             return;
                         if (child.data !== value)
-                            child.data = value;
+                            this.drive([key], () => child.data = value);
                     };
                     this.onKeyChanged.add(followParent);
                     unlinks.push(() => this.onKeyChanged.remove(followParent));
                 }
-                const bubble = (_value, ...keys) => {
-                    if (!this.enabledCallbacks || !this.bubbleChanges)
-                        return;
-                    this.keyChanged(keys, this.get(key));
+                const listens = (containerPath) => this.enabledCallbacks && this.bubbleChanges
+                    && !this.hearsNestedChanges(child.get(...containerPath));
+                const relay = {
+                    keyChanged: (keys, value, deleted) => {
+                        const path = [key, ...keys];
+                        if (listens(keys.slice(0, -1)) && !this.isDriving(path))
+                            this.keyChanged(path, value, deleted);
+                    },
+                    shiftIndices: (basePath, fromIndex, offset) => {
+                        const path = [key, ...basePath];
+                        //The change being made is to an entry of the list, one level below the list that shifts.
+                        if (listens(basePath) && !this.isDriving(path, this.drivenPath?.slice(0, -1)))
+                            this.shiftIndices(path, fromIndex, offset);
+                    }
                 };
-                child.onKeyChanged.add(bubble);
-                unlinks.push(() => child.onKeyChanged.remove(bubble));
+                child.parentRelays.add(relay);
+                unlinks.push(() => child.parentRelays.delete(relay));
                 this.nestedLinks.set(key, () => unlinks.forEach(unlink => unlink()));
             }
         };
@@ -7628,7 +7699,9 @@ var Gradum = (function (exports, yjs) {
         GradumSelector.prototype.initializeMvc = function () {
             if (!this.element)
                 return this;
-            const mvc = utils$8.peek(this.element);
+            //Created if missing: an element without any piece yet still has to be known as initialized, or the
+            //pieces added to it later would never initialize themselves.
+            const mvc = utils$8.data(this.element);
             if (!mvc)
                 return this;
             //Each UI phase runs across the view and every operator before the next starts, so an operator's
@@ -7711,8 +7784,11 @@ var Gradum = (function (exports, yjs) {
         GradumSelector.prototype.getOperator = function (key) {
             return utils$8.peek(this.element)?.operators.get(key);
         };
-        GradumSelector.prototype.addOperator = function (operator) {
+        GradumSelector.prototype.addOperator = function (piece) {
             if (!this.element)
+                return this;
+            const operator = utils$8.generateInstance(piece, this.element);
+            if (!operator)
                 return this;
             if (!operator.keyName)
                 operator.keyName =
@@ -7737,8 +7813,11 @@ var Gradum = (function (exports, yjs) {
         GradumSelector.prototype.getHandler = function (key) {
             return utils$8.peek(this.element)?.model?.handlers.get(key);
         };
-        GradumSelector.prototype.addHandler = function (handler) {
+        GradumSelector.prototype.addHandler = function (piece) {
             if (!this.element)
+                return this;
+            const handler = utils$8.generateInstance(piece);
+            if (!handler)
                 return this;
             if (!handler.keyName)
                 handler.keyName =
@@ -7763,8 +7842,11 @@ var Gradum = (function (exports, yjs) {
         GradumSelector.prototype.getInteractor = function (key) {
             return utils$8.peek(this.element)?.interactors.get(key);
         };
-        GradumSelector.prototype.addInteractor = function (interactor) {
+        GradumSelector.prototype.addInteractor = function (piece) {
             if (!this.element)
+                return this;
+            const interactor = utils$8.generateInstance(piece, this.element);
+            if (!interactor)
                 return this;
             if (!interactor.keyName)
                 interactor.keyName =
@@ -7789,8 +7871,11 @@ var Gradum = (function (exports, yjs) {
         GradumSelector.prototype.getTool = function (key) {
             return utils$8.peek(this.element)?.tools.get(key);
         };
-        GradumSelector.prototype.addTool = function (tool) {
+        GradumSelector.prototype.addTool = function (piece) {
             if (!this.element)
+                return this;
+            const tool = utils$8.generateInstance(piece, this.element);
+            if (!tool)
                 return this;
             if (!tool.keyName)
                 tool.keyName =
@@ -7815,8 +7900,11 @@ var Gradum = (function (exports, yjs) {
         GradumSelector.prototype.getConstrainer = function (key) {
             return utils$8.peek(this.element)?.constrainers.get(key);
         };
-        GradumSelector.prototype.addConstrainer = function (constrainer) {
+        GradumSelector.prototype.addConstrainer = function (piece) {
             if (!this.element)
+                return this;
+            const constrainer = utils$8.generateInstance(piece, this.element);
+            if (!constrainer)
                 return this;
             if (!constrainer.keyName)
                 constrainer.keyName =
@@ -14740,6 +14828,17 @@ var Gradum = (function (exports, yjs) {
             });
         }
         /**
+         * @function detach
+         * @override
+         * @description Let go of everything the constrainer set up on its element. It is deactivated, which fires
+         * `onDeactivate` if it was active, and its solvers, checkers and mutators no longer run. Adding the
+         * constrainer again sets it up anew.
+         */
+        detach() {
+            detachConstrainer(this);
+            super.detach();
+        }
+        /**
          * @function getObjectPasses
          * @description Retrieve how many times the given object has been processed for the current resolving session
          * of the constrainer.
@@ -14968,10 +15067,29 @@ var Gradum = (function (exports, yjs) {
             const data = this.getConstrainerData(element, constrainer);
             if (!data)
                 return;
-            if (typeof activate === "boolean")
-                data.active = activate;
-            else
-                data.active = !data.active;
+            const active = typeof activate === "boolean" ? activate : !data.active;
+            if (data.active === active)
+                return;
+            data.active = active;
+            (active ? data.onActivate : data.onDeactivate).fire();
+        }
+        /**
+         * @description Remove a constrainer from the element for good, along with its solvers, checkers and
+         * mutators. A solving session in progress ends after the callback being executed.
+         */
+        deleteConstrainer(element, constrainer) {
+            const data = this.getConstrainerData(element, constrainer);
+            if (!data)
+                return;
+            this.activate(element, constrainer, false);
+            if (data.bridgedObjectList && data.bridgeHandler)
+                data.bridgedObjectList.onChanged.remove(data.bridgeHandler);
+            data.solvers.clear();
+            data.sortedSolvers = [];
+            data.checkers.clear();
+            data.mutators.clear();
+            data.queue = new GradumQueue();
+            this.data(element).constrainers.delete(constrainer);
         }
         getConstrainerData(element, constrainer) {
             return this.data(element)?.constrainers?.get(constrainer);
@@ -15046,6 +15164,8 @@ var Gradum = (function (exports, yjs) {
         }
         setField(element, constrainer, field, value) {
             const data = this.getConstrainerData(element, constrainer);
+            if (!data)
+                return;
             if (data.attachedInstance && data.attachedInstance instanceof GradumConstrainer)
                 data.attachedInstance[field] = value;
             else
@@ -15135,6 +15255,19 @@ var Gradum = (function (exports, yjs) {
     const utils$2 = new ConstrainerFunctionsUtils();
     /**
      * @internal
+     * @function detachConstrainer
+     * @description Remove the constrainer the given instance set up on its element, so that nothing it declared
+     * runs anymore. Does nothing if another instance has since taken over the name.
+     * @param {GradumConstrainer} instance - The constrainer being detached.
+     */
+    function detachConstrainer(instance) {
+        const host = gradum(instance).element;
+        if (utils$2.getConstrainerData(host, instance.constrainerName)?.attachedInstance !== instance)
+            return;
+        utils$2.deleteConstrainer(host, instance.constrainerName);
+    }
+    /**
+     * @internal
      * @function setupConstrainerFunctions
      * @description Install the constrainer functions (`makeConstrainer`, `solveConstrainer`, `mutate`, ...) onto the
      * {@link GradumSelector} prototype. Called once by
@@ -15142,7 +15275,8 @@ var Gradum = (function (exports, yjs) {
      */
     function setupConstrainerFunctions() {
         GradumSelector.prototype.makeConstrainer = function _makeConstrainer(constrainer, options) {
-            if (!utils$2.getConstrainerData(this, constrainer))
+            const isNew = !utils$2.getConstrainerData(this, constrainer);
+            if (isNew)
                 utils$2.createConstrainer(this, constrainer);
             if (options?.onActivate)
                 this.onConstrainerActivate(constrainer).add(options.onActivate);
@@ -15155,8 +15289,13 @@ var Gradum = (function (exports, yjs) {
                 // The instance may shadow the data's objectList — rewire the onObjectListChange bridge.
                 utils$2.ensureObjectListBridge(this, constrainer);
             }
-            if (options?.active || options?.active === undefined)
-                utils$2.activate(this, constrainer, true);
+            if (options?.active || options?.active === undefined) {
+                //A new constrainer starts out active, rather than being turned on: only the latter is announced.
+                if (isNew)
+                    utils$2.getConstrainerData(this, constrainer).active = true;
+                else
+                    utils$2.activate(this, constrainer, true);
+            }
             return this;
         };
         Object.defineProperty(GradumSelector.prototype, "constrainersNames", {
@@ -15197,7 +15336,7 @@ var Gradum = (function (exports, yjs) {
         };
         GradumSelector.prototype.activateOnlyConstrainer = function _activateOnlyConstrainers(constrainer = utils$2.getDefaultConstrainer(this)) {
             if (constrainer)
-                utils$2.getConstrainers(this).forEach(enf => utils$2.activate(this, constrainer, constrainer === enf));
+                utils$2.getConstrainers(this).forEach(enf => utils$2.activate(this, enf, constrainer === enf));
             return this;
         };
         GradumSelector.prototype.activateAllConstrainers = function _activateAllConstrainers() {
@@ -15238,7 +15377,7 @@ var Gradum = (function (exports, yjs) {
         };
         //QUEUE
         GradumSelector.prototype.getConstrainerQueue = function _getConstrainerQueue(constrainer = utils$2.getDefaultConstrainer(this)) {
-            return utils$2.getConstrainerData(this, constrainer).queue;
+            return utils$2.getConstrainerData(this, constrainer)?.queue;
         };
         GradumSelector.prototype.getDefaultConstrainerQueue = function _getDefaultConstrainerQueue(constrainer = utils$2.getDefaultConstrainer(this)) {
             const queue = utils$2.getField(this, constrainer, "defaultQueue");
@@ -15261,7 +15400,7 @@ var Gradum = (function (exports, yjs) {
         GradumSelector.prototype.getObjectPassesForConstrainer = function _getObjectPassesForConstrainer(object, constrainer = utils$2.getDefaultConstrainer(this)) {
             if (!object)
                 return 0;
-            const map = utils$2.getConstrainerData(this, constrainer).passes;
+            const map = utils$2.getConstrainerData(this, constrainer)?.passes;
             if (!map || !(map instanceof WeakMap))
                 return 0;
             return map.get(object) ?? 0;
@@ -15280,7 +15419,7 @@ var Gradum = (function (exports, yjs) {
         GradumSelector.prototype.setObjectDataForConstrainer = function _setObjectDataForConstrainer(object, data, constrainer = utils$2.getDefaultConstrainer(this)) {
             if (!data || typeof data !== "object")
                 data = {};
-            utils$2.getConstrainerData(this.element, constrainer).customData.set(object, data);
+            utils$2.getConstrainerData(this.element, constrainer)?.customData.set(object, data);
             return this;
         };
         //CHECKER
@@ -15288,15 +15427,15 @@ var Gradum = (function (exports, yjs) {
             if (!properties || !properties.name || !properties.callback)
                 return this;
             const constrainer = properties.constrainer || utils$2.getDefaultConstrainer(this);
-            utils$2.getConstrainerData(this, constrainer).checkers?.set(properties.name, properties.callback);
+            utils$2.getConstrainerData(this, constrainer)?.checkers?.set(properties.name, properties.callback);
             return this;
         };
         GradumSelector.prototype.removeChecker = function _removeChecker(name, constrainer = utils$2.getDefaultConstrainer(this)) {
-            utils$2.getConstrainerData(this, constrainer).checkers?.delete(name);
+            utils$2.getConstrainerData(this, constrainer)?.checkers?.delete(name);
             return this;
         };
         GradumSelector.prototype.clearCheckers = function _clearCheckers(constrainer = utils$2.getDefaultConstrainer(this)) {
-            utils$2.getConstrainerData(this, constrainer).checkers?.clear();
+            utils$2.getConstrainerData(this, constrainer)?.checkers?.clear();
             return this;
         };
         GradumSelector.prototype.checkConstrainer = function _checkConstrainer(properties) {
@@ -15306,7 +15445,7 @@ var Gradum = (function (exports, yjs) {
             if (!properties.constrainer)
                 return true;
             const constrainer = properties.constrainer || utils$2.getDefaultConstrainer(this);
-            for (const checker of utils$2.getConstrainerData(this, constrainer).checkers.values()) {
+            for (const checker of utils$2.getConstrainerData(this, constrainer)?.checkers.values() ?? []) {
                 if (!checker(properties))
                     return false;
             }
@@ -15335,15 +15474,15 @@ var Gradum = (function (exports, yjs) {
             if (!properties || !properties.name || !properties.callback)
                 return this;
             const constrainer = properties.constrainer || utils$2.getDefaultConstrainer(this);
-            utils$2.getConstrainerData(this, constrainer).mutators?.set(properties.name, properties.callback);
+            utils$2.getConstrainerData(this, constrainer)?.mutators?.set(properties.name, properties.callback);
             return this;
         };
         GradumSelector.prototype.removeMutator = function _removeMutator(name, constrainer = utils$2.getDefaultConstrainer(this)) {
-            utils$2.getConstrainerData(this, constrainer).mutators?.delete(name);
+            utils$2.getConstrainerData(this, constrainer)?.mutators?.delete(name);
             return this;
         };
         GradumSelector.prototype.clearMutators = function _clearMutators(constrainer = utils$2.getDefaultConstrainer(this)) {
-            utils$2.getConstrainerData(this, constrainer).mutators?.clear();
+            utils$2.getConstrainerData(this, constrainer)?.mutators?.clear();
             return this;
         };
         GradumSelector.prototype.mutate = function _mutate(properties) {
@@ -15352,7 +15491,7 @@ var Gradum = (function (exports, yjs) {
             utils$2.setupConstrainerCallbackProperties(this, properties);
             if (!properties.constrainer)
                 return this;
-            const mutation = utils$2.getConstrainerData(this, properties.constrainer).mutators?.get(properties.mutation);
+            const mutation = utils$2.getConstrainerData(this, properties.constrainer)?.mutators?.get(properties.mutation);
             if (mutation)
                 return mutation(properties);
         };
@@ -23735,6 +23874,17 @@ var Gradum = (function (exports, yjs) {
                         this.detachNestedObservers(value[i]);
                 }
             }
+            /**
+             * @protected
+             * @function hearsNestedChanges
+             * @override
+             * @description Whether this model observes the given Y.js container itself.
+             * @param {any} container - The container holding the changed entry.
+             * @returns {boolean} `true` if its changes already reach this model through Y.js.
+             */
+            hearsNestedChanges(container) {
+                return container instanceof yjs.AbstractType && this.observedYTypes.has(container);
+            }
             getPathToTarget(target) {
                 const search = (current, path) => {
                     if (current === target)
@@ -23763,9 +23913,10 @@ var Gradum = (function (exports, yjs) {
      * @template {GradumModel} ModelType - The element's model type, if any.
      * @template {GradumEmitter} EmitterType - The element's emitter type, if any.
      * @description A named mode that changes what interacting with an element does. Its `@behavior` methods run
-     * during the capture phase of the event loop, before any interactor sees the event, so a tool can claim an
-     * interaction and stop it reaching the element underneath. Only the active tool for a given click mode
-     * receives events.
+     * during the bubble pass of the event loop, from the event's target upwards. On each element they come before
+     * the listeners that are not tied to a tool, so a tool can claim an interaction and stop it reaching those
+     * listeners and the element's ancestors. Only the active tool for a given click mode receives events, along
+     * with any tool embedded in the element.
      */
     class GradumTool extends GradumOperator {
         /**
