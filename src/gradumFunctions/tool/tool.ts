@@ -248,7 +248,8 @@ export function setupToolFunctions() {
         toolName: string,
         type: string,
         event: Event,
-        manager: GradumEventManager = GradumEventManager.instance,
+        originalTarget: Node = this.element as Node,
+        manager: GradumEventManager = GradumEventManager.instance
     ): Propagation {
         let propagation = Propagation.propagate;
         const behaviors = utils.getToolBehaviors(toolName, type, manager);
@@ -256,6 +257,7 @@ export function setupToolFunctions() {
         const options: ToolBehaviorOptions = {};
         options.embeddedTarget = utils.getEmbeddedToolTarget(this.element, manager);
         options.isEmbedded = !!options.embeddedTarget;
+        options.originalTarget = originalTarget;
 
         for (const behavior of behaviors) {
             propagation = utils.processPropagation(behavior.executeOn(event, this.element, options), propagation, Propagation.propagate);

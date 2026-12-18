@@ -5,7 +5,7 @@ import {GradumEvent} from "../../events/gradumEvent";
 import {GradumEventProperties, GradumRawEventProperties} from "../../events/gradumEvent.types";
 import {gradum} from "../../../gradumFunctions/gradumFunctions";
 import {GradumOperator} from "../../../mvc/operator/operator";
-import {GradumKeyEventName, GradumMoveEventName} from "../../../types/eventNaming.types";
+import {GradumInteractEventName, GradumKeyEventName, GradumMoveEventName} from "../../../types/eventNaming.types";
 import {GradumDragEvent} from "../../events/gradumDragEvent";
 import {Propagation} from "../../../gradumFunctions/event/event.types";
 
@@ -19,6 +19,9 @@ import {Propagation} from "../../../gradumFunctions/event/event.types";
  * listener — `@listener` methods and those bound with `gradum(el).on()` — and is the only pass that runs
  * tool `@behavior` methods. Each pass stops early when a handler returns anything other than
  * `Propagation.propagate`.
+ *
+ * Each event is preceded by an interact event carrying the same data. The two travel separately, so stopping
+ * one does not stop the other.
  *
  * Dispatch hands the event back, so whoever fired it can read what handlers did with it — `defaultPrevented`
  * above all, which the operators that synthesize from native input carry back to the native event.
@@ -68,7 +71,15 @@ export class GradumEventManagerDispatchOperator extends GradumOperator<GradumEve
         //Handed back so the caller can read the outcome — above all whether a handler called
         //`preventDefault()`, which is only a decision until it is carried to the native event.
         const event = new eventType(properties as PropertiesType);
+
+        //Fired first, so that it still goes out when a handler of the event itself removes the target, and so
+        //that the constrainers solved for that event cover whatever an interact handler changed.
+        const interaction = new eventType({...properties,
+            eventName: GradumInteractEventName.interact, inputEventName: properties.eventName} as PropertiesType);
+        target.dispatchEvent(interaction);
+
         target.dispatchEvent(event);
+        if (interaction.defaultPrevented) event.preventDefault();
         return event;
     }
 
@@ -98,7 +109,7 @@ export class GradumEventManagerDispatchOperator extends GradumOperator<GradumEve
         //resolver at the current pointer would hand the drag to whatever is underneath now. Move events are
         //deliberately excluded: hovering wants what is under the cursor, not what was grabbed.
         const sticky = event instanceof GradumDragEvent
-            && event.eventName !== GradumMoveEventName.move
+            && event.inputEventName !== GradumMoveEventName.move
             && this.model.lastOriginHits?.size > 0;
 
         for (let i = 0; i < path.length; i++) {
@@ -137,13 +148,13 @@ export class GradumEventManagerDispatchOperator extends GradumOperator<GradumEve
         // includes non-topmost components at the current cursor (e.g. Playback behind
         // ClipRenderer). Use the full z-stack at the cursor instead, dispatching topmost-first
         // and stopping at the first handler that returns non-propagate.
-        if (type === GradumMoveEventName.move && e instanceof GradumDragEvent && e.position) {
+        if (e instanceof GradumDragEvent && e.inputEventName === GradumMoveEventName.move && e.position) {
             const {x, y} = e.position;
             const stack = this.expandPath(document.elementsFromPoint?.(x, y) ?? [], e);
             this.recordHits(e, stack);
             for (const el of stack.path) {
                 if (!this.isDispatchable(el, stack)) continue;
-                const propagate = gradum(el as Node).executeAction(type, toolName, e, undefined, this.element);
+                const propagate = gradum(el as Node).executeAction(type, toolName, e, undefined, undefined, this.element);
                 if (propagate !== Propagation.propagate) break;
             }
             return;
@@ -158,7 +169,7 @@ export class GradumEventManagerDispatchOperator extends GradumOperator<GradumEve
         //the event straight to the bubble pass, which is everything it was being taken from.
         for (let i = path.length - 1; i >= 0; i--) {
             if (!this.isDispatchable(path[i], expanded)) continue;
-            const propagate = gradum(path[i] as Node).executeAction(type, toolName, e, {capture: true}, this.element);
+            const propagate = gradum(path[i] as Node).executeAction(type, toolName, e, {capture: true}, undefined, this.element);
             if (propagate !== Propagation.propagate) {
                 e.stopPropagation();
                 return;
@@ -168,7 +179,7 @@ export class GradumEventManagerDispatchOperator extends GradumOperator<GradumEve
         //Target to root.
         for (let i = 0; i < path.length; i++) {
             if (!this.isDispatchable(path[i], expanded)) continue;
-            const propagate = gradum(path[i] as Node).executeAction(type, toolName, e, undefined, this.element);
+            const propagate = gradum(path[i] as Node).executeAction(type, toolName, e, undefined, undefined, this.element);
             if (propagate !== Propagation.propagate) {
                 e.stopPropagation();
                 break;

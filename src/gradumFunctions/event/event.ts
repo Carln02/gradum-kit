@@ -1,7 +1,5 @@
 import {
-    BasicInputEvents,
     HitResolver,
-    NonPassiveEvents,
     PreventDefaultOptions,
     PreventDefaultsSetting,
     Propagation
@@ -10,6 +8,8 @@ import {gradum} from "../gradumFunctions";
 import {Gradum} from "../gradumFunctions.types";
 import {GradumEventManagerStateProperties} from "../../eventHandling/gradumEventManager/gradumEventManager.types";
 import {GradumEventManager} from "../../eventHandling/gradumEventManager/gradumEventManager";
+import {GradumEvent} from "../../eventHandling/events/gradumEvent";
+import {GradumInteractEventName} from "../../types/eventNaming.types";
 import {EventFunctionsUtils} from "./event.utils";
 import {GradumSelector} from "../gradumSelector";
 import {Listener} from "../../gradumComponents/datatypes/listener/listener";
@@ -154,6 +154,8 @@ export function setupEventFunctions() {
      * @param {Event} event - The event to pass as parameter to the listeners.
      * @param {ListenerOptions} [options] - Options object that specifies characteristics about the event
      * listeners to fire.
+     * @param {Node} [originalTarget] - The object the action was first performed on, when repeating it on this
+     * element.
      * @param {GradumEventManager} [manager] - The associated event manager. Defaults to the first created
      * manager, or a new instantiated one if none already exist.
      * @returns {Propagation} Whether the caller should keep walking the event path, stop the current loop,
@@ -165,6 +167,7 @@ export function setupEventFunctions() {
         toolName: string,
         event: Event,
         options?: ListenerOptions,
+        originalTarget?: Node,
         manager: GradumEventManager = GradumEventManager.instance
     ): Propagation {
         if (!type) return Propagation.propagate;
@@ -173,6 +176,10 @@ export function setupEventFunctions() {
         gradum(options).applyDefaults({checkConstrainers: true, solveConstrainers: true});
 
         const activeTool = toolName ?? manager.getCurrentToolName();
+        //An interact event accompanies another input event. Checkers are told which, and solving is left to that
+        //event, which follows right after: solving for both would apply its effects twice.
+        const isInteraction = type === GradumInteractEventName.interact;
+        const inputType = isInteraction && event instanceof GradumEvent ? event.inputEventName : type;
         const checkedConstrainersFor: Set<Node> = new Set();
         const checkedObjectsToolMap: Map<Node, string> = new Map();
         const firedListeners: Set<Listener> = new Set();
@@ -214,7 +221,7 @@ export function setupEventFunctions() {
                     const check = this.checkConstrainersForEvent({
                         event, manager,
                         toolName: tool,
-                        eventType: type,
+                        eventType: inputType,
                         eventTarget: target,
                         eventOptions: options,
                     });
@@ -259,7 +266,7 @@ export function setupEventFunctions() {
             checkConstrainers(target, tool);
             if (!this.hasToolBehavior(type, tool, manager)) return;
             if (propagation === Propagation.stopImmediatePropagation) return;
-            propagation = gradum(target).applyTool(tool, type, event, manager);
+            propagation = gradum(target).applyTool(tool, type, event, originalTarget, manager);
         };
 
         const main = () => {
@@ -307,7 +314,7 @@ export function setupEventFunctions() {
         };
 
         main();
-        if (options.solveConstrainers) checkedConstrainersFor.forEach(entry =>
+        if (options.solveConstrainers && !isInteraction) checkedConstrainersFor.forEach(entry =>
             gradum(this).solveConstrainersForEvent({
                 event,
                 toolName: checkedObjectsToolMap.get(entry),

@@ -4,6 +4,7 @@ import {
 import {SquareModel} from "./square.model";
 import {SquareView} from "./square.view";
 import "./square.css";
+import {SelectionBoxOperator} from "../tools/select/selectionBox.operator";
 
 //Custom square element, defined as a custom element
 export class Square extends GradumElement<SquareView, any, SquareModel> {
@@ -13,6 +14,7 @@ export class Square extends GradumElement<SquareView, any, SquareModel> {
     public static defaultProperties = {
         view: SquareView,
         model: SquareModel,
+        operators: SelectionBoxOperator,
     };
 
     //Expose fields from the model
@@ -33,14 +35,11 @@ export class Square extends GradumElement<SquareView, any, SquareModel> {
         this.model.position = delta.add(this.model.position);
     }
 
-    public rotate(from: Point, to: Point, anchor: Anchor | Point = this.anchor) {
+    public rotate(angle: number, anchor: Anchor | Point = this.anchor) {
         const pivot = this.getBoundingClientRect().pointAt(anchor);
-        const swept = pivot.angleBetween(from, to);
-        if (!swept) return;
-
         const offset = this.model.position.sub(pivot);
-        this.model.rotation += swept;
-        this.model.position = pivot.add(offset.rotate(swept));
+        this.model.rotation += angle;
+        this.model.position = pivot.add(offset.rotate(angle));
     }
 
     public resize(delta: Point, anchor: Anchor | Point = this.anchor, uniform: boolean = false) {

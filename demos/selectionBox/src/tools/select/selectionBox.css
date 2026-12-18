@@ -11,8 +11,9 @@ demo-selection-box {
     pointer-events: none;
 }
 
-demo-selection-box.selecting {
-    display: block;
+/* The handles belong to the select tool. Out of the way of every other one, which has the object to act on. */
+body:not(.selecting) :is(demo-rotate-handle, demo-resize-handle) {
+    display: none;
 }
 
 demo-rotate-handle {

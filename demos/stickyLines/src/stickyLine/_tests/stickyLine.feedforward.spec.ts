@@ -1,5 +1,5 @@
 import {describe, it, expect, beforeEach, afterEach} from "vitest";
-import {gradum, GradumEventName, Point} from "../../../../../build/gradum-kit.esm";
+import {gradum, GradumEventManager, GradumEventName, Point} from "../../../../../build/gradum-kit.esm";
 import {Canvas} from "../../canvas/canvas";
 import {Square} from "../../square/square";
 import {StickyLine} from "../stickyLine";
@@ -84,6 +84,58 @@ describe("dragging an object over a sticky line", () => {
         fire(line, GradumEventName.drag);
         expect(square.position.y).toBeCloseTo(600);
         expect(feedforwards()).toHaveLength(0);
+    });
+
+    describe("with several objects selected", () => {
+        const context = GradumEventManager.instance.contextManager;
+        let second: Square;
+
+        beforeEach(() => {
+            second = Square.create({parent: canvas, size: 100, position: new Point(700, 100)}) as Square;
+            context.add(square).add(second);
+        });
+        afterEach(() => context.clear());
+
+        //Both moved, then solved one after the other, the way a drag of the selection goes.
+        const dragBoth = (y: number, type: string = GradumEventName.drag) => {
+            square.position = new Point(400, y);
+            fire(square, type);
+            second.position = new Point(700, y);
+            fire(second, type);
+        };
+
+        it("gives each its own feedforward, and leaves both where they are", () => {
+            dragBoth(280);
+            dragBoth(320);
+            expect([square.position.y, second.position.y]).toEqual([320, 320]);
+            expect(feedforwards().map(el => Math.round(el.position.x)).sort()).toEqual([400, 700]);
+            for (const el of feedforwards()) expect(el.position.y).toBeCloseTo(300);
+        });
+
+        it("drops both feedforwards off the line", () => {
+            dragBoth(280);
+            dragBoth(320);
+            dragBoth(100);
+            expect(feedforwards()).toHaveLength(0);
+        });
+
+        it("lands both", () => {
+            dragBoth(280);
+            dragBoth(320);
+            fire(square, GradumEventName.dragEnd);
+            fire(second, GradumEventName.dragEnd);
+            expect([square.position.y, second.position.y].map(Math.round)).toEqual([300, 300]);
+        });
+
+        it("still snaps what is on the line and not being dragged", () => {
+            dragBoth(280);
+            fire(square, GradumEventName.dragEnd);
+            context.remove(second);
+            second.position = new Point(700, 310);
+            dragTo(400, 320);
+            expect(second.position.y).toBeCloseTo(300);
+            expect(square.position.y).toBe(320);
+        });
     });
 
     it("acts on the object itself when it is rotated", () => {

@@ -3177,12 +3177,25 @@ declare const DefaultWheelEventName: {
  * @group Event Handling
  * @category Event Names
  *
+ * @description The name of the event {@link GradumEventManager} dispatches for any user input. It accompanies
+ * every click, key, move, drag, and wheel event, so one listener hears all of them. Read
+ * {@link GradumEvent.inputEventName} to know which one it came with.
+ * @property {string} interact - Fired right before each of the manager's other events.
+ */
+declare const GradumInteractEventName: {
+    readonly interact: "gradum-interact";
+};
+/**
+ * @group Event Handling
+ * @category Event Names
+ *
  * @description Every event name {@link GradumEventManager} can dispatch, combining the key, click, move,
- * drag, and wheel families with the select-input event.
+ * drag, and wheel families with the interact and select-input events.
  * @property {string} selectInput - Fired when a selection component's value changes.
  */
 declare const GradumEventName: {
     readonly selectInput: "gradum-select-input";
+    readonly interact: "gradum-interact";
     readonly scroll: "gradum-scroll";
     readonly pinch: "gradum-pinch";
     readonly drag: "gradum-drag";
@@ -3215,6 +3228,7 @@ declare const DefaultEventName: {
     resize: string;
     compositionStart: string;
     compositionEnd: string;
+    interact: "gradum-interact";
     pinch: "wheel";
     drag: "gradum-drag";
     dragStart: "gradum-drag-start";
@@ -3314,10 +3328,14 @@ type ToolBehaviorCallback<TargetType extends Node = Node> = (event: Event, targe
  * @description Options object passed to tool behaviors at execution time.
  * @property {boolean} [isEmbedded] - Indicates if the tool is embedded in a target node.
  * @property {Node} [embeddedTarget] - The target of the tool, if it is embedded.
+ * @property {Node} [originalTarget] - The object the action was first performed on. Differs from the behavior's
+ * target only when the action is repeated on other objects, such as a whole selection. Take measurements that
+ * compare the pointer with an object, such as an angle, from this one, and apply the result to the target.
  */
 type ToolBehaviorOptions = {
     isEmbedded?: boolean;
     embeddedTarget?: Node;
+    originalTarget?: Node;
 };
 /**
  * @type {GradumToolProperties}
@@ -5178,6 +5196,214 @@ declare class GradumEventManagerModel extends GradumModel {
 }
 
 /**
+ * @class GradumContextManager
+ * @group Event Handling
+ * @category GradumContextManager
+ *
+ * @description The objects the user is currently focused on — a selection, made into an object. Tools,
+ * operators and shortcuts can read it to know what to act on, and change it to move the focus.
+ *
+ * Every change takes an optional `updateSelected` flag, defaulting to {@link GradumContextManager.updateSelected}.
+ * When set, `gradum(object).selected` follows membership: `true` for objects added, `false` for objects removed.
+ *
+ * The context can hold a {@link GradumModel} instead of an element, meaning "this object, wherever it is shown".
+ * Its `selected` state then applies to every element the model is attached to (`model.attachedElements`, read
+ * at the time of the change), so all representations of one object are selected together.
+ *
+ * Removing a node also removes every node in the context that is inside it (unless
+ * {@link GradumContextManager.removeDescendants} or `remove`'s argument turns that off), so the context doesn't
+ * hold an object whose container has just left it.
+ *
+ * A node that leaves the document leaves the context too, unless {@link GradumContextManager.removeOnDetach} is
+ * turned off. Moving a node elsewhere in the document keeps it in focus.
+ *
+ * Each {@link GradumEventManager} has its own, at {@link GradumEventManager.contextManager}. Most applications
+ * need only the default one, reached through {@link GradumContextManager.instance}.
+ */
+declare class GradumContextManager {
+    /**
+     * @protected
+     * @static
+     * @description Every manager that has been created, in creation order.
+     */
+    protected static managers: GradumContextManager[];
+    /**
+     * @static
+     * @readonly
+     * @description The default manager: the {@link GradumEventManager.contextManager} of
+     * {@link GradumEventManager.instance}. Both are created on first access, so reading this is always safe.
+     */
+    static get instance(): GradumContextManager;
+    /**
+     * @static
+     * @description Every manager currently registered. Reading gives a copy, so mutating the result does
+     * not affect the registry; assign a new array to replace it.
+     */
+    static get allManagers(): GradumContextManager[];
+    static set allManagers(managers: GradumContextManager[]);
+    /**
+     * @protected
+     * @readonly
+     * @description The objects currently in focus.
+     */
+    protected readonly context: Set<object>;
+    /**
+     * @description The default for every function's `updateSelected` argument: whether adding and removing
+     * objects also sets their `gradum(object).selected`. Defaults to `true`.
+     */
+    updateSelected: boolean;
+    /**
+     * @description The default for `remove`'s `removeDescendants` argument: whether removing a node also removes
+     * every object in the context that is inside it. Defaults to `true`.
+     */
+    removeDescendants: boolean;
+    /**
+     * @description Whether a node that leaves the document is also removed from the context, shortly after. A node
+     * added to the context before it enters the document stays until it has entered and left it. Models are not
+     * affected. Defaults to `true`.
+     */
+    removeOnDetach: boolean;
+    private readonly detachObserver;
+    private connected;
+    /**
+     * @constructor
+     * @description Create a context manager and register it in {@link GradumContextManager.allManagers}.
+     * To use it by default, assign it to {@link GradumEventManager.contextManager}.
+     */
+    constructor();
+    /**
+     * @readonly
+     * @description The objects currently in focus, in the order they were added. A copy: mutating it does
+     * not change the context.
+     */
+    get objects(): object[];
+    /**
+     * @readonly
+     * @description How many objects are in focus.
+     */
+    get size(): number;
+    /**
+     * @function has
+     * @description Whether an object is in focus.
+     * @param {object} object - The object to check.
+     * @returns {boolean} `true` if it is in the context.
+     */
+    has(object: object): boolean;
+    /**
+     * @function set
+     * @description Make one object the whole context: every other object is removed, then this one is added.
+     * @param {object} object - The object to focus on.
+     * @param {boolean} [updateSelected=this.updateSelected] - Also deselect the removed objects and select this one.
+     * @returns {this} The manager, for chaining.
+     */
+    set(object: object, updateSelected?: boolean): this;
+    /**
+     * @function add
+     * @description Add an object to the context. Does nothing to the set if it is already there.
+     * @param {object} object - The object to add.
+     * @param {boolean} [updateSelected=this.updateSelected] - Also set `gradum(object).selected` to `true`.
+     * @returns {this} The manager, for chaining.
+     */
+    add(object: object, updateSelected?: boolean): this;
+    /**
+     * @function remove
+     * @description Remove an object from the context and, if asked, every object in the context that is inside
+     * it (when it is a node). Does nothing if it isn't there.
+     * @param {object} object - The object to remove.
+     * @param {boolean} [updateSelected=this.updateSelected] - Also set `gradum(...).selected` to `false` on
+     * each object removed.
+     * @param {boolean} [removeDescendants=this.removeDescendants] - Also remove the objects in the context that
+     * are inside it.
+     * @returns {this} The manager, for chaining.
+     */
+    remove(object: object, updateSelected?: boolean, removeDescendants?: boolean): this;
+    /**
+     * @function clear
+     * @description Remove every object from the context.
+     * @param {boolean} [updateSelected=this.updateSelected] - Also set `gradum(object).selected` to `false` on each.
+     * @returns {this} The manager, for chaining.
+     */
+    clear(updateSelected?: boolean): this;
+    /**
+     * @function apply
+     * @description Run a callback on every object in focus, in the order they were added. Iterates over a copy,
+     * so the callback may change the context.
+     * @param {(object: object, index: number) => void} callback - Called with each object and its index.
+     * @returns {this} The manager, for chaining.
+     */
+    apply(callback: (object: object, index: number) => void): this;
+    /**
+     * @function closest
+     * @description Find the closest ancestor (or self) matching a type, starting from each object in focus in
+     * turn, and return the first match. Same matching as `gradum(el).closest()`.
+     * @param {string | (new (...args: any[]) => Element)} type - Tag name, CSS selector, or element constructor.
+     * @returns {Element | null} The first match, or `null` if no object in focus has one.
+     */
+    closest<Tag extends ValidTag>(type: Tag): ValidElement<Tag> | null;
+    closest<Type extends Element>(type: new (...args: any[]) => Type): Type | null;
+    closest(type: string): Element | null;
+    /**
+     * @function closestAll
+     * @description Find the closest ancestor (or self) matching a type for every object in focus. Objects that
+     * share an ancestor yield it once.
+     * @param {string | (new (...args: any[]) => Element)} type - Tag name, CSS selector, or element constructor.
+     * @returns {Element[]} The distinct matches, in the order of the objects they were found from.
+     */
+    closestAll<Tag extends ValidTag>(type: Tag): ValidElement<Tag>[];
+    closestAll<Type extends Element>(type: new (...args: any[]) => Type): Type[];
+    closestAll(type: string): Element[];
+    /**
+     * @protected
+     * @function delete
+     * @description Remove one object from the set, without touching the objects inside it.
+     * @param {object} object - The object to remove.
+     * @param {boolean} updateSelected - Also set `gradum(object).selected` to `false`.
+     * @returns {boolean} Whether it was in the context.
+     */
+    protected delete(object: object, updateSelected: boolean): boolean;
+    /**
+     * @private
+     * @function watch
+     * @description Start noticing when a node leaves the document, including through a shadow root it is in.
+     * @param {Node} node - The node.
+     */
+    private watch;
+    /**
+     * @private
+     * @function refreshConnected
+     * @description Remove the nodes that have left the document. Runs once the changes are over, so a node that
+     * was only moved is already back.
+     */
+    private refreshConnected;
+    /**
+     * @protected
+     * @function markSelected
+     * @description Set `gradum(...).selected` on an object, and, for a model, on every element attached to it.
+     * When deselecting, an element that is still in the context, directly or through its model, stays selected.
+     * @param {object} object - The object added or removed.
+     * @param {boolean} value - Whether it is now selected.
+     */
+    protected markSelected(object: object, value: boolean): void;
+    /**
+     * @protected
+     * @function isSelectedThroughContext
+     * @description Whether an object is in the context, directly or through the model it is attached to.
+     * @param {object} object - The object.
+     * @returns {boolean} `true` if it should stay selected.
+     */
+    protected isSelectedThroughContext(object: object): boolean;
+    /**
+     * @protected
+     * @function isInside
+     * @description Whether an object is a node strictly inside another, crossing shadow roots on the way up.
+     * @param {object} object - The possible descendant.
+     * @param {Node} ancestor - The possible ancestor.
+     * @returns {boolean} `true` if `ancestor` contains `object` and is not `object` itself.
+     */
+    protected isInside(object: object, ancestor: Node): boolean;
+}
+
+/**
  * @type {GradumEventManagerStateProperties}
  * @group Event Handling
  * @category GradumEventManager
@@ -5240,12 +5466,14 @@ type EnabledGradumEventTypes = {
  * positions. Pass a callback to decide per event.
  * @property {(position: Point) => Point} [scaleEventPosition] - Converts a screen position into document
  * space for every event this manager fires. Set it to make events aware of a panned or zoomed canvas.
+ * @property {GradumContextManager} [contextManager] - The context manager to use. Defaults to a new one.
  */
 type GradumEventManagerProperties<ModelType extends GradumEventManagerModel = GradumEventManagerModel> = GradumHeadlessProperties<any, any, ModelType> & GradumEventManagerStateProperties & EnabledGradumEventTypes & {
     moveThreshold?: number;
     longPressDuration?: number;
     authorizeEventScaling?: boolean | (() => boolean);
     scaleEventPosition?: (position: Point) => Point;
+    contextManager?: GradumContextManager;
 };
 /**
  * @type {GradumEventManagerLockStateProperties}
@@ -5480,6 +5708,8 @@ declare enum ClosestOrigin {
  * `InputDevice.unknown`.
  * @property {string[]} [keys] - Keys held when the event fired. Defaults to the manager's current keys.
  * @property {GradumEventNameEntry} [eventName] - The name the event is dispatched under.
+ * @property {GradumEventNameEntry} [inputEventName] - The name of the input event behind this one. Defaults to
+ * `eventName`.
  * @property {GradumEventManager} [eventManager] - The manager firing the event. Defaults to
  * {@link GradumEventManager.instance}.
  * @property {string} [toolName] - The tool the event is attributed to, if any.
@@ -5495,6 +5725,7 @@ type GradumRawEventProperties = {
     inputDevice?: InputDevice;
     keys?: string[];
     eventName?: GradumEventNameEntry;
+    inputEventName?: GradumEventNameEntry;
     eventManager?: GradumEventManager;
     toolName?: string;
     authorizeScaling?: boolean | (() => boolean);
@@ -5586,6 +5817,11 @@ declare class GradumEvent extends Event {
      * @description The name this event was dispatched under, such as `gradum-click`.
      */
     readonly eventName: GradumEventNameEntry;
+    /**
+     * @description The name of the input event behind this one. On an interact event, it names the event it
+     * accompanies, such as `gradum-drag`. On any other event, it equals {@link GradumEvent.eventName}.
+     */
+    readonly inputEventName: GradumEventNameEntry;
     /**
      * @description The pointer button or input mode this event belongs to.
      */
@@ -5718,6 +5954,9 @@ declare class GradumEvent extends Event {
  * tool `@behavior` methods. Each pass stops early when a handler returns anything other than
  * `Propagation.propagate`.
  *
+ * Each event is preceded by an interact event carrying the same data. The two travel separately, so stopping
+ * one does not stop the other.
+ *
  * Dispatch hands the event back, so whoever fired it can read what handlers did with it — `defaultPrevented`
  * above all, which the operators that synthesize from native input carry back to the native event.
  *
@@ -5816,7 +6055,8 @@ declare class GradumBaseElement {
  * richer events — {@link GradumEvent}, {@link GradumDragEvent}, {@link GradumKeyEvent}, and
  * {@link GradumWheelEvent} — so a click, a long press, and a drag arrive as distinct, named events
  * rather than something each component has to derive itself. It also owns the current tool per
- * {@link ClickMode}, and can map screen coordinates into document space for every event it fires.
+ * {@link ClickMode}, and can map screen coordinates into document space for every event it fires. Every input
+ * event comes with an interact event, for listeners that care about any input at all.
  *
  * Most applications need only one, reached through {@link GradumEventManager.instance}.
  */
@@ -5906,6 +6146,13 @@ declare class GradumEventManager<ToolType extends string = string> extends Gradu
      * Defaults to `500`.
      */
     longPressDuration: number;
+    private _contextManager;
+    /**
+     * @description The context manager holding the objects in focus for this event manager. Each event manager
+     * creates its own. Assign another one to replace it, or to share one between event managers.
+     */
+    get contextManager(): GradumContextManager;
+    set contextManager(value: GradumContextManager);
     /**
      * @constructor
      * @description Create an event manager and register it in {@link GradumEventManager.allManagers}.
@@ -6617,7 +6864,8 @@ declare function expose(rootKey: string, exposeSetter?: boolean): any;
  * @param {object} host - The host object to define the exposed property on.
  * @param {string} rootKey - The property key of the inner instance to expose from.
  * @param {string} key - The property key to expose.
- * @param {boolean} [exposeSetter=true] - Whether to expose a setter for the property. Defaults to true.
+ * @param {boolean} [exposeSetter=true] - Whether to expose a setter for the property. Defaults to true. Without
+ * one, assigning to the property logs a warning and changes nothing.
  *
  * @example
  * ```ts
@@ -7575,187 +7823,6 @@ type StylesType = string | number | PartialRecord<keyof CSSStyleDeclaration, str
  * @param {StylesRoot} [root=document.head] - The shadow root or document head to add the element to.
  */
 declare function stylesheet(styles?: string, root?: StylesRoot): void;
-
-/**
- * @class GradumContextManager
- * @group Event Handling
- * @category GradumContextManager
- *
- * @description The objects the user is currently focused on — a selection, made into an object. Tools,
- * operators and shortcuts can read it to know what to act on, and change it to move the focus.
- *
- * Every change takes an optional `updateSelected` flag, defaulting to {@link GradumContextManager.updateSelected}.
- * When set, `gradum(object).selected` follows membership: `true` for objects added, `false` for objects removed.
- *
- * The context can hold a {@link GradumModel} instead of an element, meaning "this object, wherever it is shown".
- * Its `selected` state then applies to every element the model is attached to (`model.attachedElements`, read
- * at the time of the change), so all representations of one object are selected together.
- *
- * Removing a node also removes every node in the context that is inside it (unless
- * {@link GradumContextManager.removeDescendants} or `remove`'s argument turns that off), so the context doesn't
- * hold an object whose container has just left it.
- *
- * Most applications need only one, reached through {@link GradumContextManager.instance}.
- */
-declare class GradumContextManager {
-    /**
-     * @protected
-     * @static
-     * @description Every manager that has been created, in creation order.
-     */
-    protected static managers: GradumContextManager[];
-    /**
-     * @static
-     * @readonly
-     * @description The default manager. Creates one on first access, so reading this is always safe.
-     */
-    static get instance(): GradumContextManager;
-    /**
-     * @static
-     * @description Every manager currently registered. Reading gives a copy, so mutating the result does
-     * not affect the registry; assign a new array to replace it.
-     */
-    static get allManagers(): GradumContextManager[];
-    static set allManagers(managers: GradumContextManager[]);
-    /**
-     * @protected
-     * @readonly
-     * @description The objects currently in focus.
-     */
-    protected readonly context: Set<object>;
-    /**
-     * @description The default for every function's `updateSelected` argument: whether adding and removing
-     * objects also sets their `gradum(object).selected`. Defaults to `true`.
-     */
-    updateSelected: boolean;
-    /**
-     * @description The default for `remove`'s `removeDescendants` argument: whether removing a node also removes
-     * every object in the context that is inside it. Defaults to `true`.
-     */
-    removeDescendants: boolean;
-    /**
-     * @constructor
-     * @description Create a context manager and register it in {@link GradumContextManager.allManagers}.
-     * The first one created becomes {@link GradumContextManager.instance}.
-     */
-    constructor();
-    /**
-     * @readonly
-     * @description The objects currently in focus, in the order they were added. A copy: mutating it does
-     * not change the context.
-     */
-    get objects(): object[];
-    /**
-     * @readonly
-     * @description How many objects are in focus.
-     */
-    get size(): number;
-    /**
-     * @function has
-     * @description Whether an object is in focus.
-     * @param {object} object - The object to check.
-     * @returns {boolean} `true` if it is in the context.
-     */
-    has(object: object): boolean;
-    /**
-     * @function set
-     * @description Make one object the whole context: every other object is removed, then this one is added.
-     * @param {object} object - The object to focus on.
-     * @param {boolean} [updateSelected=this.updateSelected] - Also deselect the removed objects and select this one.
-     * @returns {this} The manager, for chaining.
-     */
-    set(object: object, updateSelected?: boolean): this;
-    /**
-     * @function add
-     * @description Add an object to the context. Does nothing to the set if it is already there.
-     * @param {object} object - The object to add.
-     * @param {boolean} [updateSelected=this.updateSelected] - Also set `gradum(object).selected` to `true`.
-     * @returns {this} The manager, for chaining.
-     */
-    add(object: object, updateSelected?: boolean): this;
-    /**
-     * @function remove
-     * @description Remove an object from the context and, if asked, every object in the context that is inside
-     * it (when it is a node). Does nothing if it isn't there.
-     * @param {object} object - The object to remove.
-     * @param {boolean} [updateSelected=this.updateSelected] - Also set `gradum(...).selected` to `false` on
-     * each object removed.
-     * @param {boolean} [removeDescendants=this.removeDescendants] - Also remove the objects in the context that
-     * are inside it.
-     * @returns {this} The manager, for chaining.
-     */
-    remove(object: object, updateSelected?: boolean, removeDescendants?: boolean): this;
-    /**
-     * @function clear
-     * @description Remove every object from the context.
-     * @param {boolean} [updateSelected=this.updateSelected] - Also set `gradum(object).selected` to `false` on each.
-     * @returns {this} The manager, for chaining.
-     */
-    clear(updateSelected?: boolean): this;
-    /**
-     * @function apply
-     * @description Run a callback on every object in focus, in the order they were added. Iterates over a copy,
-     * so the callback may change the context.
-     * @param {(object: object, index: number) => void} callback - Called with each object and its index.
-     * @returns {this} The manager, for chaining.
-     */
-    apply(callback: (object: object, index: number) => void): this;
-    /**
-     * @function closest
-     * @description Find the closest ancestor (or self) matching a type, starting from each object in focus in
-     * turn, and return the first match. Same matching as `gradum(el).closest()`.
-     * @param {string | (new (...args: any[]) => Element)} type - Tag name, CSS selector, or element constructor.
-     * @returns {Element | null} The first match, or `null` if no object in focus has one.
-     */
-    closest<Tag extends ValidTag>(type: Tag): ValidElement<Tag> | null;
-    closest<Type extends Element>(type: new (...args: any[]) => Type): Type | null;
-    closest(type: string): Element | null;
-    /**
-     * @function closestAll
-     * @description Find the closest ancestor (or self) matching a type for every object in focus. Objects that
-     * share an ancestor yield it once.
-     * @param {string | (new (...args: any[]) => Element)} type - Tag name, CSS selector, or element constructor.
-     * @returns {Element[]} The distinct matches, in the order of the objects they were found from.
-     */
-    closestAll<Tag extends ValidTag>(type: Tag): ValidElement<Tag>[];
-    closestAll<Type extends Element>(type: new (...args: any[]) => Type): Type[];
-    closestAll(type: string): Element[];
-    /**
-     * @protected
-     * @function delete
-     * @description Remove one object from the set, without touching the objects inside it.
-     * @param {object} object - The object to remove.
-     * @param {boolean} updateSelected - Also set `gradum(object).selected` to `false`.
-     * @returns {boolean} Whether it was in the context.
-     */
-    protected delete(object: object, updateSelected: boolean): boolean;
-    /**
-     * @protected
-     * @function markSelected
-     * @description Set `gradum(...).selected` on an object, and, for a model, on every element attached to it.
-     * When deselecting, an element that is still in the context, directly or through its model, stays selected.
-     * @param {object} object - The object added or removed.
-     * @param {boolean} value - Whether it is now selected.
-     */
-    protected markSelected(object: object, value: boolean): void;
-    /**
-     * @protected
-     * @function isSelectedThroughContext
-     * @description Whether an object is in the context, directly or through the model it is attached to.
-     * @param {object} object - The object.
-     * @returns {boolean} `true` if it should stay selected.
-     */
-    protected isSelectedThroughContext(object: object): boolean;
-    /**
-     * @protected
-     * @function isInside
-     * @description Whether an object is a node strictly inside another, crossing shadow roots on the way up.
-     * @param {object} object - The possible descendant.
-     * @param {Node} ancestor - The possible ancestor.
-     * @returns {boolean} `true` if `ancestor` contains `object` and is not `object` itself.
-     */
-    protected isInside(object: object, ancestor: Node): boolean;
-}
 
 /**
  * @class GradumDragEvent
@@ -12858,7 +12925,7 @@ type FontProperties = {
  */
 declare function loadLocalFont(font: FontProperties): void;
 
-export { $, AccessLevel, ActionMode, Anchor, AnchorPoint, ApplyDefaultsMergeProperties, BasicInputEvents, ClickMode, ClosestOrigin, Color, ContentSwitchMode, DefaultClickEventName, DefaultDragEventName, DefaultEventName, DefaultKeyEventName, DefaultMoveEventName, DefaultWheelEventName, Delegate, Direction, GradumBaseElement, GradumButton, GradumButtonPopup, GradumClickEventName, GradumConstrainer, GradumContentSwitch, GradumContextManager, GradumDragEvent, GradumDragEventName, GradumDrawer, GradumDropdown, GradumElement, GradumEmitter, GradumEvent, GradumEventManager, GradumEventName, GradumGrid, GradumHandler, GradumHeadlessElement, GradumIcon, GradumIconSwitch, GradumIconToggle, GradumInput, GradumInteractor, GradumKeyEvent, GradumKeyEventName, GradumLabelElement, GradumMap, GradumMarkingMenu, GradumModel, GradumMovable, GradumMoveEventName, GradumNestedMap, GradumNodeList, GradumNumericalInput, GradumObserver, GradumOperator, GradumPopup, GradumProxiedElement, GradumQueue, GradumRect, GradumRichElement, GradumSelect, GradumSelectElement, GradumSelectInputEvent, GradumSelectWheel, GradumSelector, GradumTool, GradumView, GradumWeakSet, GradumWheelEvent, GradumWheelEventName, GradumYModel, InOut, InputDevice, Listener, ListenerSet, MathMLNamespace, MathMLTags, NonPassiveEvents, OnOff, Open, Point, PopupFallbackMode, Propagation, Range, RegistryCategory, Reifect, Shown, Side, SideH, SideV, StatefulReifect, SvgNamespace, SvgTags, a, aabbCorners, addInYArray, addInYMap, addRegistryCategory, alphabeticalSorting, areEqual, areSimilar, attachListenersAndBehaviors, auto, behavior, blindElement, blobToUrl, button, cache, callOnce, callOncePerInstance, camelToKebabCase, canvas, checker, clearCache, clearCacheEntry, clearUrlParams, closestPointOnAabb, closestPointOnEdge, closestPointOnSegment, constrainer, createProxy, createYArray, createYDoc, createYMap, css, dataSignal, deepObserveAll, deepObserveAny, define, detachListenersAndBehaviors, disposeEffect, div, drawer, eachEqualToAny, effect, element, equalToAny, expose, fetchSvg, findRegistered, flexCol, flexColCenter, flexRow, flexRowCenter, form, formatHHMMSS, formatMMSS, formatMmSs, g, generateTagFunction, getAllRegistered, getConstructorChain, getDeclaringPrototype, getEventPosition, getFileExtension, getFirstDescriptorInChain, getFirstPrototypeInChainWith, getPrototypeChain, getRegisteredByCategories, getRegisteredElements, getRegisteredEntry, getRegisteredMvc, getSignal, getSuperDescriptor, getSuperMethod, getUrlParam, getVideoDuration, gr, gradum, gradumify, h1, h2, h3, h4, h5, h6, handler, hasPropertyInChain, hasSeparatingAxisForPolygons, hashBySize, hashString, img, initializeEffects, input, interactor, intersectSegments, isNull, isPointInConvexPolygon, isUndefined, isolatedModelSignal, jsonToYjs, kebabToCamelCase, linearInterpolation, link, listener, loadLocalFont, markDirty, markDirtyPath, mod, mutator, nestedModelSignal, observe, operator, p, parse, pointInsideRect, polygonsIntersect, projectPolygonOntoAxis, pushUrlParams, randomFromRange, randomId, randomString, reattachListenersAndBehaviors, removeFromYArray, replaceUrlParams, segmentIntersectsPolygon, setSignal, signal, solver, spacer, span, stringify, style, stylesheet, textToElement, textarea, tool, trackSignal, trim, untrack, urlToBlob, video };
+export { $, AccessLevel, ActionMode, Anchor, AnchorPoint, ApplyDefaultsMergeProperties, BasicInputEvents, ClickMode, ClosestOrigin, Color, ContentSwitchMode, DefaultClickEventName, DefaultDragEventName, DefaultEventName, DefaultKeyEventName, DefaultMoveEventName, DefaultWheelEventName, Delegate, Direction, GradumBaseElement, GradumButton, GradumButtonPopup, GradumClickEventName, GradumConstrainer, GradumContentSwitch, GradumContextManager, GradumDragEvent, GradumDragEventName, GradumDrawer, GradumDropdown, GradumElement, GradumEmitter, GradumEvent, GradumEventManager, GradumEventName, GradumGrid, GradumHandler, GradumHeadlessElement, GradumIcon, GradumIconSwitch, GradumIconToggle, GradumInput, GradumInteractEventName, GradumInteractor, GradumKeyEvent, GradumKeyEventName, GradumLabelElement, GradumMap, GradumMarkingMenu, GradumModel, GradumMovable, GradumMoveEventName, GradumNestedMap, GradumNodeList, GradumNumericalInput, GradumObserver, GradumOperator, GradumPopup, GradumProxiedElement, GradumQueue, GradumRect, GradumRichElement, GradumSelect, GradumSelectElement, GradumSelectInputEvent, GradumSelectWheel, GradumSelector, GradumTool, GradumView, GradumWeakSet, GradumWheelEvent, GradumWheelEventName, GradumYModel, InOut, InputDevice, Listener, ListenerSet, MathMLNamespace, MathMLTags, NonPassiveEvents, OnOff, Open, Point, PopupFallbackMode, Propagation, Range, RegistryCategory, Reifect, Shown, Side, SideH, SideV, StatefulReifect, SvgNamespace, SvgTags, a, aabbCorners, addInYArray, addInYMap, addRegistryCategory, alphabeticalSorting, areEqual, areSimilar, attachListenersAndBehaviors, auto, behavior, blindElement, blobToUrl, button, cache, callOnce, callOncePerInstance, camelToKebabCase, canvas, checker, clearCache, clearCacheEntry, clearUrlParams, closestPointOnAabb, closestPointOnEdge, closestPointOnSegment, constrainer, createProxy, createYArray, createYDoc, createYMap, css, dataSignal, deepObserveAll, deepObserveAny, define, detachListenersAndBehaviors, disposeEffect, div, drawer, eachEqualToAny, effect, element, equalToAny, expose, fetchSvg, findRegistered, flexCol, flexColCenter, flexRow, flexRowCenter, form, formatHHMMSS, formatMMSS, formatMmSs, g, generateTagFunction, getAllRegistered, getConstructorChain, getDeclaringPrototype, getEventPosition, getFileExtension, getFirstDescriptorInChain, getFirstPrototypeInChainWith, getPrototypeChain, getRegisteredByCategories, getRegisteredElements, getRegisteredEntry, getRegisteredMvc, getSignal, getSuperDescriptor, getSuperMethod, getUrlParam, getVideoDuration, gr, gradum, gradumify, h1, h2, h3, h4, h5, h6, handler, hasPropertyInChain, hasSeparatingAxisForPolygons, hashBySize, hashString, img, initializeEffects, input, interactor, intersectSegments, isNull, isPointInConvexPolygon, isUndefined, isolatedModelSignal, jsonToYjs, kebabToCamelCase, linearInterpolation, link, listener, loadLocalFont, markDirty, markDirtyPath, mod, mutator, nestedModelSignal, observe, operator, p, parse, pointInsideRect, polygonsIntersect, projectPolygonOntoAxis, pushUrlParams, randomFromRange, randomId, randomString, reattachListenersAndBehaviors, removeFromYArray, replaceUrlParams, segmentIntersectsPolygon, setSignal, signal, solver, spacer, span, stringify, style, stylesheet, textToElement, textarea, tool, trackSignal, trim, untrack, urlToBlob, video };
 export type { ApplyDefaultsOptions, AutoOptions, BasicPropertyConfig, BlockStoreType, CacheOptions, ChildHandler, CloneElementOptions, ConstrainerAddCallbackProperties, ConstrainerCallbackProperties, ConstrainerChecker, ConstrainerMutator, ConstrainerMutatorProperties, ConstrainerSolver, Coordinate, DefaultEventNameEntry, DefaultEventNameKey, DefineOptions, ElementTagDefinition, ElementTagMap, EnabledGradumEventTypes, FeedforwardProperties, FlatKeyType, FlexRect, FontProperties, Gradum, GradumButtonPopupProperties, GradumConstrainerProperties, GradumContentSwitchProperties, GradumDragEventProperties, GradumDrawerProperties, GradumDropdownProperties, GradumElementDefaultInterface, GradumElementMvcInterface, GradumElementProperties, GradumElementPropertiesMap, GradumElementTagNameMap, GradumElementUiInterface, GradumEventManagerLockStateProperties, GradumEventManagerProperties, GradumEventManagerStateProperties, GradumEventNameEntry, GradumEventNameKey, GradumEventProperties, GradumHeadlessProperties, GradumIconProperties, GradumIconSwitchProperties, GradumIconToggleProperties, GradumInputProperties, GradumInteractorProperties, GradumKeyEventProperties, GradumLabelElementProperties, GradumMarkingMenuProperties, GradumModelProperties, GradumModelProxy, GradumNestedModelOptions, GradumNumericalInputProperties, GradumObserverProperties, GradumOperatorProperties, GradumPopupProperties, GradumProperties, GradumProxiedProperties, GradumRawEventProperties, GradumRectProperties, GradumRichElementProperties, GradumSelectElementProperties, GradumSelectInputEventProperties, GradumSelectProperties, GradumSelectWheelProperties, GradumSelectWheelStylingProperties, GradumToolProperties, GradumViewProperties, GradumWheelEventProperties, GradumifyOptions, HTMLElementMutableFields, HTMLElementNonFunctions, HTMLTag, HitResolver, KeyType, ListenerCallback, ListenerOptions, ListenerProperties, MakeConstrainerOptions, MakeToolOptions, MatchListenerProperties, MathMLTag, MvcBlockKeyType, MvcBlocksType, MvcFlatKeyType, MvcGenerationProperties, MvcProperties, NodeListSlot, NodeListType, PartialRecord, PreventDefaultOptions, PreventDefaultsSetting, PropertyConfig, RegistryEntry, ReifectAppliedOptions, ReifectEnabledObject, ReifectInterpolator, ReifectObjectData, ReifectOnSwitchCallback, SVGTag, SVGTagMap, ScopedKey, SetToolOptions, SignalBox, SignalEntry, StateInterpolator, StateSpecificProperty, StatefulReifectCoreProperties, StatefulReifectProperties, StatelessPropertyConfig, StatelessReifectCoreProperties, StatelessReifectProperties, StylesRoot, StylesType, ToolBehaviorCallback, ToolBehaviorOptions, ValidElement, ValidHTMLElement, ValidMathMLElement, ValidNode, ValidSVGElement, ValidTag, YDocumentProperties };
 
 // Flattened from relative module augmentations
@@ -12963,10 +13030,12 @@ interface GradumSelector {
          * @param {Event} event - The event to pass as parameter to the listeners.
          * @param {ListenerOptions} [options] - Options object that specifies characteristics
          * about the event listeners to fire.
+         * @param {Node} [originalTarget] - The object the action was first performed on, when repeating it on
+         * this element. Handed to tool behaviors as {@link ToolBehaviorOptions}' `originalTarget`.
          * @param {GradumEventManager} [manager] - The associated event manager. Defaults to the first created manager,
          * or a new instantiated one if none already exist.
          */
-        executeAction(type: string, toolName: string, event: Event, options?: ListenerOptions, manager?: GradumEventManager): Propagation;
+        executeAction(type: string, toolName: string, event: Event, options?: ListenerOptions, originalTarget?: Node, manager?: GradumEventManager): Propagation;
         /**
          * @function hasListener
          * @category Events
@@ -13270,10 +13339,12 @@ interface GradumSelector {
          * @param {string} toolName - The name of the tool whose behaviors should run.
          * @param {string} type - The type of the event (e.g., "pointerdown", "click", custom gradum event).
          * @param {Event} event - The triggering event instance.
+         * @param {Node} [originalTarget] - The object the action was first performed on, when repeating it on this
+         * element. Defaults to this element.
          * @param {GradumEventManager} [manager] - The associated event manager (defaults to `GradumEventManager.instance`).
          * @returns {boolean} True if at least one behavior returned `true` (to stop propagation of the event).
          */
-        applyTool(toolName: string, type: string, event: Event, manager?: GradumEventManager): Propagation;
+        applyTool(toolName: string, type: string, event: Event, originalTarget?: Node, manager?: GradumEventManager): Propagation;
         /**
          * @function clearToolBehaviors
          * @category Tools

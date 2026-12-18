@@ -1,6 +1,7 @@
 import {gradum} from "../../gradumFunctions/gradumFunctions";
 import {ValidElement, ValidTag} from "../../types/element.types";
 import {GradumModel} from "../../mvc/model/model";
+import {GradumEventManager} from "../gradumEventManager/gradumEventManager";
 
 /**
  * @class GradumContextManager
@@ -21,7 +22,11 @@ import {GradumModel} from "../../mvc/model/model";
  * {@link GradumContextManager.removeDescendants} or `remove`'s argument turns that off), so the context doesn't
  * hold an object whose container has just left it.
  *
- * Most applications need only one, reached through {@link GradumContextManager.instance}.
+ * A node that leaves the document leaves the context too, unless {@link GradumContextManager.removeOnDetach} is
+ * turned off. Moving a node elsewhere in the document keeps it in focus.
+ *
+ * Each {@link GradumEventManager} has its own, at {@link GradumEventManager.contextManager}. Most applications
+ * need only the default one, reached through {@link GradumContextManager.instance}.
  */
 class GradumContextManager {
     /**
@@ -34,11 +39,11 @@ class GradumContextManager {
     /**
      * @static
      * @readonly
-     * @description The default manager. Creates one on first access, so reading this is always safe.
+     * @description The default manager: the {@link GradumEventManager.contextManager} of
+     * {@link GradumEventManager.instance}. Both are created on first access, so reading this is always safe.
      */
     public static get instance(): GradumContextManager {
-        if (GradumContextManager.managers.length == 0) new GradumContextManager();
-        return GradumContextManager.managers[0];
+        return GradumEventManager.instance.contextManager;
     }
 
     /**
@@ -74,9 +79,20 @@ class GradumContextManager {
     public removeDescendants: boolean = true;
 
     /**
+     * @description Whether a node that leaves the document is also removed from the context, shortly after. A node
+     * added to the context before it enters the document stays until it has entered and left it. Models are not
+     * affected. Defaults to `true`.
+     */
+    public removeOnDetach: boolean = true;
+
+    private readonly detachObserver: MutationObserver = new MutationObserver(() => this.refreshConnected());
+    //The nodes in focus that have been in the document: only those can leave it.
+    private connected: WeakSet<Node> = new WeakSet();
+
+    /**
      * @constructor
      * @description Create a context manager and register it in {@link GradumContextManager.allManagers}.
-     * The first one created becomes {@link GradumContextManager.instance}.
+     * To use it by default, assign it to {@link GradumEventManager.contextManager}.
      */
     public constructor() {
         GradumContextManager.managers.push(this);
@@ -135,6 +151,7 @@ class GradumContextManager {
     public add(object: object, updateSelected: boolean = this.updateSelected): this {
         if (!object) return this;
         this.context.add(object);
+        if (object instanceof Node) this.watch(object);
         if (updateSelected) this.markSelected(object, true);
         return this;
     }
@@ -233,8 +250,40 @@ class GradumContextManager {
      */
     protected delete(object: object, updateSelected: boolean): boolean {
         if (!this.context.delete(object)) return false;
+        if (object instanceof Node) {
+            this.connected.delete(object);
+            if (!this.objects.some(entry => entry instanceof Node)) this.detachObserver.disconnect();
+        }
         if (updateSelected) this.markSelected(object, false);
         return true;
+    }
+
+    /**
+     * @private
+     * @function watch
+     * @description Start noticing when a node leaves the document, including through a shadow root it is in.
+     * @param {Node} node - The node.
+     */
+    private watch(node: Node): void {
+        this.detachObserver.observe(document, {childList: true, subtree: true});
+        if (!node.isConnected) return;
+        this.connected.add(node);
+        for (let root = node.getRootNode(); root instanceof ShadowRoot; root = root.host.getRootNode())
+            this.detachObserver.observe(root, {childList: true, subtree: true});
+    }
+
+    /**
+     * @private
+     * @function refreshConnected
+     * @description Remove the nodes that have left the document. Runs once the changes are over, so a node that
+     * was only moved is already back.
+     */
+    private refreshConnected(): void {
+        for (const object of this.objects) {
+            if (!(object instanceof Node)) continue;
+            if (object.isConnected) this.watch(object);
+            else if (this.removeOnDetach && this.connected.has(object)) this.remove(object);
+        }
     }
 
     /**

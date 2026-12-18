@@ -1,4 +1,4 @@
-import {GradumTool, GradumDragEvent, gradum, Propagation, behavior, Anchor, Point} from "../../../../build/gradum-kit.esm";
+import {GradumTool, GradumDragEvent, gradum, Propagation, behavior, Anchor, Point, ToolBehaviorOptions} from "../../../../build/gradum-kit.esm";
 import {getRect} from "../utils/getRect";
 
 //Rotate tool
@@ -7,13 +7,16 @@ export class RotateTool extends GradumTool {
     public anchor: Anchor | Point = Anchor.Center;
 
     //Equivalent to gradum(tool).addToolBehavior("gradum-drag", "rotate", (e, el) => {...});
-    @behavior() public drag(e: GradumDragEvent, el: Node) {
+    @behavior() public drag(e: GradumDragEvent, el: Node, {originalTarget}: ToolBehaviorOptions) {
         try {
             if (!gradum(el).metadata?.get("modifiable")) return Propagation.propagate;
-            const from = e.position.sub(e.deltaPosition);
+            //Measured around the object the pointer has hold of, so that a whole selection turns by the same angle.
+            const angle = getRect(originalTarget)?.pointAt(this.anchor)
+                .angleBetween(e.position.sub(e.deltaPosition), e.position);
+            if (!angle) return Propagation.stopPropagation;
 
-            if ("rotate" in el && typeof el.rotate === "function") el.rotate(from, e.position, this.anchor);
-            else if ("rotation" in el && typeof el.rotation === "number") this.turn(el, from, e.position);
+            if ("rotate" in el && typeof el.rotate === "function") el.rotate(angle, this.anchor);
+            else if ("rotation" in el && typeof el.rotation === "number") this.turn(el, angle);
             else return Propagation.propagate;
             return Propagation.stopPropagation;
         } catch (e) {return Propagation.stopPropagation}
@@ -24,20 +27,15 @@ export class RotateTool extends GradumTool {
      * here what a target with its own `rotate` does for itself: turn about the anchor, and carry the target
      * round that point when it is not the one the target is positioned from.
      * @param {object} el - The target to turn.
-     * @param {Point} from - Where the sweep started.
-     * @param {Point} to - Where it ended.
+     * @param {number} angle - The angle to turn it by, in radians.
      * @protected
      */
-    protected turn(el: any, from: Point, to: Point) {
-        const rect = getRect(el);
-        if (!rect) return;
-
-        const pivot = rect.pointAt(this.anchor);
-        const swept = pivot.angleBetween(from, to);
-        if (!swept) return;
-        el.rotation += swept;
+    protected turn(el: any, angle: number) {
+        const pivot = getRect(el)?.pointAt(this.anchor);
+        if (!pivot) return;
+        el.rotation += angle;
 
         const position = Point.from(el.position);
-        if (position) el.position = pivot.add(position.sub(pivot).rotate(swept));
+        if (position) el.position = pivot.add(position.sub(pivot).rotate(angle));
     }
 }

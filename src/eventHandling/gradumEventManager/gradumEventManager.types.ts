@@ -1,6 +1,7 @@
 import {Point} from "../../gradumComponents/datatypes/point/point";
 import {GradumHeadlessProperties} from "../../gradumElement/gradumHeadlessElement/gradumHeadlessElement.types";
 import {GradumEventManagerModel} from "./gradumEventManager.model";
+import {GradumContextManager} from "../contextManager/contextManager";
 
 /**
  * @type {GradumEventManagerStateProperties}
@@ -68,6 +69,7 @@ type EnabledGradumEventTypes = {
  * positions. Pass a callback to decide per event.
  * @property {(position: Point) => Point} [scaleEventPosition] - Converts a screen position into document
  * space for every event this manager fires. Set it to make events aware of a panned or zoomed canvas.
+ * @property {GradumContextManager} [contextManager] - The context manager to use. Defaults to a new one.
  */
 type GradumEventManagerProperties<
     ModelType extends GradumEventManagerModel = GradumEventManagerModel
@@ -78,6 +80,8 @@ type GradumEventManagerProperties<
 
     authorizeEventScaling?: boolean | (() => boolean),
     scaleEventPosition?: (position: Point) => Point,
+
+    contextManager?: GradumContextManager,
 }
 
 /**

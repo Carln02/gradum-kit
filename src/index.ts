@@ -244,8 +244,8 @@ import {ElementTagMap,ValidTag,ValidElement,ValidNode,HTMLElementNonFunctions,HT
 export {ElementTagMap,ValidTag,ValidElement,ValidNode,HTMLElementNonFunctions,HTMLElementMutableFields,ElementTagDefinition,GradumElementTagNameMap,GradumElementPropertiesMap,};
 import {Direction, Side, SideV, SideH, InOut, OnOff, Open, Shown, AccessLevel, Range, Anchor} from "./types/enums.types";
 export {Direction, Side, SideV, SideH, InOut, OnOff, Open, Shown, AccessLevel, Range, Anchor};
-import {DefaultKeyEventName,DefaultMoveEventName,DefaultWheelEventName,DefaultClickEventName,DefaultDragEventName,GradumKeyEventName,GradumClickEventName,GradumMoveEventName,GradumDragEventName,GradumWheelEventName,DefaultEventName,DefaultEventNameEntry,GradumEventName,GradumEventNameEntry,DefaultEventNameKey,GradumEventNameKey} from "./types/eventNaming.types";
-export {DefaultKeyEventName,DefaultMoveEventName,DefaultWheelEventName,DefaultClickEventName,DefaultDragEventName,GradumKeyEventName,GradumClickEventName,GradumMoveEventName,GradumDragEventName,GradumWheelEventName,DefaultEventName,DefaultEventNameEntry,GradumEventName,GradumEventNameEntry,DefaultEventNameKey,GradumEventNameKey};
+import {DefaultKeyEventName,DefaultMoveEventName,DefaultWheelEventName,DefaultClickEventName,DefaultDragEventName,GradumKeyEventName,GradumClickEventName,GradumMoveEventName,GradumDragEventName,GradumWheelEventName,GradumInteractEventName,DefaultEventName,DefaultEventNameEntry,GradumEventName,GradumEventNameEntry,DefaultEventNameKey,GradumEventNameKey} from "./types/eventNaming.types";
+export {DefaultKeyEventName,DefaultMoveEventName,DefaultWheelEventName,DefaultClickEventName,DefaultDragEventName,GradumKeyEventName,GradumClickEventName,GradumMoveEventName,GradumDragEventName,GradumWheelEventName,GradumInteractEventName,DefaultEventName,DefaultEventNameEntry,GradumEventName,GradumEventNameEntry,DefaultEventNameKey,GradumEventNameKey};
 import {HTMLTag, ValidHTMLElement} from "./types/htmlElement.types";
 export {HTMLTag, ValidHTMLElement};
 import {MathMLTag, ValidMathMLElement, MathMLNamespace, MathMLTags} from "./types/mathMlElement.types";

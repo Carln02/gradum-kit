@@ -37,6 +37,12 @@ class GradumEvent extends Event {
     public readonly eventName: GradumEventNameEntry;
 
     /**
+     * @description The name of the input event behind this one. On an interact event, it names the event it
+     * accompanies, such as `gradum-drag`. On any other event, it equals {@link GradumEvent.eventName}.
+     */
+    public readonly inputEventName: GradumEventNameEntry;
+
+    /**
      * @description The pointer button or input mode this event belongs to.
      */
     public readonly clickMode: ClickMode;
@@ -116,6 +122,7 @@ class GradumEvent extends Event {
         this.keys = [...(properties.keys ?? GradumEventManager.instance.currentKeys)];
 
         this.eventName = properties.eventName;
+        this.inputEventName = properties.inputEventName ?? properties.eventName;
         this.position = properties.position;
         this.toolName = properties.toolName;
     }

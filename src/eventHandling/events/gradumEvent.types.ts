@@ -34,6 +34,8 @@ enum ClosestOrigin {
  * `InputDevice.unknown`.
  * @property {string[]} [keys] - Keys held when the event fired. Defaults to the manager's current keys.
  * @property {GradumEventNameEntry} [eventName] - The name the event is dispatched under.
+ * @property {GradumEventNameEntry} [inputEventName] - The name of the input event behind this one. Defaults to
+ * `eventName`.
  * @property {GradumEventManager} [eventManager] - The manager firing the event. Defaults to
  * {@link GradumEventManager.instance}.
  * @property {string} [toolName] - The tool the event is attributed to, if any.
@@ -49,6 +51,7 @@ type GradumRawEventProperties = {
     inputDevice?: InputDevice,
     keys?: string[],
     eventName?: GradumEventNameEntry,
+    inputEventName?: GradumEventNameEntry,
     eventManager?: GradumEventManager,
     toolName?: string,
     authorizeScaling?: boolean | (() => boolean),

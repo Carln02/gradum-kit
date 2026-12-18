@@ -154,8 +154,21 @@ const DefaultWheelEventName = {
  * @group Event Handling
  * @category Event Names
  *
+ * @description The name of the event {@link GradumEventManager} dispatches for any user input. It accompanies
+ * every click, key, move, drag, and wheel event, so one listener hears all of them. Read
+ * {@link GradumEvent.inputEventName} to know which one it came with.
+ * @property {string} interact - Fired right before each of the manager's other events.
+ */
+const GradumInteractEventName = {
+    interact: "gradum-interact"
+} as const;
+
+/**
+ * @group Event Handling
+ * @category Event Names
+ *
  * @description Every event name {@link GradumEventManager} can dispatch, combining the key, click, move,
- * drag, and wheel families with the select-input event.
+ * drag, and wheel families with the interact and select-input events.
  * @property {string} selectInput - Fired when a selection component's value changes.
  */
 const GradumEventName = {
@@ -164,6 +177,7 @@ const GradumEventName = {
     ...GradumMoveEventName,
     ...GradumDragEventName,
     ...GradumWheelEventName,
+    ...GradumInteractEventName,
 
     selectInput: "gradum-select-input",
 } as const;
@@ -181,6 +195,7 @@ const DefaultEventName = {
     ...DefaultMoveEventName,
     ...DefaultDragEventName,
     ...DefaultWheelEventName,
+    ...GradumInteractEventName,
     wheel: "wheel",
     scroll: "scroll",
 
@@ -239,6 +254,7 @@ export {
     GradumMoveEventName,
     GradumDragEventName,
     GradumWheelEventName,
+    GradumInteractEventName,
     DefaultEventName,
     DefaultEventNameEntry,
     GradumEventName,

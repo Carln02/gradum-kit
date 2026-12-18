@@ -11313,8 +11313,20 @@
      * @group Event Handling
      * @category Event Names
      *
+     * @description The name of the event {@link GradumEventManager} dispatches for any user input. It accompanies
+     * every click, key, move, drag, and wheel event, so one listener hears all of them. Read
+     * {@link GradumEvent.inputEventName} to know which one it came with.
+     * @property {string} interact - Fired right before each of the manager's other events.
+     */
+    const GradumInteractEventName = {
+        interact: "gradum-interact"
+    };
+    /**
+     * @group Event Handling
+     * @category Event Names
+     *
      * @description Every event name {@link GradumEventManager} can dispatch, combining the key, click, move,
-     * drag, and wheel families with the select-input event.
+     * drag, and wheel families with the interact and select-input events.
      * @property {string} selectInput - Fired when a selection component's value changes.
      */
     const GradumEventName = {
@@ -11322,7 +11334,8 @@
         ...GradumKeyEventName,
         ...GradumMoveEventName,
         ...GradumDragEventName,
-        ...GradumWheelEventName};
+        ...GradumWheelEventName,
+        ...GradumInteractEventName};
     /**
      * @group Event Handling
      * @category Event Names
@@ -11336,6 +11349,7 @@
         ...DefaultMoveEventName,
         ...DefaultDragEventName,
         ...DefaultWheelEventName,
+        ...GradumInteractEventName,
         wheel: "wheel",
         scroll: "scroll",
         input: "input",
@@ -16239,6 +16253,11 @@
              */
             eventName;
             /**
+             * @description The name of the input event behind this one. On an interact event, it names the event it
+             * accompanies, such as `gradum-drag`. On any other event, it equals {@link GradumEvent.eventName}.
+             */
+            inputEventName;
+            /**
              * @description The pointer button or input mode this event belongs to.
              */
             clickMode;
@@ -16305,6 +16324,7 @@
                 //it fired — which anything reading it after the fact would get wrong.
                 this.keys = [...(properties.keys ?? GradumEventManager.instance.currentKeys)];
                 this.eventName = properties.eventName;
+                this.inputEventName = properties.inputEventName ?? properties.eventName;
                 this.position = properties.position;
                 this.toolName = properties.toolName;
             }
@@ -17644,6 +17664,9 @@
      * tool `@behavior` methods. Each pass stops early when a handler returns anything other than
      * `Propagation.propagate`.
      *
+     * Each event is preceded by an interact event carrying the same data. The two travel separately, so stopping
+     * one does not stop the other.
+     *
      * Dispatch hands the event back, so whoever fired it can read what handlers did with it — `defaultPrevented`
      * above all, which the operators that synthesize from native input carry back to the native event.
      *
@@ -17686,7 +17709,14 @@
             //Handed back so the caller can read the outcome — above all whether a handler called
             //`preventDefault()`, which is only a decision until it is carried to the native event.
             const event = new eventType(properties);
+            //Fired first, so that it still goes out when a handler of the event itself removes the target, and so
+            //that the constrainers solved for that event cover whatever an interact handler changed.
+            const interaction = new eventType({ ...properties,
+                eventName: GradumInteractEventName.interact, inputEventName: properties.eventName });
+            target.dispatchEvent(interaction);
             target.dispatchEvent(event);
+            if (interaction.defaultPrevented)
+                event.preventDefault();
             return event;
         };
         /**
@@ -17714,7 +17744,7 @@
             //resolver at the current pointer would hand the drag to whatever is underneath now. Move events are
             //deliberately excluded: hovering wants what is under the cursor, not what was grabbed.
             const sticky = event instanceof GradumDragEvent
-                && event.eventName !== GradumMoveEventName.move
+                && event.inputEventName !== GradumMoveEventName.move
                 && this.model.lastOriginHits?.size > 0;
             for (let i = 0; i < path.length; i++) {
                 const entry = path[i];
@@ -17749,14 +17779,14 @@
             // includes non-topmost components at the current cursor (e.g. Playback behind
             // ClipRenderer). Use the full z-stack at the cursor instead, dispatching topmost-first
             // and stopping at the first handler that returns non-propagate.
-            if (type === GradumMoveEventName.move && e instanceof GradumDragEvent && e.position) {
+            if (e instanceof GradumDragEvent && e.inputEventName === GradumMoveEventName.move && e.position) {
                 const { x, y } = e.position;
                 const stack = this.expandPath(document.elementsFromPoint?.(x, y) ?? [], e);
                 this.recordHits(e, stack);
                 for (const el of stack.path) {
                     if (!this.isDispatchable(el, stack))
                         continue;
-                    const propagate = gradum(el).executeAction(type, toolName, e, undefined, this.element);
+                    const propagate = gradum(el).executeAction(type, toolName, e, undefined, undefined, this.element);
                     if (propagate !== Propagation.propagate)
                         break;
                 }
@@ -17771,7 +17801,7 @@
             for (let i = path.length - 1; i >= 0; i--) {
                 if (!this.isDispatchable(path[i], expanded))
                     continue;
-                const propagate = gradum(path[i]).executeAction(type, toolName, e, { capture: true }, this.element);
+                const propagate = gradum(path[i]).executeAction(type, toolName, e, { capture: true }, undefined, this.element);
                 if (propagate !== Propagation.propagate) {
                     e.stopPropagation();
                     return;
@@ -17781,7 +17811,7 @@
             for (let i = 0; i < path.length; i++) {
                 if (!this.isDispatchable(path[i], expanded))
                     continue;
-                const propagate = gradum(path[i]).executeAction(type, toolName, e, undefined, this.element);
+                const propagate = gradum(path[i]).executeAction(type, toolName, e, undefined, undefined, this.element);
                 if (propagate !== Propagation.propagate) {
                     e.stopPropagation();
                     break;
@@ -18105,7 +18135,8 @@
      * @param {any} host - The object to define the property on.
      * @param {string} key - The property key to forward.
      * @param {string} rootKey - Dot path to the inner instance to forward to, e.g. `"view.scrubber"`.
-     * @param {boolean} exposeSetter - Whether writes are forwarded. When `false` the property is read-only.
+     * @param {boolean} exposeSetter - Whether writes are forwarded. When `false` the property is read-only, and
+     * assigning to it logs a warning.
      */
     function applyExpose(host, key, rootKey, exposeSetter) {
         const nestedRoots = rootKey.split(".").filter(Boolean);
@@ -18115,11 +18146,15 @@
             configurable: true,
             enumerable: descriptor?.enumerable ?? true,
             get() { return getLowestRoot(this)?.[key]; },
-            set(value) { if (exposeSetter) {
+            set(value) {
+                if (!exposeSetter) {
+                    console.warn(`"${key}" is exposed read-only from "${rootKey}", so the value assigned to it was ignored.`);
+                    return;
+                }
                 const r = getLowestRoot(this);
                 if (r)
                     r[key] = value;
-            } },
+            },
         });
     }
     /**
@@ -18206,8 +18241,310 @@
     })();
     addRegistryCategory(GradumBaseElement);
 
+    /**
+     * @class GradumContextManager
+     * @group Event Handling
+     * @category GradumContextManager
+     *
+     * @description The objects the user is currently focused on — a selection, made into an object. Tools,
+     * operators and shortcuts can read it to know what to act on, and change it to move the focus.
+     *
+     * Every change takes an optional `updateSelected` flag, defaulting to {@link GradumContextManager.updateSelected}.
+     * When set, `gradum(object).selected` follows membership: `true` for objects added, `false` for objects removed.
+     *
+     * The context can hold a {@link GradumModel} instead of an element, meaning "this object, wherever it is shown".
+     * Its `selected` state then applies to every element the model is attached to (`model.attachedElements`, read
+     * at the time of the change), so all representations of one object are selected together.
+     *
+     * Removing a node also removes every node in the context that is inside it (unless
+     * {@link GradumContextManager.removeDescendants} or `remove`'s argument turns that off), so the context doesn't
+     * hold an object whose container has just left it.
+     *
+     * A node that leaves the document leaves the context too, unless {@link GradumContextManager.removeOnDetach} is
+     * turned off. Moving a node elsewhere in the document keeps it in focus.
+     *
+     * Each {@link GradumEventManager} has its own, at {@link GradumEventManager.contextManager}. Most applications
+     * need only the default one, reached through {@link GradumContextManager.instance}.
+     */
+    class GradumContextManager {
+        /**
+         * @protected
+         * @static
+         * @description Every manager that has been created, in creation order.
+         */
+        static managers = [];
+        /**
+         * @static
+         * @readonly
+         * @description The default manager: the {@link GradumEventManager.contextManager} of
+         * {@link GradumEventManager.instance}. Both are created on first access, so reading this is always safe.
+         */
+        static get instance() {
+            return GradumEventManager.instance.contextManager;
+        }
+        /**
+         * @static
+         * @description Every manager currently registered. Reading gives a copy, so mutating the result does
+         * not affect the registry; assign a new array to replace it.
+         */
+        static get allManagers() {
+            return [...this.managers];
+        }
+        static set allManagers(managers) {
+            this.managers = managers;
+        }
+        /**
+         * @protected
+         * @readonly
+         * @description The objects currently in focus.
+         */
+        context = new Set();
+        /**
+         * @description The default for every function's `updateSelected` argument: whether adding and removing
+         * objects also sets their `gradum(object).selected`. Defaults to `true`.
+         */
+        updateSelected = true;
+        /**
+         * @description The default for `remove`'s `removeDescendants` argument: whether removing a node also removes
+         * every object in the context that is inside it. Defaults to `true`.
+         */
+        removeDescendants = true;
+        /**
+         * @description Whether a node that leaves the document is also removed from the context, shortly after. A node
+         * added to the context before it enters the document stays until it has entered and left it. Models are not
+         * affected. Defaults to `true`.
+         */
+        removeOnDetach = true;
+        detachObserver = new MutationObserver(() => this.refreshConnected());
+        //The nodes in focus that have been in the document: only those can leave it.
+        connected = new WeakSet();
+        /**
+         * @constructor
+         * @description Create a context manager and register it in {@link GradumContextManager.allManagers}.
+         * To use it by default, assign it to {@link GradumEventManager.contextManager}.
+         */
+        constructor() {
+            GradumContextManager.managers.push(this);
+        }
+        /**
+         * @readonly
+         * @description The objects currently in focus, in the order they were added. A copy: mutating it does
+         * not change the context.
+         */
+        get objects() {
+            return Array.from(this.context);
+        }
+        /**
+         * @readonly
+         * @description How many objects are in focus.
+         */
+        get size() {
+            return this.context.size;
+        }
+        /**
+         * @function has
+         * @description Whether an object is in focus.
+         * @param {object} object - The object to check.
+         * @returns {boolean} `true` if it is in the context.
+         */
+        has(object) {
+            return this.context.has(object);
+        }
+        /**
+         * @function set
+         * @description Make one object the whole context: every other object is removed, then this one is added.
+         * @param {object} object - The object to focus on.
+         * @param {boolean} [updateSelected=this.updateSelected] - Also deselect the removed objects and select this one.
+         * @returns {this} The manager, for chaining.
+         */
+        set(object, updateSelected = this.updateSelected) {
+            //Every other object goes anyway, so there is nothing to cascade, and the one kept is never caught
+            //up in its ancestor's removal (which would deselect it only to select it again).
+            for (const entry of this.objects) {
+                if (entry !== object)
+                    this.delete(entry, updateSelected);
+            }
+            return this.add(object, updateSelected);
+        }
+        /**
+         * @function add
+         * @description Add an object to the context. Does nothing to the set if it is already there.
+         * @param {object} object - The object to add.
+         * @param {boolean} [updateSelected=this.updateSelected] - Also set `gradum(object).selected` to `true`.
+         * @returns {this} The manager, for chaining.
+         */
+        add(object, updateSelected = this.updateSelected) {
+            if (!object)
+                return this;
+            this.context.add(object);
+            if (object instanceof Node)
+                this.watch(object);
+            if (updateSelected)
+                this.markSelected(object, true);
+            return this;
+        }
+        /**
+         * @function remove
+         * @description Remove an object from the context and, if asked, every object in the context that is inside
+         * it (when it is a node). Does nothing if it isn't there.
+         * @param {object} object - The object to remove.
+         * @param {boolean} [updateSelected=this.updateSelected] - Also set `gradum(...).selected` to `false` on
+         * each object removed.
+         * @param {boolean} [removeDescendants=this.removeDescendants] - Also remove the objects in the context that
+         * are inside it.
+         * @returns {this} The manager, for chaining.
+         */
+        remove(object, updateSelected = this.updateSelected, removeDescendants = this.removeDescendants) {
+            if (!this.delete(object, updateSelected))
+                return this;
+            if (!removeDescendants || !(object instanceof Node))
+                return this;
+            for (const entry of this.objects) {
+                if (this.isInside(entry, object))
+                    this.delete(entry, updateSelected);
+            }
+            return this;
+        }
+        /**
+         * @function clear
+         * @description Remove every object from the context.
+         * @param {boolean} [updateSelected=this.updateSelected] - Also set `gradum(object).selected` to `false` on each.
+         * @returns {this} The manager, for chaining.
+         */
+        clear(updateSelected = this.updateSelected) {
+            for (const object of this.objects)
+                this.delete(object, updateSelected);
+            return this;
+        }
+        /**
+         * @function apply
+         * @description Run a callback on every object in focus, in the order they were added. Iterates over a copy,
+         * so the callback may change the context.
+         * @param {(object: object, index: number) => void} callback - Called with each object and its index.
+         * @returns {this} The manager, for chaining.
+         */
+        apply(callback) {
+            this.objects.forEach((object, index) => callback(object, index));
+            return this;
+        }
+        closest(type) {
+            for (const object of this.objects) {
+                const match = gradum(object).closest(type);
+                if (match)
+                    return match;
+            }
+            return null;
+        }
+        closestAll(type) {
+            const matches = new Set();
+            for (const object of this.objects) {
+                const match = gradum(object).closest(type);
+                if (match)
+                    matches.add(match);
+            }
+            return Array.from(matches);
+        }
+        /**
+         * @protected
+         * @function delete
+         * @description Remove one object from the set, without touching the objects inside it.
+         * @param {object} object - The object to remove.
+         * @param {boolean} updateSelected - Also set `gradum(object).selected` to `false`.
+         * @returns {boolean} Whether it was in the context.
+         */
+        delete(object, updateSelected) {
+            if (!this.context.delete(object))
+                return false;
+            if (object instanceof Node) {
+                this.connected.delete(object);
+                if (!this.objects.some(entry => entry instanceof Node))
+                    this.detachObserver.disconnect();
+            }
+            if (updateSelected)
+                this.markSelected(object, false);
+            return true;
+        }
+        /**
+         * @private
+         * @function watch
+         * @description Start noticing when a node leaves the document, including through a shadow root it is in.
+         * @param {Node} node - The node.
+         */
+        watch(node) {
+            this.detachObserver.observe(document, { childList: true, subtree: true });
+            if (!node.isConnected)
+                return;
+            this.connected.add(node);
+            for (let root = node.getRootNode(); root instanceof ShadowRoot; root = root.host.getRootNode())
+                this.detachObserver.observe(root, { childList: true, subtree: true });
+        }
+        /**
+         * @private
+         * @function refreshConnected
+         * @description Remove the nodes that have left the document. Runs once the changes are over, so a node that
+         * was only moved is already back.
+         */
+        refreshConnected() {
+            for (const object of this.objects) {
+                if (!(object instanceof Node))
+                    continue;
+                if (object.isConnected)
+                    this.watch(object);
+                else if (this.removeOnDetach && this.connected.has(object))
+                    this.remove(object);
+            }
+        }
+        /**
+         * @protected
+         * @function markSelected
+         * @description Set `gradum(...).selected` on an object, and, for a model, on every element attached to it.
+         * When deselecting, an element that is still in the context, directly or through its model, stays selected.
+         * @param {object} object - The object added or removed.
+         * @param {boolean} value - Whether it is now selected.
+         */
+        markSelected(object, value) {
+            gradum(object).selected = value || this.isSelectedThroughContext(object);
+            if (!(object instanceof GradumModel))
+                return;
+            for (const element of object.attachedElements) {
+                gradum(element).selected = value || this.isSelectedThroughContext(element);
+            }
+        }
+        /**
+         * @protected
+         * @function isSelectedThroughContext
+         * @description Whether an object is in the context, directly or through the model it is attached to.
+         * @param {object} object - The object.
+         * @returns {boolean} `true` if it should stay selected.
+         */
+        isSelectedThroughContext(object) {
+            if (this.context.has(object))
+                return true;
+            const model = gradum(object).model;
+            return !!model && this.context.has(model);
+        }
+        /**
+         * @protected
+         * @function isInside
+         * @description Whether an object is a node strictly inside another, crossing shadow roots on the way up.
+         * @param {object} object - The possible descendant.
+         * @param {Node} ancestor - The possible ancestor.
+         * @returns {boolean} `true` if `ancestor` contains `object` and is not `object` itself.
+         */
+        isInside(object, ancestor) {
+            if (!(object instanceof Node) || object === ancestor)
+                return false;
+            let node = object;
+            while (node) {
+                node = node.parentNode ?? (node instanceof ShadowRoot ? node.host : null);
+                if (node === ancestor)
+                    return true;
+            }
+            return false;
+        }
+    }
+
     //TODO Create merged events maybe --> fire event x when "mousedown" | "touchstart" | "mousemove" etc.
-    //ToDO Create "interaction" event --> when element interacted with
     /**
      * @class GradumEventManager
      * @group Event Handling
@@ -18219,7 +18556,8 @@
      * richer events — {@link GradumEvent}, {@link GradumDragEvent}, {@link GradumKeyEvent}, and
      * {@link GradumWheelEvent} — so a click, a long press, and a drag arrive as distinct, named events
      * rather than something each component has to derive itself. It also owns the current tool per
-     * {@link ClickMode}, and can map screen coordinates into document space for every event it fires.
+     * {@link ClickMode}, and can map screen coordinates into document space for every event it fires. Every input
+     * event comes with an interact event, for listeners that care about any input at all.
      *
      * Most applications need only one, reached through {@link GradumEventManager.instance}.
      */
@@ -18423,6 +18761,17 @@
              * Defaults to `500`.
              */
             longPressDuration = (__runInitializers(this, _moveThreshold_extraInitializers), __runInitializers(this, _longPressDuration_initializers, void 0));
+            _contextManager = __runInitializers(this, _longPressDuration_extraInitializers);
+            /**
+             * @description The context manager holding the objects in focus for this event manager. Each event manager
+             * creates its own. Assign another one to replace it, or to share one between event managers.
+             */
+            get contextManager() {
+                return this._contextManager ??= new GradumContextManager();
+            }
+            set contextManager(value) {
+                this._contextManager = value;
+            }
             /**
              * @constructor
              * @description Create an event manager and register it in {@link GradumEventManager.allManagers}.
@@ -18430,7 +18779,6 @@
              */
             constructor() {
                 super();
-                __runInitializers(this, _longPressDuration_extraInitializers);
                 GradumEventManager.managers.push(this);
             }
             /**
@@ -18440,6 +18788,8 @@
              */
             initialize() {
                 super.initialize();
+                //Creates the context manager, unless one was given.
+                this.contextManager;
                 this.unlock();
                 document.addEventListener("pointerdown", this.pointerOperator.pointerDown, { passive: false });
                 document.addEventListener("pointermove", this.pointerOperator.pointerMove, { passive: false });
@@ -18860,6 +19210,7 @@
                 this.touchEventsEnabled = false;
                 this.dragEventsEnabled = false;
                 this.clickEventsEnabled = false;
+                this.dispatchOperator.removeCustomDispatcher(GradumInteractEventName.interact);
                 this.onToolChange.clear();
                 return this;
             }
@@ -20878,18 +21229,24 @@
          * @param {Event} event - The event to pass as parameter to the listeners.
          * @param {ListenerOptions} [options] - Options object that specifies characteristics about the event
          * listeners to fire.
+         * @param {Node} [originalTarget] - The object the action was first performed on, when repeating it on this
+         * element.
          * @param {GradumEventManager} [manager] - The associated event manager. Defaults to the first created
          * manager, or a new instantiated one if none already exist.
          * @returns {Propagation} Whether the caller should keep walking the event path, stop the current loop,
          * or stop both loops.
          */
-        GradumSelector.prototype.executeAction = function _executeAction(type, toolName, event, options, manager = GradumEventManager.instance) {
+        GradumSelector.prototype.executeAction = function _executeAction(type, toolName, event, options, originalTarget, manager = GradumEventManager.instance) {
             if (!type)
                 return Propagation.propagate;
             if (!options)
                 options = {};
             gradum(options).applyDefaults({ checkConstrainers: true, solveConstrainers: true });
             const activeTool = toolName ?? manager.getCurrentToolName();
+            //An interact event accompanies another input event. Checkers are told which, and solving is left to that
+            //event, which follows right after: solving for both would apply its effects twice.
+            const isInteraction = type === GradumInteractEventName.interact;
+            const inputType = isInteraction && event instanceof GradumEvent ? event.inputEventName : type;
             const checkedConstrainersFor = new Set();
             const checkedObjectsToolMap = new Map();
             const firedListeners = new Set();
@@ -20930,7 +21287,7 @@
                         const check = this.checkConstrainersForEvent({
                             event, manager,
                             toolName: tool,
-                            eventType: type,
+                            eventType: inputType,
                             eventTarget: target,
                             eventOptions: options,
                         });
@@ -20981,7 +21338,7 @@
                     return;
                 if (propagation === Propagation.stopImmediatePropagation)
                     return;
-                propagation = gradum(target).applyTool(tool, type, event, manager);
+                propagation = gradum(target).applyTool(tool, type, event, originalTarget, manager);
             };
             const main = () => {
                 //Which element carries the tool in play. A tool the user is holding was picked up on one
@@ -21030,7 +21387,7 @@
                 runListeners(this, undefined);
             };
             main();
-            if (options.solveConstrainers)
+            if (options.solveConstrainers && !isInteraction)
                 checkedConstrainersFor.forEach(entry => gradum(this).solveConstrainersForEvent({
                     event,
                     toolName: checkedObjectsToolMap.get(entry),
@@ -21702,12 +22059,13 @@
          * Apply tool
          *
          */
-        GradumSelector.prototype.applyTool = function _applyTool(toolName, type, event, manager = GradumEventManager.instance) {
+        GradumSelector.prototype.applyTool = function _applyTool(toolName, type, event, originalTarget = this.element, manager = GradumEventManager.instance) {
             let propagation = Propagation.propagate;
             const behaviors = utils$3.getToolBehaviors(toolName, type, manager);
             const options = {};
             options.embeddedTarget = utils$3.getEmbeddedToolTarget(this.element, manager);
             options.isEmbedded = !!options.embeddedTarget;
+            options.originalTarget = originalTarget;
             for (const behavior of behaviors) {
                 propagation = utils$3.processPropagation(behavior.executeOn(event, this.element, options), propagation, Propagation.propagate);
                 if (propagation === Propagation.stopImmediatePropagation)
@@ -31596,15 +31954,19 @@
             toolName = (__runInitializers$1(this, _instanceExtraInitializers), "rotate"); //Define the tool name
             anchor = Anchor.Center;
             //Equivalent to gradum(tool).addToolBehavior("gradum-drag", "rotate", (e, el) => {...});
-            drag(e, el) {
+            drag(e, el, { originalTarget }) {
                 try {
                     if (!gradum(el).metadata?.get("modifiable"))
                         return Propagation.propagate;
-                    const from = e.position.sub(e.deltaPosition);
+                    //Measured around the object the pointer has hold of, so that a whole selection turns by the same angle.
+                    const angle = getRect(originalTarget)?.pointAt(this.anchor)
+                        .angleBetween(e.position.sub(e.deltaPosition), e.position);
+                    if (!angle)
+                        return Propagation.stopPropagation;
                     if ("rotate" in el && typeof el.rotate === "function")
-                        el.rotate(from, e.position, this.anchor);
+                        el.rotate(angle, this.anchor);
                     else if ("rotation" in el && typeof el.rotation === "number")
-                        this.turn(el, from, e.position);
+                        this.turn(el, angle);
                     else
                         return Propagation.propagate;
                     return Propagation.stopPropagation;
@@ -31618,22 +31980,17 @@
              * here what a target with its own `rotate` does for itself: turn about the anchor, and carry the target
              * round that point when it is not the one the target is positioned from.
              * @param {object} el - The target to turn.
-             * @param {Point} from - Where the sweep started.
-             * @param {Point} to - Where it ended.
+             * @param {number} angle - The angle to turn it by, in radians.
              * @protected
              */
-            turn(el, from, to) {
-                const rect = getRect(el);
-                if (!rect)
+            turn(el, angle) {
+                const pivot = getRect(el)?.pointAt(this.anchor);
+                if (!pivot)
                     return;
-                const pivot = rect.pointAt(this.anchor);
-                const swept = pivot.angleBetween(from, to);
-                if (!swept)
-                    return;
-                el.rotation += swept;
+                el.rotation += angle;
                 const position = Point.from(el.position);
                 if (position)
-                    el.position = pivot.add(position.sub(pivot).rotate(swept));
+                    el.position = pivot.add(position.sub(pivot).rotate(angle));
             }
         };
     })();
@@ -31685,7 +32042,7 @@
     })();
     define(RotateHandle, "demo-rotate-handle");
 
-    var css_248z$5 = "demo-selection-box{border:1px dashed #3b82f6;box-sizing:border-box;display:none;left:0;pointer-events:none;position:absolute;top:0;z-index:10}demo-selection-box.selecting{display:block}demo-rotate-handle{box-sizing:border-box;cursor:grab;height:24px;pointer-events:auto;position:absolute;width:24px}demo-rotate-handle:active{cursor:grabbing}demo-resize-handle{background-color:#fff;border:1px solid #3b82f6;border-radius:2px;box-sizing:border-box;cursor:pointer;height:10px;margin:-5px;pointer-events:auto;position:absolute;width:10px}";
+    var css_248z$5 = "demo-selection-box{border:1px dashed #3b82f6;box-sizing:border-box;display:none;left:0;pointer-events:none;position:absolute;top:0;z-index:10}body:not(.selecting) :is(demo-rotate-handle,demo-resize-handle){display:none}demo-rotate-handle{box-sizing:border-box;cursor:grab;height:24px;pointer-events:auto;position:absolute;width:24px}demo-rotate-handle:active{cursor:grabbing}demo-resize-handle{background-color:#fff;border:1px solid #3b82f6;border-radius:2px;box-sizing:border-box;cursor:pointer;height:10px;margin:-5px;pointer-events:auto;position:absolute;width:10px}";
     styleInject(css_248z$5);
 
     //Module-level rather than a static: a private static makes TypeScript reduce `Gradum<this>` to `never`.
@@ -31760,36 +32117,54 @@
         let _classSuper = GradumTool;
         let _instanceExtraInitializers = [];
         let _clickStart_decorators;
+        let _click_decorators;
         let _drag_decorators;
         return class SelectTool extends _classSuper {
             static {
                 const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
                 _clickStart_decorators = [behavior()];
+                _click_decorators = [behavior()];
                 _drag_decorators = [behavior()];
                 __esDecorate$1(this, null, _clickStart_decorators, { kind: "method", name: "clickStart", static: false, private: false, access: { has: obj => "clickStart" in obj, get: obj => obj.clickStart }, metadata: _metadata }, null, _instanceExtraInitializers);
+                __esDecorate$1(this, null, _click_decorators, { kind: "method", name: "click", static: false, private: false, access: { has: obj => "click" in obj, get: obj => obj.click }, metadata: _metadata }, null, _instanceExtraInitializers);
                 __esDecorate$1(this, null, _drag_decorators, { kind: "method", name: "drag", static: false, private: false, access: { has: obj => "drag" in obj, get: obj => obj.drag }, metadata: _metadata }, null, _instanceExtraInitializers);
                 if (_metadata) Object.defineProperty(this, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
             }
             toolName = (__runInitializers$1(this, _instanceExtraInitializers), "select"); //Define the tool name
-            selectionBox;
-            onDeactivate() {
-                this.selectionBox?.clear();
-            }
-            //Clicking a modifiable element selects it, which puts a border and four resize grips over it. Clicking
-            //anything else clears the selection.
+            activeClasses = "selecting"; //Marks the page while this tool is out, which is when the handles show
+            //Pressing an object selects it, or toggles it with shift held. Pressing one that is already selected leaves
+            //the others selected, so that they can be dragged together. Pressing the background clears the selection.
             clickStart(e, el) {
-                if (this.selectionBox?.contains(e.target))
+                if (this.isOnSelectionBox(e))
                     return Propagation.propagate;
-                if (gradum(el).metadata?.get("selectionBox") === false)
-                    return Propagation.propagate;
-                if (gradum(el).metadata?.get("modifiable")) {
-                    if (!this.selectionBox)
-                        this.selectionBox = SelectionBox.create({ parent: document.body });
-                    this.selectionBox.target = el;
+                const context = this.manager.contextManager;
+                const shift = e.keys.includes("Shift");
+                if (this.isSelectable(el)) {
+                    if (!shift)
+                        context.has(el) || context.set(el);
+                    else if (context.has(el))
+                        context.remove(el);
+                    else
+                        context.add(el);
                     return Propagation.stopPropagation;
                 }
-                if (el === document.body)
-                    this.selectionBox?.clear();
+                //The canvas rather than the page, so that picking a tool in the toolbar leaves the selection alone.
+                if (gradum(el).metadata?.get("substrate") && !shift)
+                    context.clear();
+            }
+            //Released without dragging: only the object clicked stays selected.
+            click(e, el) {
+                if (this.isOnSelectionBox(e) || e.keys.includes("Shift") || !this.isSelectable(el))
+                    return Propagation.propagate;
+                this.manager.contextManager.set(el);
+                return Propagation.stopPropagation;
+            }
+            isSelectable(el) {
+                const metadata = gradum(el).metadata;
+                return !!metadata?.get("modifiable") && metadata.get("selectionBox") !== false;
+            }
+            isOnSelectionBox(e) {
+                return !!gradum(e.target).closest(SelectionBox);
             }
             //Equivalent to gradum(tool).addToolBehavior("gradum-drag", "select", (e, el) => {...});
             drag(e, el) {
@@ -31986,6 +32361,26 @@
     var css_248z$4 = ".demo-square{align-items:center;box-sizing:border-box;display:flex;height:100px;justify-content:center;position:absolute;width:100px}";
     styleInject(css_248z$4);
 
+    //Shows a selection box over the element for as long as it is selected.
+    class SelectionBoxOperator extends GradumOperator {
+        keyName = "selectionBox";
+        box;
+        updateBox = (selected) => {
+            this.box?.clear();
+            this.box?.remove();
+            this.box = selected ? SelectionBox.create({ target: this.element, parent: document.body }) : undefined;
+        };
+        setupChangedCallbacks() {
+            super.setupChangedCallbacks();
+            gradum(this.element).onSelected.add(this.updateBox);
+        }
+        detach() {
+            gradum(this.element).onSelected.remove(this.updateBox);
+            this.updateBox(false);
+            return super.detach();
+        }
+    }
+
     //Custom square element, defined as a custom element
     let Square = (() => {
         let _classSuper = GradumElement;
@@ -32024,6 +32419,7 @@
             static defaultProperties = {
                 view: SquareView,
                 model: SquareModel,
+                operators: SelectionBoxOperator,
             };
             //Expose fields from the model
             color = __runInitializers$1(this, _color_initializers, void 0);
@@ -32040,14 +32436,11 @@
             move(delta) {
                 this.model.position = delta.add(this.model.position);
             }
-            rotate(from, to, anchor = this.anchor) {
+            rotate(angle, anchor = this.anchor) {
                 const pivot = this.getBoundingClientRect().pointAt(anchor);
-                const swept = pivot.angleBetween(from, to);
-                if (!swept)
-                    return;
                 const offset = this.model.position.sub(pivot);
-                this.model.rotation += swept;
-                this.model.position = pivot.add(offset.rotate(swept));
+                this.model.rotation += angle;
+                this.model.position = pivot.add(offset.rotate(angle));
             }
             resize(delta, anchor = this.anchor, uniform = false) {
                 const fraction = new AnchorPoint(anchor).fraction;
@@ -32236,9 +32629,9 @@
              */
             positions = new WeakMap();
             /**
-             * @description The copy standing on the line for the object being dragged, while there is one.
+             * @description The copies standing on the line for the objects being dragged.
              */
-            feedforward;
+            feedforwards = new Map();
             initialize() {
                 super.initialize();
                 this.objectList.list = [this.element];
@@ -32247,14 +32640,12 @@
                     if (object === this.element || status === "added")
                         return;
                     this.positions.delete(object);
-                    if (this.feedforward && gradum(this.feedforward).feedforwardOrigin === object) {
-                        this.feedforward.remove();
-                        this.feedforward = undefined;
-                    }
+                    this.feedforwards.get(object)?.remove();
+                    this.feedforwards.delete(object);
                 });
             }
             ensureAlignment(properties) {
-                const { target, eventTarget, eventType, toolName } = properties;
+                const { target, eventTarget, eventType, toolName, manager } = properties;
                 //Objects are moved by drag events. A plain move also arrives mid-drag, and would snap the dragged object.
                 if (eventType === GradumEventName.move)
                     return;
@@ -32280,7 +32671,10 @@
                     return;
                 //The object being dragged stays under the pointer, and its feedforward goes on the line instead.
                 //Resizing and rotating don't carry an object off the line, so those still act on the object itself.
-                const dragged = target === eventTarget && toolName === "select"
+                //Dragging one selected object drags them all, so each of them counts.
+                const selection = manager.contextManager;
+                const acted = target === eventTarget || (selection.has(target) && selection.has(eventTarget));
+                const dragged = acted && toolName === "select"
                     && (eventType === GradumEventName.dragStart || eventType === GradumEventName.drag);
                 //An object keeps its spot along the line, so that moving the line carries it. Dragging the object is
                 //what changes the spot, and the last one is where it lands on release.
@@ -32291,8 +32685,10 @@
                     return;
                 const destination = start.add(end.sub(start).mul(position));
                 if (dragged)
-                    this.feedforward = gradum(target).feedforward({ parent: target.parentElement });
-                const placed = dragged ? this.feedforward : target;
+                    this.feedforwards.set(target, gradum(target).feedforward({ parent: target.parentElement }));
+                else
+                    this.feedforwards.delete(target);
+                const placed = dragged ? this.feedforwards.get(target) : target;
                 //Facing is part of the constraint, so it is put back whether or not the object has drifted.
                 this.applyRotation(placed, Math.atan2(end.y - start.y, end.x - start.x));
                 const current = getRect(placed)?.origin;
@@ -32466,9 +32862,60 @@
         };
     })();
 
+    const dragEvents = [GradumEventName.dragStart, GradumEventName.drag, GradumEventName.dragEnd];
+    //Repeats what the user does to one selected object on the others.
+    let GroupInteractor = (() => {
+        let _classSuper = GradumInteractor;
+        let _instanceExtraInitializers = [];
+        let _interact_decorators;
+        return class GroupInteractor extends _classSuper {
+            static {
+                const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
+                _interact_decorators = [listener()];
+                __esDecorate$1(this, null, _interact_decorators, { kind: "method", name: "interact", static: false, private: false, access: { has: obj => "interact" in obj, get: obj => obj.interact }, metadata: _metadata }, null, _instanceExtraInitializers);
+                if (_metadata) Object.defineProperty(this, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
+            }
+            keyName = (__runInitializers$1(this, _instanceExtraInitializers), "group");
+            #target_accessor_storage = document.body;
+            //The body rather than the canvas, because the handles of the selection boxes sit outside the canvas.
+            get target() { return this.#target_accessor_storage; }
+            set target(value) { this.#target_accessor_storage = value; }
+            //Fires right before any input event. The event itself then takes care of the object it landed on.
+            interact(e) {
+                const type = e.inputEventName;
+                const { original, toolName } = this.findAction(e);
+                if (!toolName || !this.isShared(type, toolName))
+                    return;
+                const context = this.manager.contextManager;
+                if (!context.has(original))
+                    return;
+                context.apply(object => {
+                    if (object !== original)
+                        gradum(object).executeAction(type, toolName, e, undefined, original, this.manager);
+                });
+            }
+            //Clicks with the select tool are what changes the selection, so they only concern the object clicked.
+            isShared(type, toolName) {
+                return dragEvents.includes(type) || (type === GradumEventName.click && toolName !== "select");
+            }
+            //The selected object the event acts on, if any, and the tool it does so with. A handle acts on its own object, with its own tool.
+            findAction(e) {
+                for (let node = e.target; node; node = node.parentNode) {
+                    const embedded = gradum(node).getEmbeddedToolTarget(this.manager);
+                    if (embedded)
+                        return { original: embedded, toolName: gradum(node).getToolName(this.manager) };
+                    if (this.manager.contextManager.has(node))
+                        return { original: node, toolName: e.toolName };
+                }
+                return {};
+            }
+        };
+    })();
+
     class Canvas extends GradumElement {
         static defaultProperties = {
-            constrainers: [CanvasConstrainer]
+            constrainers: [CanvasConstrainer],
+            interactors: GroupInteractor
         };
         initialize() {
             super.initialize();

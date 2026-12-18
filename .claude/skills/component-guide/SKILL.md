@@ -861,7 +861,12 @@ export class MoveTool extends GradumTool {
 ```
 
 `@behavior()` maps a method to an event, as `@listener()` does. Its arguments are the event, the object
-the tool is being applied to, and options including `isEmbedded` and `embeddedTarget`.
+the tool is being applied to, and options including `isEmbedded`, `embeddedTarget` and `originalTarget`.
+
+To repeat an action on other objects, such as a selection, call
+`gradum(other).executeAction(type, toolName, event, undefined, original, manager)`. `originalTarget` is then the
+object the action was first performed on, and the target itself otherwise. A tool that compares the pointer with
+an object, to get an angle for example, should **measure from `originalTarget` and apply to the target**.
 
 ### 16.2 Carrying, activating, applying
 
@@ -936,7 +941,9 @@ it**. `isToolIgnored(name)` asks.
 
 ### 16.6 Selection and context
 
-`GradumContextManager.instance` holds the objects the user is currently working with:
+`GradumContextManager.instance` holds the objects the user is currently working with. Each event manager has
+its own context manager, at `eventManager.contextManager`, and `instance` is the default event manager's.
+Assign another one there to replace or share it.
 
 | Member | Purpose |
 |---|---|
@@ -945,10 +952,10 @@ it**. `isToolIgnored(name)` asks.
 | `closest(type)`, `closestAll(type)` | ancestors of the context's objects |
 | `updateSelected` | whether to update `gradum(obj).selected` (default true) |
 | `removeDescendants` | whether removing an object also removes those inside it |
+| `removeOnDetach` | whether a node leaving the document also leaves the context (default true) |
 
 Pieces react through `gradum(el).onSelected`, or the `selected` class. A **model** can be added as
 well. All its attached elements are then marked selected, which suits an object shown in several places.
-Remove an object from the context when it leaves the application.
 
 ## 17. Constrainers
 
@@ -1066,6 +1073,9 @@ gradum(button).on(DefaultEventName.click, () => {
 | `GradumWheelEvent` | `delta` |
 | `GradumKeyEvent` | `keyPressed`, `keyReleased` |
 
+- `DefaultEventName.interact` fires right before every other input event (clicks, keys, moves, drags, wheel),
+  with the same data. `e.inputEventName` says which one it came with. It runs checkers but not solvers, since
+  the event that follows does. Moves count too, so a hover fires it.
 - Events travel through the hierarchy, so a listener on a container also hears its children. Compare
   `e.target` if only the container matters.
 - Drags start after `moveThreshold` pixels, and keep the target they started on.
@@ -1271,7 +1281,6 @@ export class WorkspaceObject extends GradumElement<any, any, ObjectModel> {
   public initialize() {
     super.initialize();
     gradum(this).metadata.set(true, "selectable");
-    this.onDetach.add(() => GradumContextManager.instance.remove(this));
   }
 
   public move(delta: Point) {

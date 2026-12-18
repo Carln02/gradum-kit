@@ -195,3 +195,62 @@ describe("models in the context", () => {
         expect(isSelected(a)).toBe(true);
     });
 });
+
+
+describe("nodes leaving the document", () => {
+    const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+
+    it("removes and deselects them, however they leave", async () => {
+        const parent = el(), kept = el(), direct = el();
+        const inside = parent.appendChild(document.createElement("div"));
+        manager.add(kept).add(direct).add(inside);
+        direct.remove();
+        parent.remove();
+        await settle();
+        expect(manager.objects).toEqual([kept]);
+        expect(isSelected(direct)).toBe(false);
+        expect(isSelected(inside)).toBe(false);
+    });
+
+    it("keeps a node that is only moved", async () => {
+        const a = el(), parent = el();
+        manager.add(a);
+        a.remove();
+        parent.appendChild(a);
+        await settle();
+        expect(manager.has(a)).toBe(true);
+        a.remove();
+        await settle();
+        expect(manager.has(a)).toBe(false);
+    });
+
+    it("notices removals inside a shadow root", async () => {
+        const a = el().attachShadow({mode: "open"}).appendChild(document.createElement("div"));
+        manager.add(a);
+        a.remove();
+        await settle();
+        expect(manager.has(a)).toBe(false);
+    });
+
+    it("waits for a node that is not in the document yet", async () => {
+        const a = document.createElement("div");
+        manager.add(a);
+        el();
+        await settle();
+        expect(manager.has(a)).toBe(true);
+        document.body.appendChild(a);
+        await settle();
+        a.remove();
+        await settle();
+        expect(manager.has(a)).toBe(false);
+    });
+
+    it("can be turned off", async () => {
+        const a = el();
+        manager.removeOnDetach = false;
+        manager.add(a);
+        a.remove();
+        await settle();
+        expect(manager.has(a)).toBe(true);
+    });
+});

@@ -5,7 +5,6 @@ import {
     gradum,
     GradumElement,
     Shown,
-    signal,
     StatefulReifect
 } from "../../../../../build/gradum-kit.esm";
 import {ResizeHandle} from "./resizeHandle";
@@ -17,11 +16,10 @@ import "./selectionBox.css";
 const corners = [Anchor.TopLeft, Anchor.TopRight, Anchor.BottomLeft, Anchor.BottomRight];
 
 export class SelectionBox extends GradumElement {
-    @signal public target: Node;
-
     public resizeHandles: ResizeHandle[] = [];
     public rotateHandles: RotateHandle[] = [];
-    public stopTracking: () => void;
+
+    protected stopTracking: () => void;
 
     public initialize() {
         gradum(this).showTransition = new StatefulReifect({
@@ -32,7 +30,8 @@ export class SelectionBox extends GradumElement {
     }
 
     public clear() {
-        this.target = undefined;
+        this.stopTracking?.();
+        this.stopTracking = undefined;
     }
 
     protected setupUIElements() {
@@ -46,19 +45,16 @@ export class SelectionBox extends GradumElement {
         gradum(this).addChild([...this.rotateHandles, ...this.resizeHandles]);
     }
 
-    @effect private updateTarget() {
-        this.stopTracking?.();
-        this.stopTracking = undefined;
-        gradum(this).show(!!this.target);
-        if (!this.target) return;
-        this.resizeHandles.forEach(handle => handle.retarget(this.target));
-        this.rotateHandles.forEach(handle => handle.retarget(this.target));
-        this.track();
-    }
+    public retarget(target: Node) {
+        this.clear();
+        gradum(this).show(!!target);
+        if (!target) return;
 
-    public track() {
+        this.resizeHandles.forEach(handle => handle.retarget(target));
+        this.rotateHandles.forEach(handle => handle.retarget(target));
+
         this.stopTracking = effect(() => {
-            const rect = getRect(this.target);
+            const rect = getRect(target);
             if (!rect) return;
             gradum(this).setStyles({
                 transform: `translate(${rect.topLeft.x}px, ${rect.topLeft.y}px) rotate(${rect.angleRad ?? 0}rad)`,

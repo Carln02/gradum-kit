@@ -3,10 +3,7 @@ import {Anchor, gradum, Point} from "../../../../../build/gradum-kit.esm";
 import {Square} from "../square";
 import {Circle} from "../../circle/circle";
 import {Triangle} from "../../triangle/triangle";
-import {StickyLine} from "../../stickyLine/stickyLine";
 import {getRect} from "../../utils/getRect";
-
-const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 
 describe("size takes a plain number, the way the add tools give it", () => {
     it("reads a number as both axes", () => {
@@ -23,12 +20,10 @@ describe("size takes a plain number, the way the add tools give it", () => {
 });
 
 describe("the shapes share the new Square", () => {
-    it("marks every one of them modifiable, sticky lines included", () => {
+    it("marks every one of them modifiable", () => {
         for (const shape of [Square.create({}), Circle.create({}), Triangle.create({})]) {
             expect(gradum(shape).metadata.get("modifiable")).toBe(true);
         }
-        //Not a Square, so it says so itself — otherwise the select tool would ignore it.
-        expect(gradum(StickyLine.create({}) as any).metadata.get("modifiable")).toBe(true);
     });
 
     it("keeps each shape's own move behaviour", () => {
@@ -43,7 +38,7 @@ describe("the shapes share the new Square", () => {
         expect(triangle.position.x).toBe(120); //moves double
     });
 
-    it("reports the anchor the sticky line constrainer aligns to", () => {
+    it("reports its anchor as the origin of its rect", () => {
         //`origin` is the anchor's position, and it is the same point `position` writes — which is what lets
         //the constrainer measure and place through the same value.
         const centred = Square.create({position: new Point(400, 300), size: 100}) as Square;

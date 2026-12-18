@@ -27,9 +27,9 @@ export class StickyLineConstrainer extends GradumConstrainer<StickyLine, StickyL
     protected positions: WeakMap<object, number> = new WeakMap();
 
     /**
-     * @description The copy standing on the line for the object being dragged, while there is one.
+     * @description The copies standing on the line for the objects being dragged.
      */
-    protected feedforward: Element;
+    protected feedforwards: Map<object, Element> = new Map();
 
     public initialize(): void {
         super.initialize();
@@ -39,15 +39,13 @@ export class StickyLineConstrainer extends GradumConstrainer<StickyLine, StickyL
         this.onObjectListChange.add((object: object, status) => {
             if (object === this.element || status === "added") return;
             this.positions.delete(object);
-            if (this.feedforward && gradum(this.feedforward).feedforwardOrigin === object) {
-                this.feedforward.remove();
-                this.feedforward = undefined;
-            }
+            this.feedforwards.get(object)?.remove();
+            this.feedforwards.delete(object);
         });
     }
 
     @solver() protected ensureAlignment(properties: ConstrainerCallbackProperties) {
-        const {target, eventTarget, eventType, toolName} = properties;
+        const {target, eventTarget, eventType, toolName, manager} = properties;
         //Objects are moved by drag events. A plain move also arrives mid-drag, and would snap the dragged object.
         if (eventType === GradumEventName.move) return;
         //The line's own parts are in the list so that touching them solves the line, not so that the line
@@ -71,7 +69,10 @@ export class StickyLineConstrainer extends GradumConstrainer<StickyLine, StickyL
 
         //The object being dragged stays under the pointer, and its feedforward goes on the line instead.
         //Resizing and rotating don't carry an object off the line, so those still act on the object itself.
-        const dragged = target === eventTarget && toolName === "select"
+        //Dragging one selected object drags them all, so each of them counts.
+        const selection = manager.contextManager;
+        const acted = target === eventTarget || (selection.has(target) && selection.has(eventTarget));
+        const dragged = acted && toolName === "select"
             && (eventType === GradumEventName.dragStart || eventType === GradumEventName.drag);
 
         //An object keeps its spot along the line, so that moving the line carries it. Dragging the object is
@@ -83,8 +84,9 @@ export class StickyLineConstrainer extends GradumConstrainer<StickyLine, StickyL
         if (typeof position !== "number") return;
         const destination = start.add(end.sub(start).mul(position));
 
-        if (dragged) this.feedforward = gradum(target).feedforward({parent: target.parentElement}) as Element;
-        const placed = dragged ? this.feedforward : target;
+        if (dragged) this.feedforwards.set(target, gradum(target).feedforward({parent: target.parentElement}) as Element);
+        else this.feedforwards.delete(target);
+        const placed = dragged ? this.feedforwards.get(target) : target;
 
         //Facing is part of the constraint, so it is put back whether or not the object has drifted.
         this.applyRotation(placed, Math.atan2(end.y - start.y, end.x - start.x));

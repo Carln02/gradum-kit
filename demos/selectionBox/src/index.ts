@@ -19,10 +19,12 @@ Toolbar.create({
         GradumButton.create({leftIcon: "cursor", tools: SelectTool, classes: "demo-button"}),
         GradumButton.create({leftIcon: "resize", tools: ResizeTool, classes: "demo-button"}),
         GradumButton.create({leftIcon: "rotate", tools: RotateTool, classes: "demo-button"}),
-        Bucket.create({leftIcon: "bucket", classes: "demo-button"}),
+
         GradumButton.create({leftIcon: "addSquare", tools: AddSquareTool, classes: "demo-button"}),
         GradumButton.create({leftIcon: "addCircle", tools: AddCircleTool, classes: "demo-button"}),
         GradumButton.create({leftIcon: "addTriangle", tools: AddTriangleTool, classes: "demo-button"}),
+
+        Bucket.create({leftIcon: "bucket", classes: "demo-button"}),
         GradumButton.create({leftIcon: "trash", tools: DeleteTool, classes: "demo-button"})
     ]
 });

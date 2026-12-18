@@ -211,11 +211,13 @@ declare module "../gradumSelector" {
          * @param {Event} event - The event to pass as parameter to the listeners.
          * @param {ListenerOptions} [options] - Options object that specifies characteristics
          * about the event listeners to fire.
+         * @param {Node} [originalTarget] - The object the action was first performed on, when repeating it on
+         * this element. Handed to tool behaviors as {@link ToolBehaviorOptions}' `originalTarget`.
          * @param {GradumEventManager} [manager] - The associated event manager. Defaults to the first created manager,
          * or a new instantiated one if none already exist.
          */
-        executeAction(type: string, toolName: string, event: Event, options?: ListenerOptions, manager?:
-        GradumEventManager): Propagation;
+        executeAction(type: string, toolName: string, event: Event, options?: ListenerOptions,
+                      originalTarget?: Node, manager?: GradumEventManager): Propagation;
 
         /**
          * @function hasListener

@@ -66,10 +66,14 @@ type ToolBehaviorCallback<TargetType extends Node = Node> = (event: Event, targe
  * @description Options object passed to tool behaviors at execution time.
  * @property {boolean} [isEmbedded] - Indicates if the tool is embedded in a target node.
  * @property {Node} [embeddedTarget] - The target of the tool, if it is embedded.
+ * @property {Node} [originalTarget] - The object the action was first performed on. Differs from the behavior's
+ * target only when the action is repeated on other objects, such as a whole selection. Take measurements that
+ * compare the pointer with an object, such as an angle, from this one, and apply the result to the target.
  */
 type ToolBehaviorOptions = {
     isEmbedded?: boolean,
     embeddedTarget?: Node,
+    originalTarget?: Node,
 }
 
 declare module "../gradumSelector" {
@@ -290,10 +294,13 @@ declare module "../gradumSelector" {
          * @param {string} toolName - The name of the tool whose behaviors should run.
          * @param {string} type - The type of the event (e.g., "pointerdown", "click", custom gradum event).
          * @param {Event} event - The triggering event instance.
+         * @param {Node} [originalTarget] - The object the action was first performed on, when repeating it on this
+         * element. Defaults to this element.
          * @param {GradumEventManager} [manager] - The associated event manager (defaults to `GradumEventManager.instance`).
          * @returns {boolean} True if at least one behavior returned `true` (to stop propagation of the event).
          */
-        applyTool(toolName: string, type: string, event: Event, manager?: GradumEventManager): Propagation;
+        applyTool(toolName: string, type: string, event: Event, originalTarget?: Node,
+                  manager?: GradumEventManager): Propagation;
 
         /**
          * @function clearToolBehaviors

@@ -27,6 +27,7 @@ import {
     GradumClickEventName,
     GradumDragEventName,
     GradumEventNameEntry,
+    GradumInteractEventName,
     GradumKeyEventName,
     GradumMoveEventName,
     GradumWheelEventName
@@ -34,9 +35,9 @@ import {
 import {expose} from "../../decorators/expose";
 import {GradumBaseElement} from "../../gradumElement/gradumBaseElement/gradumBaseElement";
 import {define} from "../../decorators/define/define";
+import {GradumContextManager} from "../contextManager/contextManager";
 
 //TODO Create merged events maybe --> fire event x when "mousedown" | "touchstart" | "mousemove" etc.
-//ToDO Create "interaction" event --> when element interacted with
 
 /**
  * @class GradumEventManager
@@ -49,7 +50,8 @@ import {define} from "../../decorators/define/define";
  * richer events — {@link GradumEvent}, {@link GradumDragEvent}, {@link GradumKeyEvent}, and
  * {@link GradumWheelEvent} — so a click, a long press, and a drag arrive as distinct, named events
  * rather than something each component has to derive itself. It also owns the current tool per
- * {@link ClickMode}, and can map screen coordinates into document space for every event it fires.
+ * {@link ClickMode}, and can map screen coordinates into document space for every event it fires. Every input
+ * event comes with an interact event, for listeners that care about any input at all.
  *
  * Most applications need only one, reached through {@link GradumEventManager.instance}.
  */
@@ -182,6 +184,20 @@ class GradumEventManager<ToolType extends string = string> extends GradumBaseEle
      */
     @expose("model") public longPressDuration: number;
 
+    private _contextManager: GradumContextManager;
+
+    /**
+     * @description The context manager holding the objects in focus for this event manager. Each event manager
+     * creates its own. Assign another one to replace it, or to share one between event managers.
+     */
+    public get contextManager(): GradumContextManager {
+        return this._contextManager ??= new GradumContextManager();
+    }
+
+    public set contextManager(value: GradumContextManager) {
+        this._contextManager = value;
+    }
+
     /**
      * @constructor
      * @description Create an event manager and register it in {@link GradumEventManager.allManagers}.
@@ -199,6 +215,8 @@ class GradumEventManager<ToolType extends string = string> extends GradumBaseEle
      */
     public initialize() {
         super.initialize();
+        //Creates the context manager, unless one was given.
+        this.contextManager;
         this.unlock();
         document.addEventListener("pointerdown", this.pointerOperator.pointerDown, {passive: false});
         document.addEventListener("pointermove", this.pointerOperator.pointerMove, {passive: false});
@@ -645,6 +663,7 @@ class GradumEventManager<ToolType extends string = string> extends GradumBaseEle
         this.touchEventsEnabled = false;
         this.dragEventsEnabled = false;
         this.clickEventsEnabled = false;
+        this.dispatchOperator.removeCustomDispatcher(GradumInteractEventName.interact);
         this.onToolChange.clear();
         return this;
     }

@@ -34,7 +34,7 @@ describe("a tool is engaged through the element the interaction reached", () => 
         const target = div({parent: document.body});
         const handle = makeHandle(manager, target, log, "a");
 
-        gradum(handle).executeAction("gradum-drag", "select", new Event("gradum-drag"), {}, manager);
+        gradum(handle).executeAction("gradum-drag", "select", new Event("gradum-drag"), {}, undefined, manager);
 
         expect(log).toEqual(["engage a on target"]);
     });
@@ -46,7 +46,7 @@ describe("a tool is engaged through the element the interaction reached", () => 
         const handle = makeHandle(manager, target, log, "a");
 
         for (let i = 0; i < 4; i++)
-            gradum(handle).executeAction("gradum-drag", "select", new Event("gradum-drag"), {}, manager);
+            gradum(handle).executeAction("gradum-drag", "select", new Event("gradum-drag"), {}, undefined, manager);
 
         expect(log).toEqual(["engage a on target"]);
     });
@@ -58,9 +58,9 @@ describe("a tool is engaged through the element the interaction reached", () => 
         const first = makeHandle(manager, target, log, "a");
         const second = makeHandle(manager, target, log, "b");
 
-        gradum(first).executeAction("gradum-drag", "select", new Event("gradum-drag"), {}, manager);
-        gradum(second).executeAction("gradum-drag", "select", new Event("gradum-drag"), {}, manager);
-        gradum(first).executeAction("gradum-drag", "select", new Event("gradum-drag"), {}, manager);
+        gradum(first).executeAction("gradum-drag", "select", new Event("gradum-drag"), {}, undefined, manager);
+        gradum(second).executeAction("gradum-drag", "select", new Event("gradum-drag"), {}, undefined, manager);
+        gradum(first).executeAction("gradum-drag", "select", new Event("gradum-drag"), {}, undefined, manager);
 
         expect(log).toEqual([
             "engage a on target",
@@ -78,7 +78,7 @@ describe("a tool is engaged through the element the interaction reached", () => 
 
         expect(gradum(first).getEngagedTool("probe", manager)).toBeUndefined();
 
-        gradum(second).executeAction("gradum-drag", "select", new Event("gradum-drag"), {}, manager);
+        gradum(second).executeAction("gradum-drag", "select", new Event("gradum-drag"), {}, undefined, manager);
         expect(gradum(first).getEngagedTool("probe", manager)).toBe(second);
     });
 
@@ -95,8 +95,8 @@ describe("a tool is engaged through the element the interaction reached", () => 
         otherTool.initialize();
         gradum(other).embedTool(target, manager);
 
-        gradum(handle).executeAction("gradum-drag", "select", new Event("gradum-drag"), {}, manager);
-        gradum(other).executeAction("gradum-drag", "select", new Event("gradum-drag"), {}, manager);
+        gradum(handle).executeAction("gradum-drag", "select", new Event("gradum-drag"), {}, undefined, manager);
+        gradum(other).executeAction("gradum-drag", "select", new Event("gradum-drag"), {}, undefined, manager);
 
         //Engaging a different tool leaves this one's element engaged: they are tracked per tool name.
         expect(log).toEqual(["engage a on target"]);
@@ -127,7 +127,7 @@ describe("a tool is engaged through the element the interaction reached", () => 
         tool.initialize();
         gradum(handle).embedTool(target, manager);
 
-        gradum(handle).executeAction("gradum-drag", "select", new Event("gradum-drag"), {}, manager);
+        gradum(handle).executeAction("gradum-drag", "select", new Event("gradum-drag"), {}, undefined, manager);
 
         expect(seen).toEqual(["engaged"]);
     });
@@ -162,7 +162,7 @@ describe("a tool is engaged through the element the interaction reached", () => 
         });
 
         for (const handle of handles)
-            gradum(handle).executeAction("gradum-drag", "select", new Event("gradum-drag"), {}, manager);
+            gradum(handle).executeAction("gradum-drag", "select", new Event("gradum-drag"), {}, undefined, manager);
 
         expect(used).toEqual(["topLeft", "topRight", "bottomLeft", "bottomRight"]);
     });
@@ -193,8 +193,8 @@ describe("a tool is engaged through the element the interaction reached", () => 
         secondTool.initialize();
         gradum(second).embedTool(target, manager);
 
-        gradum(first).executeAction("gradum-drag", "select", new Event("gradum-drag"), {}, manager);
-        gradum(second).executeAction("gradum-drag", "select", new Event("gradum-drag"), {}, manager);
+        gradum(first).executeAction("gradum-drag", "select", new Event("gradum-drag"), {}, undefined, manager);
+        gradum(second).executeAction("gradum-drag", "select", new Event("gradum-drag"), {}, undefined, manager);
 
         //Both were handed the one object the behaviors belong to — the first tool to register.
         expect(seen).toEqual([firstTool, firstTool]);
@@ -230,10 +230,10 @@ describe("a tool is engaged through the element the interaction reached", () => 
         const acted = div({parent: document.body});
 
         manager.setTool(secondEl, ClickMode.left);
-        gradum(acted).executeAction("gradum-drag", undefined, new Event("gradum-drag"), {}, manager);
+        gradum(acted).executeAction("gradum-drag", undefined, new Event("gradum-drag"), {}, undefined, manager);
 
         manager.setTool(firstEl, ClickMode.left);
-        gradum(acted).executeAction("gradum-drag", undefined, new Event("gradum-drag"), {}, manager);
+        gradum(acted).executeAction("gradum-drag", undefined, new Event("gradum-drag"), {}, undefined, manager);
 
         expect(used).toEqual(["second", "first"]);
     });
@@ -257,9 +257,9 @@ describe("a tool is engaged through the element the interaction reached", () => 
         const acted = div({parent: document.body});
 
         manager.setTool(firstEl, ClickMode.left);
-        gradum(acted).executeAction("gradum-drag", undefined, new Event("gradum-drag"), {}, manager);
+        gradum(acted).executeAction("gradum-drag", undefined, new Event("gradum-drag"), {}, undefined, manager);
         manager.setTool(secondEl, ClickMode.left);
-        gradum(acted).executeAction("gradum-drag", undefined, new Event("gradum-drag"), {}, manager);
+        gradum(acted).executeAction("gradum-drag", undefined, new Event("gradum-drag"), {}, undefined, manager);
 
         expect(log).toEqual(["engage first", "disengage first", "engage second"]);
     });
@@ -284,7 +284,7 @@ describe("a tool is engaged through the element the interaction reached", () => 
         first.initialize();
 
         gradum(div({parent: document.body}))
-            .executeAction("gradum-drag", "named", new Event("gradum-drag"), {}, manager);
+            .executeAction("gradum-drag", "named", new Event("gradum-drag"), {}, undefined, manager);
 
         expect(used).toEqual(["untouched"]);
     });
@@ -309,8 +309,8 @@ describe("a tool is engaged through the element the interaction reached", () => 
         const first = make("first");
         const second = make("second");
 
-        gradum(first).executeAction("gradum-drag", "select", new Event("gradum-drag"), {}, manager);
-        gradum(second).executeAction("gradum-drag", "select", new Event("gradum-drag"), {}, manager);
+        gradum(first).executeAction("gradum-drag", "select", new Event("gradum-drag"), {}, undefined, manager);
+        gradum(second).executeAction("gradum-drag", "select", new Event("gradum-drag"), {}, undefined, manager);
 
         expect(log).toEqual(["engage first on target", "disengage first", "engage second on target"]);
     });
