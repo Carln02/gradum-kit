@@ -5,6 +5,8 @@ import {GradumModel} from "../../../mvc/model/model";
 import {GradumView} from "../../../mvc/view/view";
 import {GradumOperator} from "../../../mvc/operator/operator";
 import {GradumYModel} from "../../../mvc/model/yModel";
+import {GradumTool} from "../../../mvc/tool/tool";
+import {div} from "../../../elementCreation/basicElements";
 import {define} from "../../../decorators/define/define";
 import {gradum} from "../../gradumFunctions";
 
@@ -260,6 +262,13 @@ describe("GradumSelector.clone — options: exclude / forceInclude / copyReferen
         origin.id = "card-123";
         const clone = origin.clone({exclude: ["id"]}) as CloneCard;
         expect(clone.id).toBe("");
+    });
+
+    it("exclude also leaves tools off the clone", () => {
+        class ExcludedTool extends GradumTool {public toolName = "excluded-tool"}
+        const origin = div({tools: ExcludedTool});
+        expect(gradum(gradum(origin).clone()).isTool()).toBe(true);
+        expect(gradum(gradum(origin).clone({exclude: ["tools"]})).isTool()).toBe(false);
     });
 
     it("forceInclude can include an otherwise-excluded named field", () => {

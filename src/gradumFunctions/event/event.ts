@@ -187,23 +187,23 @@ export function setupEventFunctions() {
 
         if (this.bypassManagerOn) utils.bypassManager(this, manager, this.bypassManagerOn(event));
 
-        //Whether the event started inside a subtree that opted out of the given tool. Walks up from the
-        //event's target, crossing shadow boundaries, so ignoring a tool on a component also covers the inner
-        //nodes a click actually lands on. Memoized: executeAction is called once per element of the path.
+        //Whether a node is inside a subtree that opted out of the given tool. Walks up from it, crossing shadow
+        //boundaries, so ignoring a tool on a component also covers the inner nodes a click actually lands on.
+        const isInsideIgnoring = (node: Node, tool: string): boolean => {
+            while (node) {
+                if (gradum(node).isToolIgnored(tool, type, manager)) return true;
+                node = node.parentNode ?? (node as unknown as ShadowRoot).host;
+            }
+            return false;
+        };
+
+        //The same, for where the event started. Memoized: it is asked about for each target of the action.
         const originIgnoresCache: Map<string, boolean> = new Map();
         const originIgnoresTool = (tool?: string): boolean => {
             if (!tool) return false;
             if (originIgnoresCache.has(tool)) return originIgnoresCache.get(tool);
 
-            let ignored = false;
-            let node = (event?.target ?? undefined) as Node;
-            while (node) {
-                if (gradum(node).isToolIgnored(tool, type, manager)) {
-                    ignored = true;
-                    break;
-                }
-                node = node.parentNode ?? (node as unknown as ShadowRoot).host;
-            }
+            const ignored = isInsideIgnoring((event?.target ?? undefined) as Node, tool);
 
             originIgnoresCache.set(tool, ignored);
             return ignored;
@@ -238,7 +238,11 @@ export function setupEventFunctions() {
 
             const ts = target instanceof GradumSelector ? target : gradum(target);
             const boundSet = utils.getBoundListenersSet(target);
-            const entries = utils.getBoundListeners({target, type, toolName: tool, options, manager});
+            //An explicit `capture: false` is the way up of a dispatch, whose way down already ran the capturing ones.
+            const entries = options.capture !== false
+                ? utils.getBoundListeners({target, type, toolName: tool, options, manager})
+                : utils.getBoundListeners({target, type, toolName: tool, options: {...options, capture: undefined}, manager})
+                    .filter(entry => !entry.options?.capture);
             checkConstrainers(target, tool);
             if (entries.length === 0) return;
 
@@ -298,17 +302,33 @@ export function setupEventFunctions() {
                 //rather than by being held.
                 for (const toolName of objectTools) this.engageTool(toolName, embeddedTarget, manager);
 
-                for (const toolName of objectTools) {
-                    runListeners(embeddedTarget, toolName);
-                    if (propagation as any === Propagation.stopImmediatePropagation) return;
-                }
-                if (propagation !== Propagation.propagate) return;
+                //From there it travels like any event does: up from the target until something handles it, or
+                //down to it when capturing.
+                const tools = objectTools.filter(toolName => !isInsideIgnoring(embeddedTarget, toolName));
+                const path: Node[] = [];
+                for (let node = embeddedTarget; node; node = utils.parentOf(node) as Node) path.push(node);
+                if (options.capture) path.reverse();
 
-                if (!options.capture) for (const toolName of objectTools) {
-                    applyTool(embeddedTarget, toolName);
-                    if (propagation as any === Propagation.stopImmediatePropagation) return;
+                for (const node of path) {
+                    //The active tool reaches what is above this element on its own, so it is not applied there twice.
+                    const nodeTools = tools.filter(toolName => toolName !== activeTool || node === embeddedTarget
+                        || !(event instanceof GradumEvent && event.dispatchPath?.includes(node)));
+
+                    for (const toolName of nodeTools) {
+                        runListeners(node, toolName);
+                        if (propagation as any === Propagation.stopImmediatePropagation) return;
+                    }
+                    if (propagation !== Propagation.propagate) return;
+
+                    let applied: Propagation = Propagation.propagate;
+                    for (const toolName of nodeTools) {
+                        applyTool(node, toolName);
+                        if (propagation as any === Propagation.stopImmediatePropagation) return;
+                        applied = utils.processPropagation(propagation, applied, Propagation.propagate);
+                    }
+                    propagation = applied;
+                    if (propagation !== Propagation.propagate) return;
                 }
-                if (propagation !== Propagation.propagate) return;
             }
             runListeners(this, undefined);
         };

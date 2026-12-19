@@ -179,7 +179,7 @@ export class GradumEventManagerDispatchOperator extends GradumOperator<GradumEve
         //Target to root.
         for (let i = 0; i < path.length; i++) {
             if (!this.isDispatchable(path[i], expanded)) continue;
-            const propagate = gradum(path[i] as Node).executeAction(type, toolName, e, undefined, undefined, this.element);
+            const propagate = gradum(path[i] as Node).executeAction(type, toolName, e, {capture: false}, undefined, this.element);
             if (propagate !== Propagation.propagate) {
                 e.stopPropagation();
                 break;

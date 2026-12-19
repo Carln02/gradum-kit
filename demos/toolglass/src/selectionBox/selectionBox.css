@@ -36,8 +36,6 @@ demo-handle.resize-handle {
     width: 10px;
     height: 10px;
 
-    margin: -5px;
-
     background-color: white;
     border: 1px solid #3b82f6;
     border-radius: 2px;

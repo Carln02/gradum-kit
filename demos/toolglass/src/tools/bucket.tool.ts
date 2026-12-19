@@ -1,10 +1,10 @@
-import {GradumTool, GradumEvent, signal, input, gradum, effect, DefaultEventName, Propagation, behavior, Color} from "../../../../build/gradum-kit.esm";
+import {GradumTool, GradumEvent, toolSignal, input, gradum, effect, DefaultEventName, Propagation, behavior, Color} from "../../../../build/gradum-kit.esm";
 
 //Bucket tool
 export class BucketTool extends GradumTool {
     public toolName = "bucket"; //Define the tool name
 
-    @signal public color: Color = new Color(); //Signal to fire @effect callbacks when the value changes
+    @toolSignal() public color: Color = new Color(); //Shared by every element carrying the bucket
     private colorInput: HTMLInputElement;
 
     public openPickerOnClick: boolean = true;
@@ -32,11 +32,20 @@ export class BucketTool extends GradumTool {
     //Function that sets up event listeners. Called on creation.
     protected setupUIListeners() {
         super.setupUIListeners();
-        gradum(this).on(DefaultEventName.click, () => {if (this.openPickerOnClick) this.colorInput.click()});
+        gradum(this).on(DefaultEventName.click, this.openPicker);
         gradum(this.colorInput).on(DefaultEventName.input, () => {this.color = Color.from(this.colorInput.value)});
     }
 
+    private openPicker = () => {if (this.openPickerOnClick) this.colorInput.click()};
+
     @effect private updateBorderColor() {
         gradum(this).setStyle("borderColor", this.color.toString());
+    }
+
+    //Called when the tool is removed from its element.
+    public detach() {
+        gradum(this).removeListener(DefaultEventName.click, this.openPicker)
+            .setStyle("borderColor", "", true);
+        super.detach();
     }
 }

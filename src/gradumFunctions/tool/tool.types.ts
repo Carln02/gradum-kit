@@ -24,6 +24,8 @@ import {Propagation} from "../event/event.types";
  * @property {string} [key] - Optional keyboard key to map to this tool. When pressed, it will be set as the current key tool.
  * @property {string[]} [variationOf] - Names of the tools this one is a variation of. An element that ignores any of
  * them ignores this tool too.
+ * @property {string} [curryOf] - Name of the tool this one was curried from. Read by
+ * {@link GradumSelector.toolIsCurryOf}.
  * @property {string | string[]} [activeClasses] - Class or classes marking that this tool is active.
  * @property {Element} [activeClassesTarget] - What carries the active classes. Defaults to `document.body`.
  * @property {GradumEventManager} [manager] - The event manager instance this tool should register against. Defaults
@@ -33,6 +35,7 @@ type MakeToolOptions<ElementType extends object = object> = {
     clickMode?: ClickMode,
     key?: string,
     variationOf?: string[],
+    curryOf?: string,
 
     onActivate?: () => void,
     onDeactivate?: () => void,
@@ -103,6 +106,20 @@ declare module "../gradumSelector" {
         makeTool(toolName: string, options?: MakeToolOptions): this;
 
         /**
+         * @function unmakeTool
+         * @category Tools
+         * @description Undoes {@link GradumSelector.makeTool}: the element is no longer that tool, and what activated
+         * it no longer does. If it was the current tool, there is none anymore. Other elements carrying the same
+         * tool are not affected. Called for you when a {@link GradumTool} is removed from the element.
+         *
+         * *Note: what a `customActivation` set up is its own to undo.*
+         * @param {string} [toolName] - The name of the tool. Defaults to the element's first tool.
+         * @param {GradumEventManager} [manager] - The associated event manager (defaults to `GradumEventManager.instance`).
+         * @returns {this} Itself for chaining.
+         */
+        unmakeTool(toolName?: string, manager?: GradumEventManager): this;
+
+        /**
          * @function isTool
          * @category Tools
          * @description Whether this element is registered as a tool for the provided manager.
@@ -128,6 +145,24 @@ declare module "../gradumSelector" {
          * @returns {string} The first tool name, if any.
          */
         getToolName(manager?: GradumEventManager): string;
+
+        /**
+         * @function toolIsCurryOf
+         * @category Tools
+         * @description Returns the name of the tool that one of this element's tools was curried from (see
+         * {@link GradumTool.curry}).
+         * @param {string} [curriedToolName=this.getToolName()] - The name of the element's tool to check. Useful when
+         * the element has more than one.
+         * @param {GradumEventManager} [manager] - The associated event manager (defaults to `GradumEventManager.instance`).
+         * @returns {string} The name of the original tool, or `undefined` if the tool is not curried or the element
+         * doesn't have it.
+         * @example
+         * ```ts
+         * const button = GradumButton.create({tools: BucketTool.curry({toolName: "greenPaint"})});
+         * gradum(button).toolIsCurryOf("greenPaint"); //"bucket"
+         * ```
+         */
+        toolIsCurryOf(curriedToolName?: string, manager?: GradumEventManager): string;
 
         /*
          *
@@ -326,9 +361,11 @@ declare module "../gradumSelector" {
          * @function embedTool
          * @category Tools
          * @description Embeds this tool into a target node, so all interactions on the tool element apply to the
-         * defined target. While embedded, clicking the tool element doesn't make it the current tool. Give the tool a
+         * defined target. As with any other tool, what the target doesn't handle is passed on to its parents, one
+         * after the other, until one does. While embedded, clicking the tool element doesn't make it the current tool. Give the tool a
          * `customActivation` if it should.
-         * @param {Node} target - The node to manipulate when interacting with the tool element itself.
+         * @param {Node} target - The node to manipulate when interacting with the tool element itself. Pass `undefined`
+         * to no longer embed the tool.
          * @param {GradumEventManager} [manager] - The associated manager (defaults to `GradumEventManager.instance`).
          * @returns {this} Itself for chaining.
          */

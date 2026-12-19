@@ -32,37 +32,56 @@ export function setupToolFunctions() {
         if (!options) options = {};
         if (!options.manager) options.manager = GradumEventManager.instance;
 
-        options.manager.addTool(toolName, this.element, options.key);
+        const manager = options.manager;
+        const onForget = (undo: () => void) => utils.onForget(this as any, toolName, manager, undo);
+        const addTo = <Type extends (...args: any[]) => void>(delegate: Delegate<Type>, callback: Type) => {
+            delegate.add(callback);
+            onForget(() => delegate.remove(callback));
+        };
+
+        manager.addTool(toolName, this.element, options.key);
         if (options.customActivation && typeof options.customActivation === "function") {
-            options.customActivation(this as any, options.manager);
+            options.customActivation(this as any, manager);
         } else {
             options.activationEvent ??= DefaultEventName.click;
             options.clickMode ??= ClickMode.left;
-            this.on(options.activationEvent, () => {
+            const activate = () => {
                 //An embedded tool acts on its target directly, so using it doesn't make it the current tool.
-                if (this.isEmbeddedTool(options.manager)) return Propagation.propagate;
-                options.manager.setTool(this.element, options.clickMode);
+                if (this.isEmbeddedTool(manager)) return Propagation.propagate;
+                manager.setTool(this.element, options.clickMode);
                 return Propagation.stopPropagation;
-            }, undefined, options.manager);
+            };
+            this.on(options.activationEvent, activate, undefined, manager);
+            onForget(() => this.removeListener(options.activationEvent, activate, manager));
         }
-        utils.saveTool(this, toolName, options.manager);
-        if (options.variationOf) utils.setVariationOf(toolName, options.variationOf, options.manager);
+        utils.saveTool(this, toolName, manager);
+        if (options.variationOf) utils.setVariationOf(toolName, options.variationOf, manager);
+        if (options.curryOf) utils.setCurryOf(toolName, options.curryOf, manager);
 
+        const onActivate = utils.getActivationDelegate(this, toolName, manager);
+        const onDeactivate = utils.getDeactivationDelegate(this, toolName, manager);
         if (options.activeClasses) {
             const target = options.activeClassesTarget ?? document.body;
-            utils.getActivationDelegate(this, toolName, options.manager)
-                .add(() => gradum(target).addClass(options.activeClasses));
-            utils.getDeactivationDelegate(this, toolName, options.manager)
-                .add(() => gradum(target).removeClass(options.activeClasses));
+            addTo(onActivate, () => gradum(target).addClass(options.activeClasses));
+            addTo(onDeactivate, () => gradum(target).removeClass(options.activeClasses));
         }
 
-        if (options.onActivate) utils.getActivationDelegate(this, toolName, options.manager).add(options.onActivate);
-        if (options.onDeactivate) utils.getDeactivationDelegate(this, toolName, options.manager).add(options.onDeactivate);
-        if (options.onEngage) utils.getEngagementDelegate(this, toolName, options.manager).add(options.onEngage);
-        if (options.onDisengage) utils.getDisengagementDelegate(this, toolName, options.manager).add(options.onDisengage);
+        if (options.onActivate) addTo(onActivate, options.onActivate);
+        if (options.onDeactivate) addTo(onDeactivate, options.onDeactivate);
+        if (options.onEngage) addTo(utils.getEngagementDelegate(this, toolName, manager), options.onEngage);
+        if (options.onDisengage) addTo(utils.getDisengagementDelegate(this, toolName, manager), options.onDisengage);
 
         return this;
-    }
+    };
+
+    GradumSelector.prototype.unmakeTool = function _unmakeTool(
+        this: GradumSelector,
+        toolName: string = this.getToolName(),
+        manager: GradumEventManager = GradumEventManager.instance
+    ): GradumSelector {
+        if (toolName) utils.forgetTool(this as any, toolName, manager);
+        return this;
+    };
 
     GradumSelector.prototype.isTool = function _isTool(
         this: GradumSelector,
@@ -84,6 +103,16 @@ export function setupToolFunctions() {
     ): string {
         const toolNames = utils.getToolNames(this.element, manager);
         if (toolNames.length > 0) return toolNames[0];
+    }
+
+    GradumSelector.prototype.toolIsCurryOf = function _toolIsCurryOf(
+        this: GradumSelector,
+        curriedToolName?: string,
+        manager: GradumEventManager = GradumEventManager.instance
+    ): string {
+        const toolNames = utils.getToolNames(this.element, manager);
+        const toolName = curriedToolName ?? toolNames[0];
+        if (toolNames.includes(toolName)) return utils.getCurryOf(toolName, manager);
     }
 
     /*

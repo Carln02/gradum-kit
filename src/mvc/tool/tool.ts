@@ -7,7 +7,9 @@ import {DefaultEventName, DefaultEventNameEntry} from "../../types/eventNaming.t
 import {GradumEmitter} from "../emitter/emitter";
 import {GradumModel} from "../model/model";
 import {GradumOperator} from "../operator/operator";
+import {getToolSignals, holdToolSignals, shareToolSignals} from "../../decorators/toolSignal/toolSignal";
 import {addRegistryCategory, define} from "../../decorators/define/define";
+import {reattachListenersAndBehaviors} from "../../decorators/listener/listener";
 
 //Numbers the variations that are not given a name.
 let curriedCount = 0;
@@ -52,6 +54,13 @@ class GradumTool<
      * them ignores this tool too. Set by {@link GradumTool.curry}.
      */
     public readonly variationOf: string[];
+
+    /**
+     * @readonly
+     * @description The name of the tool this one was curried from, or `undefined` if it was not made with
+     * {@link GradumTool.curry}. For a curry of a curry, it is the closest one.
+     */
+    public readonly curryOf: string;
 
     /**
      * @readonly
@@ -116,6 +125,7 @@ class GradumTool<
      */
     public constructor(properties: GradumToolProperties<ElementType, ViewType, ModelType, EmitterType>) {
         super(properties);
+        holdToolSignals(this);
         this.toolName = properties.toolName ?? this.toolName ?? undefined;
         if (properties.embeddedTarget) this.embeddedTarget = properties.embeddedTarget;
 
@@ -160,9 +170,29 @@ class GradumTool<
                 super(...args);
                 const toolName = values.toolName ?? `${this.toolName}-${id}`;
                 const variationOf = inheritIgnore ? [this.toolName, ...(this.variationOf ?? [])] : [];
-                Object.assign(this, {keyName: toolName}, values, {toolName, variationOf});
+                Object.assign(this, {keyName: toolName}, values, {toolName, variationOf, curryOf: this.toolName});
             }
         };
+    }
+
+    /**
+     * @readonly
+     * @description The current values of this tool's {@link toolSignal}s, by name. Give them to {@link GradumTool.curry}
+     * to make a variation that keeps the tool as it is now.
+     */
+    public get toolSignals(): Record<string, any> {
+        return getToolSignals(this);
+    }
+
+    /**
+     * @function initializeUIElements
+     * @override
+     * @description Connects the tool's {@link toolSignal}s to those of its other instances, so that its UI is built with
+     * their values, then runs {@link setupUIElements}, once.
+     */
+    public initializeUIElements(): void {
+        shareToolSignals(this);
+        super.initializeUIElements();
     }
 
     /**
@@ -182,6 +212,7 @@ class GradumTool<
             customActivation: typeof this.customActivation === "function" ? this.customActivation.bind(this) : undefined,
             key: this.key,
             variationOf: this.variationOf,
+            curryOf: this.curryOf,
             activeClasses: this.activeClasses,
             activeClassesTarget: this.activeClassesTarget,
             manager: this.manager,
@@ -189,6 +220,22 @@ class GradumTool<
 
         if (this.embeddedTarget) gradum(this).embedTool(this.embeddedTarget, this.manager);
         super.initialize();
+    }
+
+    /**
+     * @function detach
+     * @description Undoes {@link initialize}: the element is no longer this tool. The tool's behaviors keep working
+     * for the other elements that carry it. Called for you when the tool is removed from the element.
+     */
+    public detach(): void {
+        if (this.toolName) gradum(this).unmakeTool(this.toolName, this.manager);
+        super.detach();
+        if (!this.toolName) return;
+
+        //Behaviors are registered once per name. If they were this one's, another element's tool takes over.
+        this.manager.getToolsByName(this.toolName).forEach(element => gradum(element).tools.forEach((tool: GradumTool) => {
+            if (tool.toolName === this.toolName && tool.manager === this.manager) reattachListenersAndBehaviors(tool);
+        }));
     }
 }
 

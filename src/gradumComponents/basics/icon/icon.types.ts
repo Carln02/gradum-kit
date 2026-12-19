@@ -20,6 +20,7 @@ import {GradumIcon} from "./icon";
  * @property {string} [iconColor] - Color applied to the icon.
  * @property {(svg: SVGElement) => void} [onLoaded] - Called with the loaded SVG element, to modify it once
  * it is available. Ignored for icons that are not SVGs.
+ * @property {(error: any) => void} [onFailed] - Called when the icon could not be loaded.
  * @property {string} [type] - File type of the icon, used when the name carries no extension.
  * @property {string} [directory] - Directory the icon is loaded from.
  */
@@ -35,6 +36,7 @@ type GradumIconProperties<
     icon: string;
     iconColor?: string;
     onLoaded?: (svg: SVGElement) => void;
+    onFailed?: (error: any) => void;
 };
 
 declare module "../../../types/element.types" {

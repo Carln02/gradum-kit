@@ -3291,6 +3291,8 @@ type GradumEventNameEntry = typeof GradumEventName[GradumEventNameKey];
  * @property {string} [key] - Optional keyboard key to map to this tool. When pressed, it will be set as the current key tool.
  * @property {string[]} [variationOf] - Names of the tools this one is a variation of. An element that ignores any of
  * them ignores this tool too.
+ * @property {string} [curryOf] - Name of the tool this one was curried from. Read by
+ * {@link GradumSelector.toolIsCurryOf}.
  * @property {string | string[]} [activeClasses] - Class or classes marking that this tool is active.
  * @property {Element} [activeClassesTarget] - What carries the active classes. Defaults to `document.body`.
  * @property {GradumEventManager} [manager] - The event manager instance this tool should register against. Defaults
@@ -3300,6 +3302,7 @@ type MakeToolOptions<ElementType extends object = object> = {
     clickMode?: ClickMode;
     key?: string;
     variationOf?: string[];
+    curryOf?: string;
     onActivate?: () => void;
     onDeactivate?: () => void;
     onEngage?: (target: Node, toolInstance: object) => void;
@@ -3410,6 +3413,12 @@ declare class GradumTool<ElementType extends object = object, ViewType extends G
     readonly variationOf: string[];
     /**
      * @readonly
+     * @description The name of the tool this one was curried from, or `undefined` if it was not made with
+     * {@link GradumTool.curry}. For a curry of a curry, it is the closest one.
+     */
+    readonly curryOf: string;
+    /**
+     * @readonly
      * @description The target of this tool. If defined, will embed the tool.
      */
     readonly embeddedTarget: Node;
@@ -3482,12 +3491,31 @@ declare class GradumTool<ElementType extends object = object, ViewType extends G
      */
     static curry<Type extends new (...args: any[]) => GradumTool<any, any, any, any>>(this: Type, properties?: CurryToolProperties<InstanceType<Type>>): Type;
     /**
+     * @readonly
+     * @description The current values of this tool's {@link toolSignal}s, by name. Give them to {@link GradumTool.curry}
+     * to make a variation that keeps the tool as it is now.
+     */
+    get toolSignals(): Record<string, any>;
+    /**
+     * @function initializeUIElements
+     * @override
+     * @description Connects the tool's {@link toolSignal}s to those of its other instances, so that its UI is built with
+     * their values, then runs {@link setupUIElements}, once.
+     */
+    initializeUIElements(): void;
+    /**
      * @function initialize
      * @override
      * @description Initialization function that calls {@link GradumSelector.makeTool} on `this.element`, sets it up,
      * and attaches all the defined tool behaviors.
      */
     initialize(): void;
+    /**
+     * @function detach
+     * @description Undoes {@link initialize}: the element is no longer this tool. The tool's behaviors keep working
+     * for the other elements that carry it. Called for you when the tool is removed from the element.
+     */
+    detach(): void;
 }
 
 /**
@@ -4706,7 +4734,8 @@ declare global {
  * @description Controls what {@link GradumSelector.clone} carries over to the copy. By default a clone gets
  * the origin's own fields but shares object and node references; these options let you deepen or narrow
  * that per field.
- * @property {PropertyKey[]} [exclude] - Fields to leave off the clone entirely.
+ * @property {PropertyKey[]} [exclude] - Fields to leave off the clone entirely, pieces included: `"tools"`
+ * gives a clone that looks the same without carrying the tools.
  * @property {PropertyKey[]} [forceInclude] - Fields to copy even though they would normally be skipped.
  * @property {PropertyKey[]} [deepClone] - Fields to deep-clone rather than copy by reference.
  * @property {PropertyKey[]} [copyReference] - Fields to copy by reference even under a deep-clone setting.
@@ -6378,6 +6407,14 @@ declare class GradumEventManager<ToolType extends string = string> extends Gradu
      */
     addTool(toolName: ToolType, tool: Node, key?: string): void;
     /**
+     * @function removeTool
+     * @description Undo {@link GradumEventManager.addTool}: the instance is no longer found under that name, and
+     * stops being the current tool if it was. The name's keyboard key is freed once no instance is left.
+     * @param {ToolType} toolName - The name the instance was registered under.
+     * @param {Node} tool - The tool instance.
+     */
+    removeTool(toolName: ToolType, tool: Node): void;
+    /**
      * @function setTool
      * @description Make a tool the current one for a click mode, so interactions in that mode are
      * attributed to it. The previously held tool is deselected and deactivated first, and
@@ -7528,6 +7565,46 @@ declare function disposeEffect(target: object, key: PropertyKey): void;
 declare function untrack<T>(fn: () => T): T;
 
 /**
+ * @decorator
+ * @function toolSignal
+ * @group Decorators
+ * @category Signal
+ *
+ * @description Stage-3 decorator that turns a member into a reactive signal whose value belongs to a tool. It is the
+ * same for everything that declares a member of that name for that tool, under the same event manager. Use it for what
+ * is about the tool itself, such as the color a bucket paints with, whichever element it is used from.
+ *
+ * Which tool it belongs to depends on what declares it, unless `toolName` is given:
+ * - **On a {@link GradumTool}**: that tool. A variation made with {@link GradumTool.curry} has its own name, and so its
+ * own value.
+ * - **On anything else** (a {@link GradumElement}, view, operator, interactor...): the first tool of its element. Until
+ * the element has one, the value is the instance's own.
+ *
+ * The first starting value given is the one kept, and whatever comes later takes it on in place of its own. Outside of
+ * the tool, declare the member without a starting value to leave it to the tool.
+ * @param {string} [toolName] - The name of the tool the value belongs to.
+ *
+ * @example
+ * ```ts
+ * class BucketTool extends GradumTool {
+ *   public toolName = "bucket";
+ *   @toolSignal() public color: string = "black";
+ * }
+ *
+ * //Follows the color of the bucket, and can change it.
+ * class ColorPreview extends GradumElement {
+ *   @toolSignal("bucket") public color: string;
+ *
+ *   @effect protected updateColor() { gradum(this).setStyle("backgroundColor", this.color ?? ""); }
+ * }
+ * ```
+ */
+declare function toolSignal(toolName?: string): <Type extends object, Value>(value: ((initial: Value) => Value) | ((this: Type) => Value) | ((this: Type, v: Value) => void) | {
+    get?: (this: Type) => Value;
+    set?: (this: Type, value: Value) => void;
+}, context: ClassFieldDecoratorContext<Type, Value> | ClassGetterDecoratorContext<Type, Value> | ClassSetterDecoratorContext<Type, Value> | ClassAccessorDecoratorContext<Type, Value>) => any;
+
+/**
  * @function a
  * @group Element Creation
  * @category Base Elements
@@ -8305,6 +8382,7 @@ declare class Color {
  * @property {string} [iconColor] - Color applied to the icon.
  * @property {(svg: SVGElement) => void} [onLoaded] - Called with the loaded SVG element, to modify it once
  * it is available. Ignored for icons that are not SVGs.
+ * @property {(error: any) => void} [onFailed] - Called when the icon could not be loaded.
  * @property {string} [type] - File type of the icon, used when the name carries no extension.
  * @property {string} [directory] - Directory the icon is loaded from.
  */
@@ -8314,6 +8392,7 @@ type GradumIconProperties<ViewType extends GradumView = GradumView, DataType ext
     icon: string;
     iconColor?: string;
     onLoaded?: (svg: SVGElement) => void;
+    onFailed?: (error: any) => void;
 };
 
 /**
@@ -8346,6 +8425,11 @@ declare class GradumIcon<ViewType extends GradumView = GradumView<any, any>, Dat
      * for SVGs, so use this rather than reading the element straight after assigning an icon name.
      */
     onLoaded: (element: Element) => void;
+    /**
+     * @description Called when the icon could not be loaded, for instance because there is no such file. Use it to
+     * show something else instead.
+     */
+    onFailed: (error: any) => void;
     /**
      * @description The type of the icon.
      */
@@ -12438,6 +12522,17 @@ declare function camelToKebabCase(str?: string): string;
  * @returns {string} The camelCase string, or `undefined` if the input was empty or missing.
  */
 declare function kebabToCamelCase(str?: string): string;
+/**
+ * @function camelToSentenceCase
+ * @group Utilities
+ * @category String
+ *
+ * @description Convert a camelCase string to Sentence case, to show a name to the user: `"addCircle"` gives
+ * `"Add circle"`.
+ * @param {string} [str] - The string to convert.
+ * @returns {string} The Sentence case string, or `undefined` if the input was empty or missing.
+ */
+declare function camelToSentenceCase(str?: string): string;
 
 /**
  * @function formatMMSS
@@ -13064,7 +13159,7 @@ type FontProperties = {
  */
 declare function loadLocalFont(font: FontProperties): void;
 
-export { $, AccessLevel, ActionMode, Anchor, AnchorPoint, ApplyDefaultsMergeProperties, BasicInputEvents, ClickMode, ClosestOrigin, Color, ContentSwitchMode, DefaultClickEventName, DefaultDragEventName, DefaultEventName, DefaultKeyEventName, DefaultMoveEventName, DefaultWheelEventName, Delegate, Direction, GradumBaseElement, GradumButton, GradumButtonPopup, GradumClickEventName, GradumConstrainer, GradumContentSwitch, GradumContextManager, GradumDragEvent, GradumDragEventName, GradumDrawer, GradumDropdown, GradumElement, GradumEmitter, GradumEvent, GradumEventManager, GradumEventName, GradumGrid, GradumHandler, GradumHeadlessElement, GradumIcon, GradumIconSwitch, GradumIconToggle, GradumInput, GradumInteractEventName, GradumInteractor, GradumKeyEvent, GradumKeyEventName, GradumLabelElement, GradumMap, GradumMarkingMenu, GradumModel, GradumMovable, GradumMoveEventName, GradumNestedMap, GradumNodeList, GradumNumericalInput, GradumObserver, GradumOperator, GradumPopup, GradumProxiedElement, GradumQueue, GradumRect, GradumRichElement, GradumSelect, GradumSelectElement, GradumSelectInputEvent, GradumSelectWheel, GradumSelector, GradumTool, GradumView, GradumWeakSet, GradumWheelEvent, GradumWheelEventName, GradumYModel, InOut, InputDevice, Listener, ListenerSet, MathMLNamespace, MathMLTags, NonPassiveEvents, OnOff, Open, Point, PopupFallbackMode, Propagation, Range, RegistryCategory, Reifect, Shown, Side, SideH, SideV, StatefulReifect, SvgNamespace, SvgTags, a, aabbCorners, addInYArray, addInYMap, addRegistryCategory, alphabeticalSorting, areEqual, areSimilar, attachListenersAndBehaviors, auto, behavior, blindElement, blobToUrl, button, cache, callOnce, callOncePerInstance, camelToKebabCase, canvas, checker, clearCache, clearCacheEntry, clearUrlParams, closestPointOnAabb, closestPointOnEdge, closestPointOnSegment, constrainer, createProxy, createYArray, createYDoc, createYMap, css, dataSignal, deepObserveAll, deepObserveAny, define, detachListenersAndBehaviors, disposeEffect, div, drawer, eachEqualToAny, effect, element, equalToAny, expose, fetchSvg, findRegistered, flexCol, flexColCenter, flexRow, flexRowCenter, form, formatHHMMSS, formatMMSS, formatMmSs, g, generateTagFunction, getAllRegistered, getConstructorChain, getDeclaringPrototype, getEventPosition, getFileExtension, getFirstDescriptorInChain, getFirstPrototypeInChainWith, getPrototypeChain, getRegisteredByCategories, getRegisteredElements, getRegisteredEntry, getRegisteredMvc, getSignal, getSuperDescriptor, getSuperMethod, getUrlParam, getVideoDuration, gr, gradum, gradumify, h1, h2, h3, h4, h5, h6, handler, hasPropertyInChain, hasSeparatingAxisForPolygons, hashBySize, hashString, img, initializeEffects, input, interactor, intersectSegments, isNull, isPointInConvexPolygon, isUndefined, isolatedModelSignal, jsonToYjs, kebabToCamelCase, linearInterpolation, link, listener, loadLocalFont, markDirty, markDirtyPath, mod, mutator, nestedModelSignal, observe, operator, p, parse, pointInsideRect, polygonsIntersect, projectPolygonOntoAxis, pushUrlParams, randomFromRange, randomId, randomString, reattachListenersAndBehaviors, removeFromYArray, replaceUrlParams, segmentIntersectsPolygon, setSignal, signal, solver, spacer, span, stringify, style, stylesheet, textToElement, textarea, tool, trackSignal, trim, untrack, urlToBlob, video };
+export { $, AccessLevel, ActionMode, Anchor, AnchorPoint, ApplyDefaultsMergeProperties, BasicInputEvents, ClickMode, ClosestOrigin, Color, ContentSwitchMode, DefaultClickEventName, DefaultDragEventName, DefaultEventName, DefaultKeyEventName, DefaultMoveEventName, DefaultWheelEventName, Delegate, Direction, GradumBaseElement, GradumButton, GradumButtonPopup, GradumClickEventName, GradumConstrainer, GradumContentSwitch, GradumContextManager, GradumDragEvent, GradumDragEventName, GradumDrawer, GradumDropdown, GradumElement, GradumEmitter, GradumEvent, GradumEventManager, GradumEventName, GradumGrid, GradumHandler, GradumHeadlessElement, GradumIcon, GradumIconSwitch, GradumIconToggle, GradumInput, GradumInteractEventName, GradumInteractor, GradumKeyEvent, GradumKeyEventName, GradumLabelElement, GradumMap, GradumMarkingMenu, GradumModel, GradumMovable, GradumMoveEventName, GradumNestedMap, GradumNodeList, GradumNumericalInput, GradumObserver, GradumOperator, GradumPopup, GradumProxiedElement, GradumQueue, GradumRect, GradumRichElement, GradumSelect, GradumSelectElement, GradumSelectInputEvent, GradumSelectWheel, GradumSelector, GradumTool, GradumView, GradumWeakSet, GradumWheelEvent, GradumWheelEventName, GradumYModel, InOut, InputDevice, Listener, ListenerSet, MathMLNamespace, MathMLTags, NonPassiveEvents, OnOff, Open, Point, PopupFallbackMode, Propagation, Range, RegistryCategory, Reifect, Shown, Side, SideH, SideV, StatefulReifect, SvgNamespace, SvgTags, a, aabbCorners, addInYArray, addInYMap, addRegistryCategory, alphabeticalSorting, areEqual, areSimilar, attachListenersAndBehaviors, auto, behavior, blindElement, blobToUrl, button, cache, callOnce, callOncePerInstance, camelToKebabCase, camelToSentenceCase, canvas, checker, clearCache, clearCacheEntry, clearUrlParams, closestPointOnAabb, closestPointOnEdge, closestPointOnSegment, constrainer, createProxy, createYArray, createYDoc, createYMap, css, dataSignal, deepObserveAll, deepObserveAny, define, detachListenersAndBehaviors, disposeEffect, div, drawer, eachEqualToAny, effect, element, equalToAny, expose, fetchSvg, findRegistered, flexCol, flexColCenter, flexRow, flexRowCenter, form, formatHHMMSS, formatMMSS, formatMmSs, g, generateTagFunction, getAllRegistered, getConstructorChain, getDeclaringPrototype, getEventPosition, getFileExtension, getFirstDescriptorInChain, getFirstPrototypeInChainWith, getPrototypeChain, getRegisteredByCategories, getRegisteredElements, getRegisteredEntry, getRegisteredMvc, getSignal, getSuperDescriptor, getSuperMethod, getUrlParam, getVideoDuration, gr, gradum, gradumify, h1, h2, h3, h4, h5, h6, handler, hasPropertyInChain, hasSeparatingAxisForPolygons, hashBySize, hashString, img, initializeEffects, input, interactor, intersectSegments, isNull, isPointInConvexPolygon, isUndefined, isolatedModelSignal, jsonToYjs, kebabToCamelCase, linearInterpolation, link, listener, loadLocalFont, markDirty, markDirtyPath, mod, mutator, nestedModelSignal, observe, operator, p, parse, pointInsideRect, polygonsIntersect, projectPolygonOntoAxis, pushUrlParams, randomFromRange, randomId, randomString, reattachListenersAndBehaviors, removeFromYArray, replaceUrlParams, segmentIntersectsPolygon, setSignal, signal, solver, spacer, span, stringify, style, stylesheet, textToElement, textarea, tool, toolSignal, trackSignal, trim, untrack, urlToBlob, video };
 export type { ApplyDefaultsOptions, AutoOptions, BasicPropertyConfig, BlockStoreType, CacheOptions, ChildHandler, CloneElementOptions, ConstrainerAddCallbackProperties, ConstrainerCallbackProperties, ConstrainerChecker, ConstrainerMutator, ConstrainerMutatorProperties, ConstrainerSolver, Coordinate, CurryToolProperties, DefaultEventNameEntry, DefaultEventNameKey, DefineOptions, ElementTagDefinition, ElementTagMap, EnabledGradumEventTypes, FeedforwardProperties, FlatKeyType, FlexRect, FontProperties, Gradum, GradumButtonPopupProperties, GradumConstrainerProperties, GradumContentSwitchProperties, GradumDragEventProperties, GradumDrawerProperties, GradumDropdownProperties, GradumElementDefaultInterface, GradumElementMvcInterface, GradumElementProperties, GradumElementPropertiesMap, GradumElementTagNameMap, GradumElementUiInterface, GradumEventManagerLockStateProperties, GradumEventManagerProperties, GradumEventManagerStateProperties, GradumEventNameEntry, GradumEventNameKey, GradumEventProperties, GradumHeadlessProperties, GradumIconProperties, GradumIconSwitchProperties, GradumIconToggleProperties, GradumInputProperties, GradumInteractorProperties, GradumKeyEventProperties, GradumLabelElementProperties, GradumMarkingMenuProperties, GradumModelProperties, GradumModelProxy, GradumNestedModelOptions, GradumNumericalInputProperties, GradumObserverProperties, GradumOperatorProperties, GradumPopupProperties, GradumProperties, GradumProxiedProperties, GradumRawEventProperties, GradumRectProperties, GradumRichElementProperties, GradumSelectElementProperties, GradumSelectInputEventProperties, GradumSelectProperties, GradumSelectWheelProperties, GradumSelectWheelStylingProperties, GradumToolProperties, GradumViewProperties, GradumWheelEventProperties, GradumifyOptions, HTMLElementMutableFields, HTMLElementNonFunctions, HTMLTag, HitResolver, KeyType, ListenerCallback, ListenerOptions, ListenerProperties, MakeConstrainerOptions, MakeToolOptions, MatchListenerProperties, MathMLTag, MvcBlockKeyType, MvcBlocksType, MvcFlatKeyType, MvcGenerationProperties, MvcProperties, NodeListSlot, NodeListType, PartialRecord, PreventDefaultOptions, PreventDefaultsSetting, PropertyConfig, RegistryEntry, ReifectAppliedOptions, ReifectEnabledObject, ReifectInterpolator, ReifectObjectData, ReifectOnSwitchCallback, SVGTag, SVGTagMap, ScopedKey, SetToolOptions, SignalBox, SignalEntry, StateInterpolator, StateSpecificProperty, StatefulReifectCoreProperties, StatefulReifectProperties, StatelessPropertyConfig, StatelessReifectCoreProperties, StatelessReifectProperties, StylesRoot, StylesType, ToolBehaviorCallback, ToolBehaviorOptions, ValidElement, ValidHTMLElement, ValidMathMLElement, ValidNode, ValidSVGElement, ValidTag, YDocumentProperties };
 
 // Flattened from relative module augmentations
@@ -13316,6 +13411,19 @@ interface GradumSelector {
          */
         makeTool(toolName: string, options?: MakeToolOptions): this;
         /**
+         * @function unmakeTool
+         * @category Tools
+         * @description Undoes {@link GradumSelector.makeTool}: the element is no longer that tool, and what activated
+         * it no longer does. If it was the current tool, there is none anymore. Other elements carrying the same
+         * tool are not affected. Called for you when a {@link GradumTool} is removed from the element.
+         *
+         * *Note: what a `customActivation` set up is its own to undo.*
+         * @param {string} [toolName] - The name of the tool. Defaults to the element's first tool.
+         * @param {GradumEventManager} [manager] - The associated event manager (defaults to `GradumEventManager.instance`).
+         * @returns {this} Itself for chaining.
+         */
+        unmakeTool(toolName?: string, manager?: GradumEventManager): this;
+        /**
          * @function isTool
          * @category Tools
          * @description Whether this element is registered as a tool for the provided manager.
@@ -13339,6 +13447,23 @@ interface GradumSelector {
          * @returns {string} The first tool name, if any.
          */
         getToolName(manager?: GradumEventManager): string;
+        /**
+         * @function toolIsCurryOf
+         * @category Tools
+         * @description Returns the name of the tool that one of this element's tools was curried from (see
+         * {@link GradumTool.curry}).
+         * @param {string} [curriedToolName=this.getToolName()] - The name of the element's tool to check. Useful when
+         * the element has more than one.
+         * @param {GradumEventManager} [manager] - The associated event manager (defaults to `GradumEventManager.instance`).
+         * @returns {string} The name of the original tool, or `undefined` if the tool is not curried or the element
+         * doesn't have it.
+         * @example
+         * ```ts
+         * const button = GradumButton.create({tools: BucketTool.curry({toolName: "greenPaint"})});
+         * gradum(button).toolIsCurryOf("greenPaint"); //"bucket"
+         * ```
+         */
+        toolIsCurryOf(curriedToolName?: string, manager?: GradumEventManager): string;
         /**
          * @function onToolActivate
          * @category Tools
@@ -13496,9 +13621,11 @@ interface GradumSelector {
          * @function embedTool
          * @category Tools
          * @description Embeds this tool into a target node, so all interactions on the tool element apply to the
-         * defined target. While embedded, clicking the tool element doesn't make it the current tool. Give the tool a
+         * defined target. As with any other tool, what the target doesn't handle is passed on to its parents, one
+         * after the other, until one does. While embedded, clicking the tool element doesn't make it the current tool. Give the tool a
          * `customActivation` if it should.
-         * @param {Node} target - The node to manipulate when interacting with the tool element itself.
+         * @param {Node} target - The node to manipulate when interacting with the tool element itself. Pass `undefined`
+         * to no longer embed the tool.
          * @param {GradumEventManager} [manager] - The associated manager (defaults to `GradumEventManager.instance`).
          * @returns {this} Itself for chaining.
          */
@@ -13939,7 +14066,8 @@ interface GradumSelector<Type extends object = Node> {
         /**
          * @function removeTool
          * @category MVC
-         * @description Removes the given tool from the element's MVC structure and unlinks it.
+         * @description Removes the given tool from the element's MVC structure and unlinks it. The element is no
+         * longer that tool, so another one can take its place.
          * @param {string | GradumTool} keyOrInstance - The tool's key or instance to remove.
          * @returns {this} Itself, allowing for method chaining.
          */

@@ -16,13 +16,13 @@ demo-toolbar {
     box-shadow: 0 8px 24px rgb(0 0 0 / 8%), 0 1px 2px rgb(0 0 0 / 5%);
 }
 
-demo-toolbar .gradum-icon {
+.demo-button .gradum-icon {
     display: block;
     width: 1.4em;
     height: 1.4em;
 }
 
-demo-toolbar > .gradum-button {
+.demo-button {
     padding: 7px;
     border-radius: calc(var(--radius) - 4px);
 
@@ -40,26 +40,26 @@ demo-toolbar > .gradum-button {
     transition: background-color 120ms ease, color 120ms ease;
 }
 
-demo-toolbar svg {
+.demo-button svg {
     fill: var(--muted);
 }
 
-demo-toolbar > .gradum-button:hover {
+.demo-button:hover {
     background-color: var(--hover);
     color: var(--text);
 }
 
 /* The active tool. Filled rather than outlined, so which mode you are in reads at a glance. */
-demo-toolbar > .gradum-button.selected {
+.demo-button.selected {
     background-color: var(--active);
     color: var(--text);
 }
 
-demo-toolbar > .gradum-button:hover svg, demo-toolbar > .gradum-button.selected svg {
+.demo-button:hover svg, .demo-button.selected svg {
     fill: var(--text);
 }
 
-demo-toolbar > .gradum-button > * {
+.demo-button > * {
     margin: 0;
     padding: 0;
 }

@@ -411,7 +411,8 @@ declare module "../gradumSelector" {
         /**
          * @function removeTool
          * @category MVC
-         * @description Removes the given tool from the element's MVC structure and unlinks it.
+         * @description Removes the given tool from the element's MVC structure and unlinks it. The element is no
+         * longer that tool, so another one can take its place.
          * @param {string | GradumTool} keyOrInstance - The tool's key or instance to remove.
          * @returns {this} Itself, allowing for method chaining.
          */

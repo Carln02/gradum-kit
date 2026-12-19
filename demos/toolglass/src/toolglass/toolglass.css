@@ -17,7 +17,7 @@ demo-toolglass {
     box-shadow: 0 4px 12px rgb(0 0 0 / 8%);
 }
 
-.toolglass-slot:empty {
+.toolglass-slot:not(.filled) {
     border-style: dashed;
     border-color: var(--muted);
 }
@@ -26,8 +26,122 @@ demo-toolglass {
     background-color: var(--hover);
 }
 
-.toolglass-slot.selected {
+.toolglass-slot > .gradum-icon {
+    display: block;
+    width: 20px;
+    height: 20px;
+}
+
+.toolglass-slot svg {
+    fill: var(--muted);
+}
+
+.toolglass-slot > span {
+    padding: 4px;
+    font-size: 10px;
+    line-height: 1.1;
+    text-align: center;
+}
+
+.toolglass-slot > span:empty {
+    display: none;
+}
+
+/* The handles show little or nothing of their own outside of a selection box. */
+.toolglass-preview > demo-handle {
+    width: 20px;
+    height: 20px;
+    margin: 0;
+    background: url("assets/resize.svg") center / contain no-repeat;
+    border: none;
+    opacity: 0.5;
+}
+
+.toolglass-preview > demo-handle.rotate-handle {
+    background-image: url("assets/rotate.svg");
+}
+
+.editing .toolglass-slot.filled {
+    cursor: grab;
+}
+
+.toolglass-edit {
+    position: absolute;
+    left: 100px;
+    top: 0;
+    box-sizing: border-box;
+    width: 30px;
+    height: 30px;
+    padding: 6px;
+    transform: translate(-50%, -50%);
+
+    background-color: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 50%;
+    box-shadow: 0 2px 6px rgb(0 0 0 / 12%);
+    cursor: pointer;
+}
+
+.toolglass-edit .gradum-icon {
+    display: block;
+    width: 16px;
+    height: 16px;
+    margin: 0;
+}
+
+.toolglass-edit svg {
+    fill: var(--muted);
+    stroke: none;
+}
+
+.toolglass-edit:hover {
+    background-color: var(--hover);
+}
+
+.editing > .toolglass-edit {
     background-color: var(--active);
+}
+
+.toolglass-curry {
+    display: none;
+    position: absolute;
+    box-sizing: border-box;
+    padding: 6px 10px;
+    transform: translate(-50%, -50%);
+
+    background-color: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 100px;
+    box-shadow: 0 2px 6px rgb(0 0 0 / 12%);
+    color: var(--text);
+    white-space: nowrap;
+    user-select: none;
+    cursor: pointer;
+}
+
+.toolglass-curry > * {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1;
+}
+
+.editing .toolglass-curry.shown {
+    display: block;
+}
+
+.toolglass-curry:hover {
+    background-color: var(--active);
+}
+
+.toolglass-preview {
+    z-index: 20;
+    opacity: 0.5;
+    pointer-events: none;
+}
+
+.toolglass-preview * {
+    pointer-events: none !important;
 }
 
 .toolglass-handle {

@@ -26,10 +26,14 @@ export class GroupInteractor extends GradumInteractor {
     //The selected object the event acts on, if any, and the tool it does so with. A handle acts on its own object, with its own tool.
     protected findAction(e: GradumEvent): {original?: Node, toolName?: string} {
         let node = e.target as Node;
+        let toolName: string = e.toolName;
+        let embedded: Node;
         while (node) {
-            const embedded = gradum(node).getEmbeddedToolTarget(this.manager);
-            if (embedded) return {original: embedded, toolName: gradum(node).getToolName(this.manager)};
-            if (this.context.has(node)) return {original: node, toolName: e.toolName};
+            if (!embedded && (embedded = gradum(node).getEmbeddedToolTarget(this.manager))) {
+                toolName = gradum(node).getToolName(this.manager);
+                node = embedded;
+            }
+            if (this.context.has(node)) return {original: node, toolName};
             node = node.parentNode;
         }
         return {};

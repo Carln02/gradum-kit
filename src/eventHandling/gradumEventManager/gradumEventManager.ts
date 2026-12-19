@@ -557,6 +557,28 @@ class GradumEventManager<ToolType extends string = string> extends GradumBaseEle
     }
 
     /**
+     * @function removeTool
+     * @description Undo {@link GradumEventManager.addTool}: the instance is no longer found under that name, and
+     * stops being the current tool if it was. The name's keyboard key is freed once no instance is left.
+     * @param {ToolType} toolName - The name the instance was registered under.
+     * @param {Node} tool - The tool instance.
+     */
+    public removeTool(toolName: ToolType, tool: Node) {
+        const tools = this.model.tools.get(toolName);
+        if (!tools?.has(tool)) return;
+        if (this.getToolName(tool) === toolName) for (const [mode, current] of [...this.model.currentTools]) {
+            if (current === tool) this.setTool(undefined, mode, {setAsNoAction: false});
+        }
+
+        tools.delete(tool);
+        if (tools.size > 0) return;
+        this.model.tools.delete(toolName);
+        for (const [key, name] of [...this.model.mappedKeysToTool]) {
+            if (name === toolName) this.model.mappedKeysToTool.delete(key);
+        }
+    }
+
+    /**
      * @function setTool
      * @description Make a tool the current one for a click mode, so interactions in that mode are
      * attributed to it. The previously held tool is deselected and deactivated first, and

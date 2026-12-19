@@ -117,7 +117,7 @@ describe("a tool is engaged through the element the interaction reached", () => 
 
             @behavior() public drag() {
                 seen.push(this.stamp);
-                return Propagation.propagate;
+                return Propagation.stopPropagation;
             }
         }
 
@@ -145,7 +145,7 @@ describe("a tool is engaged through the element the interaction reached", () => 
 
             @behavior() public drag() {
                 used.push(this.corner);
-                return Propagation.propagate;
+                return Propagation.stopPropagation;
             }
         }
 

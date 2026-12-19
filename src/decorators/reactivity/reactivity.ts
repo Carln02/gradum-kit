@@ -5,8 +5,17 @@ import {EffectUtils} from "./reactivity.effect";
 import {GradumModel} from "../../mvc/model/model";
 import {KeyType} from "../../types/basic.types";
 
-const utils = new ReactivityUtils();
-const signalUtils = new SignalUtils(utils);
+/**
+ * @internal
+ * @description The reactivity state, shared with the signal decorators defined in other files.
+ */
+export const utils = new ReactivityUtils();
+
+/**
+ * @internal
+ * @description What the signal decorators are made with, including those defined in other files.
+ */
+export const signalUtils = new SignalUtils(utils);
 const effectUtils = new EffectUtils(utils);
 
 /**

@@ -1,7 +1,7 @@
-import {gradum, GradumDragEvent, GradumInteractor, GradumKeyEvent, listener, Point} from "../../../../build/gradum-kit.esm";
+import {GradumInteractor, GradumKeyEvent, listener, Point} from "../../../../build/gradum-kit.esm";
 import type {Toolglass} from "./toolglass";
 
-//Space held shows the toolglass at the cursor until released, which picks the slot the cursor moved towards.
+//Space held shows the toolglass at the cursor until released. Released over the edit button, it stays, to be edited.
 //Space pressed twice pins it, and unpins it. While pinned, a single press brings it to the cursor.
 export class ToolglassKeyInteractor extends GradumInteractor<Toolglass> {
     public keyName = "key";
@@ -23,7 +23,6 @@ export class ToolglassKeyInteractor extends GradumInteractor<Toolglass> {
         if (isDoublePress) this.element.pinned = !this.element.pinned;
 
         this.held = !isDoublePress && !this.element.pinned;
-        if (this.held) this.element.select.deselectAll();
         const position = e.position ?? new Point(window.innerWidth / 2, window.innerHeight / 2);
         if (isDoublePress && !this.element.pinned) this.element.show(false);
         else this.element.show(true, position);
@@ -32,18 +31,8 @@ export class ToolglassKeyInteractor extends GradumInteractor<Toolglass> {
     @listener() protected keyReleased(e: GradumKeyEvent) {
         if (e.keyReleased !== " " || !this.held) return;
         this.held = false;
-        this.highlight(null);
-        this.element.selectEntryInDirection(e.position);
-        this.element.show(false);
-    }
-
-    //On the root element, since move events only reach what is under the cursor, which leaves the document out.
-    @listener({target: document.documentElement}) protected move(e: GradumDragEvent) {
-        if (this.held) this.highlight(this.element.getEntryInDirection(e.position));
-    }
-
-    protected highlight(slot: HTMLElement) {
-        this.element.slots.forEach(entry => gradum(entry).toggleClass("targeted", entry === slot));
+        if (this.element.isOnEditButton(e.position)) this.element.editing = true;
+        if (!this.element.pinned) this.element.show(false);
     }
 
     protected isTyping(): boolean {

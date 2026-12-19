@@ -269,6 +269,7 @@ export function setupElementFunctions() {
             properties.data = clonedData;
         }
         try { Object.assign(properties, gradum(originElement).getMvcDifference()); } catch {}
+        for (const key of exclude) if (!force.has(key)) delete properties[key];
 
         let clone: any;
         if (typeof constructor.create === "function") {

@@ -37,7 +37,7 @@ export class SelectionBox extends GradumElement {
 
     protected setupUIElements() {
         super.setupUIElements();
-        this.rotateHandles = corners.map(anchor => Handle.create({anchor, classes: "rotate-handle", tools: RotateTool}));
+        this.rotateHandles = corners.map(anchor => Handle.create({anchor, outside: true, classes: "rotate-handle", tools: RotateTool}));
         this.resizeHandles = corners.map(anchor => Handle.create({anchor, classes: "resize-handle", tools: ResizeTool}));
     }
 

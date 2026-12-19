@@ -1,3 +1,4 @@
+import {gradum} from "../../../../gradumFunctions/gradumFunctions";
 import {afterEach, beforeEach, describe, expect, it, vi} from "vitest";
 import {GradumIcon} from "../icon";
 import {GradumIconSwitch} from "../iconSwitch/iconSwitch";
@@ -28,6 +29,31 @@ describe("icon loading", () => {
         expect((plain.element as SVGElement).style.fill).toBe("");
         expect(onLoaded).toHaveBeenCalledTimes(1);
         expect(onLoaded.mock.calls[0][0]).toBe(icon.element);
+    });
+
+    it("shows its image in a deep clone", async () => {
+        const icon = GradumIcon.create({icon: "share"});
+        await wait();
+        const clone = gradum(icon).clone({deepCloneNodes: true}) as GradumIcon;
+        await wait();
+        expect(clone.querySelectorAll("svg")).toHaveLength(1);
+        expect(clone.element).toBe(clone.querySelector("svg"));
+        expect(icon.querySelectorAll("svg")).toHaveLength(1);
+    });
+
+    it("tells when there is no such icon, unless another one was asked for since", async () => {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        vi.stubGlobal("fetch", async (path: string) => ({
+            ok: !path.includes("missing"), text: async () => `<svg xmlns="http://www.w3.org/2000/svg"/>`
+        }));
+        const [onFailed, onFailedFirst] = [vi.fn(), vi.fn()];
+        GradumIcon.create({icon: "missing", onFailed});
+        const replaced = GradumIcon.create({icon: "missing", onFailed: onFailedFirst});
+        replaced.icon = "share";
+        await wait();
+        expect(onFailed).toHaveBeenCalledTimes(1);
+        expect(onFailedFirst).not.toHaveBeenCalled();
+        vi.restoreAllMocks();
     });
 
     it("loads a switch under the name of its default state only", async () => {

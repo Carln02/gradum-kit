@@ -22,6 +22,7 @@ import {Listener} from "../../gradumComponents/datatypes/listener/listener";
  * becomes the one a named tool is being used through.
  * @property {Map<string, Delegate<(target: Node) => void>>} disengagementDelegates - Fired when another
  * element takes over.
+ * @property {Map<string, (() => void)[]>} undo - What to call to take back what making a named tool set up.
  */
 type ElementData = {
     tools: Set<string>,
@@ -31,7 +32,8 @@ type ElementData = {
     activationDelegates: Map<string, Delegate<() => void>>,
     deactivationDelegates: Map<string, Delegate<() => void>>,
     engagementDelegates: Map<string, Delegate<(target: Node, toolInstance: object) => void>>,
-    disengagementDelegates: Map<string, Delegate<(target: Node, toolInstance: object) => void>>
+    disengagementDelegates: Map<string, Delegate<(target: Node, toolInstance: object) => void>>,
+    undo: Map<string, (() => void)[]>
 };
 
 /**
@@ -41,6 +43,7 @@ type ElementData = {
  * carrying that tool is currently being used through.
  * @property {ListenerSet<Node, ToolBehaviorCallback>} behaviors - The tool's behaviors.
  * @property {string[]} [variationOf] - Names of the tools it is a variation of, whose ignore rules it follows.
+ * @property {string} [curryOf] - Name of the tool it was curried from.
  * @property {WeakRef<Node>} [engagedHost] - The element the tool is currently being used through. Held
  * weakly: being engaged never keeps an element alive.
  * @property {WeakRef<Node>} [engagedTarget] - What that element's tool was acting on, kept so it can be
@@ -49,6 +52,7 @@ type ElementData = {
 type ToolData = {
     behaviors: ListenerSet<Node, ToolBehaviorCallback>,
     variationOf?: string[],
+    curryOf?: string,
     engagedHost?: WeakRef<Node>,
     engagedTarget?: WeakRef<Node>
 };
@@ -85,6 +89,7 @@ export class ToolFunctionsUtils {
             deactivationDelegates: new Map(),
             engagementDelegates: new Map(),
             disengagementDelegates: new Map(),
+            undo: new Map(),
         }));
     }
 
@@ -184,6 +189,40 @@ export class ToolFunctionsUtils {
         this.getElementData(element, manager).tools.add(toolName);
     }
 
+    /**
+     * @function onForget
+     * @description Note how to take back something set up for a named tool, for {@link forgetTool} to do.
+     * @param {Node} element - The element that is the tool.
+     * @param {string} toolName - The name of the tool.
+     * @param {GradumEventManager} manager - The associated event manager.
+     * @param {() => void} undo - Takes it back.
+     */
+    public onForget(element: Node, toolName: string, manager: GradumEventManager, undo: () => void): void {
+        this.getOrCreate(this.getElementData(element, manager).undo, toolName, () => []).push(undo);
+    }
+
+    /**
+     * @function forgetTool
+     * @description Undo {@link saveTool} and everything noted with {@link onForget}. An element left without any
+     * tool has no embedded target either.
+     * @param {Node} element - The element that is the tool.
+     * @param {string} toolName - The name of the tool.
+     * @param {GradumEventManager} manager - The associated event manager.
+     */
+    public forgetTool(element: Node, toolName: string, manager: GradumEventManager): void {
+        if (element instanceof GradumSelector) element = element.element;
+        if (!element) return;
+        const data = this.getElementData(element, manager);
+        if (!data.tools.has(toolName)) return;
+
+        if (this.getEngagedTool(toolName, manager) === element) this.engageTool(undefined, toolName, undefined, manager);
+        manager.removeTool(toolName, element);
+        data.undo.get(toolName)?.forEach(undo => undo());
+        data.undo.delete(toolName);
+        data.tools.delete(toolName);
+        if (!data.tools.size) data.embeddedTarget = undefined;
+    }
+
     public getToolNames(element: Node, manager: GradumEventManager): string[] {
         if (element instanceof GradumSelector) element = element.element;
         if (!element) return [];
@@ -192,10 +231,9 @@ export class ToolFunctionsUtils {
 
     public setEmbeddedToolTarget(element: Node, target: Node, manager: GradumEventManager): void {
         if (target instanceof GradumSelector) target = target.element;
-        if (!target) return;
         if (element instanceof GradumSelector) element = element.element;
         if (!element) return;
-        this.getElementData(element, manager).embeddedTarget = target;
+        this.getElementData(element, manager).embeddedTarget = target ?? undefined;
     }
 
     public getEmbeddedToolTarget(element: Node, manager: GradumEventManager): Node {
@@ -250,6 +288,14 @@ export class ToolFunctionsUtils {
 
     public setVariationOf(toolName: string, originals: string[], manager: GradumEventManager): void {
         this.getToolsData(manager, toolName).variationOf = originals;
+    }
+
+    public setCurryOf(toolName: string, original: string, manager: GradumEventManager): void {
+        this.getToolsData(manager, toolName).curryOf = original;
+    }
+
+    public getCurryOf(toolName: string, manager: GradumEventManager): string {
+        return this.getToolsData(manager, toolName).curryOf;
     }
 
     public isToolIgnored(element: Node, toolName: string, type: string, manager: GradumEventManager): boolean {

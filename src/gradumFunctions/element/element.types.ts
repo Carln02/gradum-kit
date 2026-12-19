@@ -14,7 +14,8 @@ import {GradumElementProperties} from "../../gradumElement/gradumElement.types";
  * @description Controls what {@link GradumSelector.clone} carries over to the copy. By default a clone gets
  * the origin's own fields but shares object and node references; these options let you deepen or narrow
  * that per field.
- * @property {PropertyKey[]} [exclude] - Fields to leave off the clone entirely.
+ * @property {PropertyKey[]} [exclude] - Fields to leave off the clone entirely, pieces included: `"tools"`
+ * gives a clone that looks the same without carrying the tools.
  * @property {PropertyKey[]} [forceInclude] - Fields to copy even though they would normally be skipped.
  * @property {PropertyKey[]} [deepClone] - Fields to deep-clone rather than copy by reference.
  * @property {PropertyKey[]} [copyReference] - Fields to copy by reference even under a deep-clone setting.

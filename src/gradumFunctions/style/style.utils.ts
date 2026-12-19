@@ -18,6 +18,8 @@ export class StyleFunctionsUtils {
     public setStyle(selector: GradumSelector<HTMLElement | SVGElement>, attribute: keyof CSSStyleDeclaration,
                       value: string | number, instant: boolean = false, apply: boolean = true): void {
         if (instant) {
+            //An older value still waiting for the next frame would otherwise replace this one.
+            delete this.data(selector.element)["pendingStyles"]?.[attribute];
             (selector.element.style as any)[attribute] = value.toString();
             return;
         }

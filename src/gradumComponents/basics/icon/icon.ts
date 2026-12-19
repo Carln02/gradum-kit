@@ -57,6 +57,12 @@ class GradumIcon<
     public onLoaded: (element: Element) => void;
 
     /**
+     * @description Called when the icon could not be loaded, for instance because there is no such file. Use it to
+     * show something else instead.
+     */
+    public onFailed: (error: any) => void;
+
+    /**
      * @description The type of the icon.
      */
     @observe @auto({
@@ -195,11 +201,15 @@ class GradumIcon<
         const token = ++this._loadToken;
         const element = this.getLoader(type)(path);
 
+        if (element instanceof HTMLImageElement) element.addEventListener("error", e => this.onFailed?.(e));
         if (element instanceof Element) this.setupLoadedElement(element);
         else element.then(element => {
             if (token !== this._loadToken) return;
             this.setupLoadedElement(element);
-        }).catch(error => console.error(`Failed to load icon: ${error}`));
+        }).catch(error => {
+            console.error(`Failed to load icon: ${error}`);
+            if (token === this._loadToken) this.onFailed?.(error);
+        });
     }
 
     private getLoader(type: string): (path: string) => Element | Promise<Element> {
@@ -214,7 +224,8 @@ class GradumIcon<
     }
 
     private setupLoadedElement(element: Element) {
-        if (this.element || !element) return;
+        //One that is not inside the icon is a leftover: a deep clone is given a copy of the original's.
+        if (!element || (this.element && this.contains(this.element))) return;
         if (element.parentElement) element = element.cloneNode(true) as Element;
 
         this.element = element;

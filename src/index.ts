@@ -26,6 +26,8 @@ import {effect,setSignal,signal,dataSignal,nestedModelSignal,isolatedModelSignal
 export {effect,setSignal,signal,dataSignal,nestedModelSignal,isolatedModelSignal,getSignal,trackSignal,markDirty,markDirtyPath,initializeEffects,disposeEffect,untrack};
 import {SignalEntry, SignalBox} from "./decorators/reactivity/reactivity.types";
 export {SignalEntry, SignalBox};
+import {toolSignal} from "./decorators/toolSignal/toolSignal";
+export {toolSignal};
 import {a,canvas,div,form,h1,h2,h3,h4,h5,h6,img,input,link,p,span,style,textarea,video,button} from "./elementCreation/basicElements";
 export {a,canvas,div,form,h1,h2,h3,h4,h5,h6,img,input,link,p,span,style,textarea,video,button};
 import {element, blindElement, generateTagFunction} from "./elementCreation/element";
@@ -268,8 +270,8 @@ import {randomString, randomFromRange, randomId} from "./utils/computations/rand
 export {randomString, randomFromRange, randomId};
 import {replaceUrlParams, getUrlParam, pushUrlParams, clearUrlParams} from "./utils/computations/url";
 export {replaceUrlParams, getUrlParam, pushUrlParams, clearUrlParams};
-import {camelToKebabCase, kebabToCamelCase} from "./utils/conversions/string";
-export {camelToKebabCase, kebabToCamelCase};
+import {camelToKebabCase, kebabToCamelCase, camelToSentenceCase} from "./utils/conversions/string";
+export {camelToKebabCase, kebabToCamelCase, camelToSentenceCase};
 import {formatMMSS, formatMmSs, formatHHMMSS} from "./utils/conversions/time";
 export {formatMMSS, formatMmSs, formatHHMMSS};
 import {urlToBlob, blobToUrl} from "./utils/conversions/url";

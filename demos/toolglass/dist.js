@@ -12042,7 +12042,15 @@
         }
     }
 
+    /**
+     * @internal
+     * @description The reactivity state, shared with the signal decorators defined in other files.
+     */
     const utils$a = new ReactivityUtils();
+    /**
+     * @internal
+     * @description What the signal decorators are made with, including those defined in other files.
+     */
     const signalUtils = new SignalUtils(utils$a);
     const effectUtils = new EffectUtils(utils$a);
     function signal(...args) {
@@ -12153,6 +12161,37 @@
         };
         for (const [, entry] of utils$a.data(target).propertyKeyMap)
                 dispose(entry);
+    }
+    /**
+     * @function untrack
+     * @group Decorators
+     * @category Effect
+     *
+     * @template T - The type returned by the callback.
+     * @description Read signals without subscribing to them. Signals read inside the callback are not recorded
+     * as dependencies of the surrounding `@effect`, so changing them later will not re-run it. Use it when an
+     * effect needs a value to compute with but should not fire when that value changes — reading a current
+     * index or a configuration flag, say, while only tracking the data being rendered.
+     * @param {() => T} fn - The callback to run outside the tracking context.
+     * @returns {T} Whatever the callback returns.
+     *
+     * @example
+     * ```ts
+     * @effect private render() {
+     *    // re-runs when `items` changes, but not when `verbose` does
+     *    this.draw(this.model.items, untrack(() => this.model.verbose));
+     * }
+     * ```
+     */
+    function untrack(fn) {
+        const prev = utils$a.activeEffect;
+        utils$a.activeEffect = null;
+        try {
+            return fn();
+        }
+        finally {
+            utils$a.activeEffect = prev;
+        }
     }
 
     /**
@@ -13021,6 +13060,22 @@
         if (!str || str.length == 0)
             return;
         return str.replace(/-([a-z])/g, g => g[1].toUpperCase());
+    }
+    /**
+     * @function camelToSentenceCase
+     * @group Utilities
+     * @category String
+     *
+     * @description Convert a camelCase string to Sentence case, to show a name to the user: `"addCircle"` gives
+     * `"Add circle"`.
+     * @param {string} [str] - The string to convert.
+     * @returns {string} The Sentence case string, or `undefined` if the input was empty or missing.
+     */
+    function camelToSentenceCase(str) {
+        if (!str || str.length == 0)
+            return;
+        const words = str.replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase();
+        return words[0].toUpperCase() + words.slice(1);
     }
 
     const utils$9 = new DefineDecoratorUtils();
@@ -17783,7 +17838,7 @@
             for (let i = 0; i < path.length; i++) {
                 if (!this.isDispatchable(path[i], expanded))
                     continue;
-                const propagate = gradum(path[i]).executeAction(type, toolName, e, undefined, undefined, this.element);
+                const propagate = gradum(path[i]).executeAction(type, toolName, e, { capture: false }, undefined, this.element);
                 if (propagate !== Propagation.propagate) {
                     e.stopPropagation();
                     break;
@@ -19077,6 +19132,31 @@
                     this.model.mappedKeysToTool.set(key, toolName);
             }
             /**
+             * @function removeTool
+             * @description Undo {@link GradumEventManager.addTool}: the instance is no longer found under that name, and
+             * stops being the current tool if it was. The name's keyboard key is freed once no instance is left.
+             * @param {ToolType} toolName - The name the instance was registered under.
+             * @param {Node} tool - The tool instance.
+             */
+            removeTool(toolName, tool) {
+                const tools = this.model.tools.get(toolName);
+                if (!tools?.has(tool))
+                    return;
+                if (this.getToolName(tool) === toolName)
+                    for (const [mode, current] of [...this.model.currentTools]) {
+                        if (current === tool)
+                            this.setTool(undefined, mode, { setAsNoAction: false });
+                    }
+                tools.delete(tool);
+                if (tools.size > 0)
+                    return;
+                this.model.tools.delete(toolName);
+                for (const [key, name] of [...this.model.mappedKeysToTool]) {
+                    if (name === toolName)
+                        this.model.mappedKeysToTool.delete(key);
+                }
+            }
+            /**
              * @function setTool
              * @description Make a tool the current one for a click mode, so interactions in that mode are
              * attributed to it. The previously held tool is deselected and deactivated first, and
@@ -20311,6 +20391,9 @@
                 Object.assign(properties, gradum(originElement).getMvcDifference());
             }
             catch { }
+            for (const key of exclude)
+                if (!force.has(key))
+                    delete properties[key];
             let clone;
             if (typeof constructor.create === "function") {
                 try {
@@ -21107,24 +21190,24 @@
             let propagation = Propagation.propagate;
             if (this.bypassManagerOn)
                 utils$5.bypassManager(this, manager, this.bypassManagerOn(event));
-            //Whether the event started inside a subtree that opted out of the given tool. Walks up from the
-            //event's target, crossing shadow boundaries, so ignoring a tool on a component also covers the inner
-            //nodes a click actually lands on. Memoized: executeAction is called once per element of the path.
+            //Whether a node is inside a subtree that opted out of the given tool. Walks up from it, crossing shadow
+            //boundaries, so ignoring a tool on a component also covers the inner nodes a click actually lands on.
+            const isInsideIgnoring = (node, tool) => {
+                while (node) {
+                    if (gradum(node).isToolIgnored(tool, type, manager))
+                        return true;
+                    node = node.parentNode ?? node.host;
+                }
+                return false;
+            };
+            //The same, for where the event started. Memoized: it is asked about for each target of the action.
             const originIgnoresCache = new Map();
             const originIgnoresTool = (tool) => {
                 if (!tool)
                     return false;
                 if (originIgnoresCache.has(tool))
                     return originIgnoresCache.get(tool);
-                let ignored = false;
-                let node = (event?.target ?? undefined);
-                while (node) {
-                    if (gradum(node).isToolIgnored(tool, type, manager)) {
-                        ignored = true;
-                        break;
-                    }
-                    node = node.parentNode ?? node.host;
-                }
+                const ignored = isInsideIgnoring((event?.target ?? undefined), tool);
                 originIgnoresCache.set(tool, ignored);
                 return ignored;
             };
@@ -21158,7 +21241,11 @@
                     return;
                 const ts = target instanceof GradumSelector ? target : gradum(target);
                 const boundSet = utils$5.getBoundListenersSet(target);
-                const entries = utils$5.getBoundListeners({ target, type, toolName: tool, options, manager });
+                //An explicit `capture: false` is the way up of a dispatch, whose way down already ran the capturing ones.
+                const entries = options.capture !== false
+                    ? utils$5.getBoundListeners({ target, type, toolName: tool, options, manager })
+                    : utils$5.getBoundListeners({ target, type, toolName: tool, options: { ...options, capture: undefined }, manager })
+                        .filter(entry => !entry.options?.capture);
                 checkConstrainers(target, tool);
                 if (entries.length === 0)
                     return;
@@ -21222,21 +21309,36 @@
                     //rather than by being held.
                     for (const toolName of objectTools)
                         this.engageTool(toolName, embeddedTarget, manager);
-                    for (const toolName of objectTools) {
-                        runListeners(embeddedTarget, toolName);
-                        if (propagation === Propagation.stopImmediatePropagation)
-                            return;
-                    }
-                    if (propagation !== Propagation.propagate)
-                        return;
-                    if (!options.capture)
-                        for (const toolName of objectTools) {
-                            applyTool(embeddedTarget, toolName);
+                    //From there it travels like any event does: up from the target until something handles it, or
+                    //down to it when capturing.
+                    const tools = objectTools.filter(toolName => !isInsideIgnoring(embeddedTarget, toolName));
+                    const path = [];
+                    for (let node = embeddedTarget; node; node = utils$5.parentOf(node))
+                        path.push(node);
+                    if (options.capture)
+                        path.reverse();
+                    for (const node of path) {
+                        //The active tool reaches what is above this element on its own, so it is not applied there twice.
+                        const nodeTools = tools.filter(toolName => toolName !== activeTool || node === embeddedTarget
+                            || !(event instanceof GradumEvent && event.dispatchPath?.includes(node)));
+                        for (const toolName of nodeTools) {
+                            runListeners(node, toolName);
                             if (propagation === Propagation.stopImmediatePropagation)
                                 return;
                         }
-                    if (propagation !== Propagation.propagate)
-                        return;
+                        if (propagation !== Propagation.propagate)
+                            return;
+                        let applied = Propagation.propagate;
+                        for (const toolName of nodeTools) {
+                            applyTool(node, toolName);
+                            if (propagation === Propagation.stopImmediatePropagation)
+                                return;
+                            applied = utils$5.processPropagation(propagation, applied, Propagation.propagate);
+                        }
+                        propagation = applied;
+                        if (propagation !== Propagation.propagate)
+                            return;
+                    }
                 }
                 runListeners(this, undefined);
             };
@@ -21380,6 +21482,8 @@
         }
         setStyle(selector, attribute, value, instant = false, apply = true) {
             if (instant) {
+                //An older value still waiting for the next frame would otherwise replace this one.
+                delete this.data(selector.element)["pendingStyles"]?.[attribute];
                 selector.element.style[attribute] = value.toString();
                 return;
             }
@@ -21585,6 +21689,7 @@
                 deactivationDelegates: new Map(),
                 engagementDelegates: new Map(),
                 disengagementDelegates: new Map(),
+                undo: new Map(),
             }));
         }
         getToolsData(manager, toolName) {
@@ -21679,6 +21784,42 @@
                 return;
             this.getElementData(element, manager).tools.add(toolName);
         }
+        /**
+         * @function onForget
+         * @description Note how to take back something set up for a named tool, for {@link forgetTool} to do.
+         * @param {Node} element - The element that is the tool.
+         * @param {string} toolName - The name of the tool.
+         * @param {GradumEventManager} manager - The associated event manager.
+         * @param {() => void} undo - Takes it back.
+         */
+        onForget(element, toolName, manager, undo) {
+            this.getOrCreate(this.getElementData(element, manager).undo, toolName, () => []).push(undo);
+        }
+        /**
+         * @function forgetTool
+         * @description Undo {@link saveTool} and everything noted with {@link onForget}. An element left without any
+         * tool has no embedded target either.
+         * @param {Node} element - The element that is the tool.
+         * @param {string} toolName - The name of the tool.
+         * @param {GradumEventManager} manager - The associated event manager.
+         */
+        forgetTool(element, toolName, manager) {
+            if (element instanceof GradumSelector)
+                element = element.element;
+            if (!element)
+                return;
+            const data = this.getElementData(element, manager);
+            if (!data.tools.has(toolName))
+                return;
+            if (this.getEngagedTool(toolName, manager) === element)
+                this.engageTool(undefined, toolName, undefined, manager);
+            manager.removeTool(toolName, element);
+            data.undo.get(toolName)?.forEach(undo => undo());
+            data.undo.delete(toolName);
+            data.tools.delete(toolName);
+            if (!data.tools.size)
+                data.embeddedTarget = undefined;
+        }
         getToolNames(element, manager) {
             if (element instanceof GradumSelector)
                 element = element.element;
@@ -21689,13 +21830,11 @@
         setEmbeddedToolTarget(element, target, manager) {
             if (target instanceof GradumSelector)
                 target = target.element;
-            if (!target)
-                return;
             if (element instanceof GradumSelector)
                 element = element.element;
             if (!element)
                 return;
-            this.getElementData(element, manager).embeddedTarget = target;
+            this.getElementData(element, manager).embeddedTarget = target ?? undefined;
         }
         getEmbeddedToolTarget(element, manager) {
             if (element instanceof GradumSelector)
@@ -21750,6 +21889,12 @@
         setVariationOf(toolName, originals, manager) {
             this.getToolsData(manager, toolName).variationOf = originals;
         }
+        setCurryOf(toolName, original, manager) {
+            this.getToolsData(manager, toolName).curryOf = original;
+        }
+        getCurryOf(toolName, manager) {
+            return this.getToolsData(manager, toolName).curryOf;
+        }
         isToolIgnored(element, toolName, type, manager) {
             const ignoredTools = this.getElementData(element, manager).ignoredTools;
             if (!ignoredTools.size)
@@ -21794,39 +21939,54 @@
                 options = {};
             if (!options.manager)
                 options.manager = GradumEventManager.instance;
-            options.manager.addTool(toolName, this.element, options.key);
+            const manager = options.manager;
+            const onForget = (undo) => utils$3.onForget(this, toolName, manager, undo);
+            const addTo = (delegate, callback) => {
+                delegate.add(callback);
+                onForget(() => delegate.remove(callback));
+            };
+            manager.addTool(toolName, this.element, options.key);
             if (options.customActivation && typeof options.customActivation === "function") {
-                options.customActivation(this, options.manager);
+                options.customActivation(this, manager);
             }
             else {
                 options.activationEvent ??= DefaultEventName.click;
                 options.clickMode ??= ClickMode.left;
-                this.on(options.activationEvent, () => {
+                const activate = () => {
                     //An embedded tool acts on its target directly, so using it doesn't make it the current tool.
-                    if (this.isEmbeddedTool(options.manager))
+                    if (this.isEmbeddedTool(manager))
                         return Propagation.propagate;
-                    options.manager.setTool(this.element, options.clickMode);
+                    manager.setTool(this.element, options.clickMode);
                     return Propagation.stopPropagation;
-                }, undefined, options.manager);
+                };
+                this.on(options.activationEvent, activate, undefined, manager);
+                onForget(() => this.removeListener(options.activationEvent, activate, manager));
             }
-            utils$3.saveTool(this, toolName, options.manager);
+            utils$3.saveTool(this, toolName, manager);
             if (options.variationOf)
-                utils$3.setVariationOf(toolName, options.variationOf, options.manager);
+                utils$3.setVariationOf(toolName, options.variationOf, manager);
+            if (options.curryOf)
+                utils$3.setCurryOf(toolName, options.curryOf, manager);
+            const onActivate = utils$3.getActivationDelegate(this, toolName, manager);
+            const onDeactivate = utils$3.getDeactivationDelegate(this, toolName, manager);
             if (options.activeClasses) {
                 const target = options.activeClassesTarget ?? document.body;
-                utils$3.getActivationDelegate(this, toolName, options.manager)
-                    .add(() => gradum(target).addClass(options.activeClasses));
-                utils$3.getDeactivationDelegate(this, toolName, options.manager)
-                    .add(() => gradum(target).removeClass(options.activeClasses));
+                addTo(onActivate, () => gradum(target).addClass(options.activeClasses));
+                addTo(onDeactivate, () => gradum(target).removeClass(options.activeClasses));
             }
             if (options.onActivate)
-                utils$3.getActivationDelegate(this, toolName, options.manager).add(options.onActivate);
+                addTo(onActivate, options.onActivate);
             if (options.onDeactivate)
-                utils$3.getDeactivationDelegate(this, toolName, options.manager).add(options.onDeactivate);
+                addTo(onDeactivate, options.onDeactivate);
             if (options.onEngage)
-                utils$3.getEngagementDelegate(this, toolName, options.manager).add(options.onEngage);
+                addTo(utils$3.getEngagementDelegate(this, toolName, manager), options.onEngage);
             if (options.onDisengage)
-                utils$3.getDisengagementDelegate(this, toolName, options.manager).add(options.onDisengage);
+                addTo(utils$3.getDisengagementDelegate(this, toolName, manager), options.onDisengage);
+            return this;
+        };
+        GradumSelector.prototype.unmakeTool = function _unmakeTool(toolName = this.getToolName(), manager = GradumEventManager.instance) {
+            if (toolName)
+                utils$3.forgetTool(this, toolName, manager);
             return this;
         };
         GradumSelector.prototype.isTool = function _isTool(manager = GradumEventManager.instance) {
@@ -21839,6 +21999,12 @@
             const toolNames = utils$3.getToolNames(this.element, manager);
             if (toolNames.length > 0)
                 return toolNames[0];
+        };
+        GradumSelector.prototype.toolIsCurryOf = function _toolIsCurryOf(curriedToolName, manager = GradumEventManager.instance) {
+            const toolNames = utils$3.getToolNames(this.element, manager);
+            const toolName = curriedToolName ?? toolNames[0];
+            if (toolNames.includes(toolName))
+                return utils$3.getCurryOf(toolName, manager);
         };
         /*
          *
@@ -25380,6 +25546,173 @@
         });
     }
 
+    const members = new WeakMap();
+    const sharedSignals = new WeakMap();
+    //Tool instances, and whether their name is settled.
+    const tools = new WeakMap();
+    //Instances that follow the tool of an element that has none yet.
+    const waiting = new WeakMap();
+    /**
+     * @decorator
+     * @function toolSignal
+     * @group Decorators
+     * @category Signal
+     *
+     * @description Stage-3 decorator that turns a member into a reactive signal whose value belongs to a tool. It is the
+     * same for everything that declares a member of that name for that tool, under the same event manager. Use it for what
+     * is about the tool itself, such as the color a bucket paints with, whichever element it is used from.
+     *
+     * Which tool it belongs to depends on what declares it, unless `toolName` is given:
+     * - **On a {@link GradumTool}**: that tool. A variation made with {@link GradumTool.curry} has its own name, and so its
+     * own value.
+     * - **On anything else** (a {@link GradumElement}, view, operator, interactor...): the first tool of its element. Until
+     * the element has one, the value is the instance's own.
+     *
+     * The first starting value given is the one kept, and whatever comes later takes it on in place of its own. Outside of
+     * the tool, declare the member without a starting value to leave it to the tool.
+     * @param {string} [toolName] - The name of the tool the value belongs to.
+     *
+     * @example
+     * ```ts
+     * class BucketTool extends GradumTool {
+     *   public toolName = "bucket";
+     *   @toolSignal() public color: string = "black";
+     * }
+     *
+     * //Follows the color of the bucket, and can change it.
+     * class ColorPreview extends GradumElement {
+     *   @toolSignal("bucket") public color: string;
+     *
+     *   @effect protected updateColor() { gradum(this).setStyle("backgroundColor", this.color ?? ""); }
+     * }
+     * ```
+     */
+    function toolSignal(toolName) {
+        return function (value, context) {
+            const key = context.name;
+            context.addInitializer(function () { getMember(this, key, toolName); });
+            const decorated = signalUtils.signalDecorator(value, context, function () { return getEntry(this, key, toolName).get(); }, function (v) { getEntry(this, key, toolName).set(v); });
+            if (context.kind !== "field")
+                return decorated;
+            return function (initial) {
+                getMember(this, key, toolName).entry.set(initial);
+                return initial;
+            };
+        };
+    }
+    /**
+     * @internal
+     * @function holdToolSignals
+     * @description Have a tool instance keep its {@link toolSignal}s to itself until {@link shareToolSignals} is called.
+     * While it is being built, it may not have its final name yet.
+     * @param {ToolInstance} tool - The tool instance.
+     */
+    function holdToolSignals(tool) {
+        tools.set(tool, false);
+    }
+    /**
+     * @internal
+     * @function shareToolSignals
+     * @description Connect the {@link toolSignal}s of a tool instance, and of whatever was waiting for its element to have
+     * a tool.
+     * @param {ToolInstance} tool - The tool instance, once it has its final name.
+     */
+    function shareToolSignals(tool) {
+        if (tools.get(tool))
+            return;
+        tools.set(tool, true);
+        connectAll(tool);
+        const followers = waiting.get(tool.element);
+        waiting.delete(tool.element);
+        followers?.forEach(follower => connectAll(follower));
+    }
+    /**
+     * @internal
+     * @function getToolSignals
+     * @description The current values of the {@link toolSignal}s that belong to a tool.
+     * @param {ToolInstance} tool - The tool instance.
+     * @returns {Record<string, any>} The values, by member name.
+     */
+    function getToolSignals(tool) {
+        const values = {};
+        //One declared with a tool name of its own is about another tool.
+        members.get(tool)?.forEach((member, key) => {
+            if (!member.toolName)
+                values[key] = getEntry(tool, key).get();
+        });
+        return values;
+    }
+    function getMember(target, key, toolName) {
+        if (!members.has(target))
+            members.set(target, new Map());
+        const byKey = members.get(target);
+        if (!byKey.has(key))
+            byKey.set(key, { entry: utils$a.createSignalEntry(), toolName, connected: false });
+        return byKey.get(key);
+    }
+    function getEntry(target, key, toolName) {
+        const member = getMember(target, key, toolName);
+        connect(target, key, member);
+        return member.entry;
+    }
+    function connectAll(target) {
+        members.get(target)?.forEach((member, key) => connect(target, key, member));
+    }
+    function connect(target, key, member) {
+        if (member.connected || tools.get(target) === false)
+            return;
+        untrack(() => {
+            const { toolName, manager } = findTool(target, member.toolName);
+            if (!toolName)
+                return;
+            member.connected = true;
+            const own = member.entry;
+            //An accessor keeps its starting value to itself until it is written.
+            const value = own.get() ?? target[key];
+            const shared = getShared(manager, toolName, key);
+            member.entry = shared.entry;
+            if (!shared.hasValue && value !== undefined) {
+                if (shared.entry.get() === undefined)
+                    shared.entry.set(value);
+                shared.hasValue = true;
+            }
+            own.emit(); //Whatever read the instance's own value has to read the tool's instead.
+        });
+    }
+    function getShared(manager, toolName, key) {
+        if (!sharedSignals.has(manager))
+            sharedSignals.set(manager, new Map());
+        const byTool = sharedSignals.get(manager);
+        if (!byTool.has(toolName))
+            byTool.set(toolName, new Map());
+        const byKey = byTool.get(toolName);
+        if (!byKey.has(key))
+            byKey.set(key, { entry: utils$a.createSignalEntry(), hasValue: false });
+        return byKey.get(key);
+    }
+    function findTool(target, toolName) {
+        const given = target.manager;
+        const manager = given instanceof GradumEventManager ? given : GradumEventManager.instance;
+        if (tools.has(target))
+            return { toolName: toolName ?? target.toolName, manager };
+        if (toolName)
+            return { toolName, manager };
+        const element = gradum(target).element;
+        const tool = gradum(element).tools[0];
+        if (tool) {
+            //Connected first, so that its starting value is there to be read.
+            shareToolSignals(tool);
+            return { toolName: tool.toolName, manager: tool.manager };
+        }
+        toolName = gradum(element).getToolName(manager);
+        if (!toolName) {
+            if (!waiting.has(element))
+                waiting.set(element, new Set());
+            waiting.get(element).add(target);
+        }
+        return { toolName, manager };
+    }
+
     function styleInject$1(css, ref) {
       if ( ref === void 0 ) ref = {};
       var insertAt = ref.insertAt;
@@ -26024,6 +26357,11 @@
              */
             onLoaded;
             /**
+             * @description Called when the icon could not be loaded, for instance because there is no such file. Use it to
+             * show something else instead.
+             */
+            onFailed;
+            /**
              * @description The type of the icon.
              */
             type = __runInitializers(this, _type_initializers, void 0);
@@ -26138,6 +26476,8 @@
                     return;
                 const token = ++this._loadToken;
                 const element = this.getLoader(type)(path);
+                if (element instanceof HTMLImageElement)
+                    element.addEventListener("error", e => this.onFailed?.(e));
                 if (element instanceof Element)
                     this.setupLoadedElement(element);
                 else
@@ -26145,7 +26485,11 @@
                         if (token !== this._loadToken)
                             return;
                         this.setupLoadedElement(element);
-                    }).catch(error => console.error(`Failed to load icon: ${error}`));
+                    }).catch(error => {
+                        console.error(`Failed to load icon: ${error}`);
+                        if (token === this._loadToken)
+                            this.onFailed?.(error);
+                    });
             }
             getLoader(type) {
                 if (!type)
@@ -26160,7 +26504,8 @@
                 throw new Error(`Unsupported icon type: ${type}`);
             }
             setupLoadedElement(element) {
-                if (this.element || !element)
+                //One that is not inside the icon is a leftover: a deep clone is given a copy of the original's.
+                if (!element || (this.element && this.contains(this.element)))
                     return;
                 if (element.parentElement)
                     element = element.cloneNode(true);
@@ -31525,6 +31870,12 @@
         variationOf;
         /**
          * @readonly
+         * @description The name of the tool this one was curried from, or `undefined` if it was not made with
+         * {@link GradumTool.curry}. For a curry of a curry, it is the closest one.
+         */
+        curryOf;
+        /**
+         * @readonly
          * @description The target of this tool. If defined, will embed the tool.
          */
         embeddedTarget;
@@ -31579,6 +31930,7 @@
          */
         constructor(properties) {
             super(properties);
+            holdToolSignals(this);
             this.toolName = properties.toolName ?? this.toolName ?? undefined;
             if (properties.embeddedTarget)
                 this.embeddedTarget = properties.embeddedTarget;
@@ -31630,9 +31982,27 @@
                     super(...args);
                     const toolName = values.toolName ?? `${this.toolName}-${id}`;
                     const variationOf = inheritIgnore ? [this.toolName, ...(this.variationOf ?? [])] : [];
-                    Object.assign(this, { keyName: toolName }, values, { toolName, variationOf });
+                    Object.assign(this, { keyName: toolName }, values, { toolName, variationOf, curryOf: this.toolName });
                 }
             };
+        }
+        /**
+         * @readonly
+         * @description The current values of this tool's {@link toolSignal}s, by name. Give them to {@link GradumTool.curry}
+         * to make a variation that keeps the tool as it is now.
+         */
+        get toolSignals() {
+            return getToolSignals(this);
+        }
+        /**
+         * @function initializeUIElements
+         * @override
+         * @description Connects the tool's {@link toolSignal}s to those of its other instances, so that its UI is built with
+         * their values, then runs {@link setupUIElements}, once.
+         */
+        initializeUIElements() {
+            shareToolSignals(this);
+            super.initializeUIElements();
         }
         /**
          * @function initialize
@@ -31652,6 +32022,7 @@
                     customActivation: typeof this.customActivation === "function" ? this.customActivation.bind(this) : undefined,
                     key: this.key,
                     variationOf: this.variationOf,
+                    curryOf: this.curryOf,
                     activeClasses: this.activeClasses,
                     activeClassesTarget: this.activeClassesTarget,
                     manager: this.manager,
@@ -31659,6 +32030,23 @@
             if (this.embeddedTarget)
                 gradum(this).embedTool(this.embeddedTarget, this.manager);
             super.initialize();
+        }
+        /**
+         * @function detach
+         * @description Undoes {@link initialize}: the element is no longer this tool. The tool's behaviors keep working
+         * for the other elements that carry it. Called for you when the tool is removed from the element.
+         */
+        detach() {
+            if (this.toolName)
+                gradum(this).unmakeTool(this.toolName, this.manager);
+            super.detach();
+            if (!this.toolName)
+                return;
+            //Behaviors are registered once per name. If they were this one's, another element's tool takes over.
+            this.manager.getToolsByName(this.toolName).forEach(element => gradum(element).tools.forEach((tool) => {
+                if (tool.toolName === this.toolName && tool.manager === this.manager)
+                    reattachListenersAndBehaviors(tool);
+            }));
         }
     }
     addRegistryCategory(GradumTool);
@@ -31871,7 +32259,7 @@
       }
     }
 
-    var css_248z$6 = "demo-toolbar{background-color:var(--surface);border:1px solid var(--line);border-radius:var(--radius);bottom:20px;box-shadow:0 8px 24px rgb(0 0 0/8%),0 1px 2px rgb(0 0 0/5%);display:flex;flex-direction:row;gap:6px;left:50%;padding:8px;position:absolute;transform:translateX(-50%);z-index:2}demo-toolbar .gradum-icon{display:block;height:1.4em;width:1.4em}demo-toolbar>.gradum-button{background-color:transparent;border:1px solid transparent;border-radius:calc(var(--radius) - 4px);color:var(--muted);cursor:pointer;fill:var(--muted);font-size:13px;line-height:1;padding:7px;transition:background-color .12s ease,color .12s ease;-webkit-user-select:none;-moz-user-select:none;user-select:none;white-space:nowrap}demo-toolbar svg{fill:var(--muted)}demo-toolbar>.gradum-button:hover{background-color:var(--hover);color:var(--text)}demo-toolbar>.gradum-button.selected{background-color:var(--active);color:var(--text)}demo-toolbar>.gradum-button.selected svg,demo-toolbar>.gradum-button:hover svg{fill:var(--text)}demo-toolbar>.gradum-button>*{margin:0;padding:0}.divider{background-color:var(--line);border-radius:100px;margin:8px;width:2px}";
+    var css_248z$6 = "demo-toolbar{background-color:var(--surface);border:1px solid var(--line);border-radius:var(--radius);bottom:20px;box-shadow:0 8px 24px rgb(0 0 0/8%),0 1px 2px rgb(0 0 0/5%);display:flex;flex-direction:row;gap:6px;left:50%;padding:8px;position:absolute;transform:translateX(-50%);z-index:2}.demo-button .gradum-icon{display:block;height:1.4em;width:1.4em}.demo-button{background-color:transparent;border:1px solid transparent;border-radius:calc(var(--radius) - 4px);color:var(--muted);cursor:pointer;font-size:13px;line-height:1;padding:7px;transition:background-color .12s ease,color .12s ease;-webkit-user-select:none;-moz-user-select:none;user-select:none;white-space:nowrap}.demo-button,.demo-button svg{fill:var(--muted)}.demo-button:hover{background-color:var(--hover);color:var(--text)}.demo-button.selected{background-color:var(--active);color:var(--text)}.demo-button.selected svg,.demo-button:hover svg{fill:var(--text)}.demo-button>*{margin:0;padding:0}.divider{background-color:var(--line);border-radius:100px;margin:8px;width:2px}";
     styleInject(css_248z$6);
 
     let Toolbar = (() => {
@@ -31915,23 +32303,30 @@
         let _anchor_decorators;
         let _anchor_initializers = [];
         let _anchor_extraInitializers = [];
+        let _outside_decorators;
+        let _outside_initializers = [];
+        let _outside_extraInitializers = [];
         let _updateAnchor_decorators;
         return class Handle extends _classSuper {
             static {
                 const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
                 _anchor_decorators = [signal];
+                _outside_decorators = [signal];
                 _updateAnchor_decorators = [effect];
                 __esDecorate$1(this, null, _updateAnchor_decorators, { kind: "method", name: "updateAnchor", static: false, private: false, access: { has: obj => "updateAnchor" in obj, get: obj => obj.updateAnchor }, metadata: _metadata }, null, _instanceExtraInitializers);
                 __esDecorate$1(null, null, _anchor_decorators, { kind: "field", name: "anchor", static: false, private: false, access: { has: obj => "anchor" in obj, get: obj => obj.anchor, set: (obj, value) => { obj.anchor = value; } }, metadata: _metadata }, _anchor_initializers, _anchor_extraInitializers);
+                __esDecorate$1(null, null, _outside_decorators, { kind: "field", name: "outside", static: false, private: false, access: { has: obj => "outside" in obj, get: obj => obj.outside, set: (obj, value) => { obj.outside = value; } }, metadata: _metadata }, _outside_initializers, _outside_extraInitializers);
                 if (_metadata) Object.defineProperty(this, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
             }
             anchor = (__runInitializers$1(this, _instanceExtraInitializers), __runInitializers$1(this, _anchor_initializers, void 0));
+            outside = (__runInitializers$1(this, _anchor_extraInitializers), __runInitializers$1(this, _outside_initializers, false)); //Next to the corner, out of the box, rather than centered on it
             updateAnchor() {
                 const corner = AnchorPoint.enumToPoint(this.anchor);
+                const shift = (side) => !this.outside ? -50 : side < 0 ? -100 : 0;
                 gradum(this).setStyles({
                     left: `${(corner.x + 100) / 2}%`,
                     top: `${(corner.y + 100) / 2}%`,
-                    transform: `translate(${corner.x < 0 ? -100 : 0}%, ${corner.y < 0 ? -100 : 0}%)`
+                    transform: `translate(${shift(corner.x)}%, ${shift(corner.y)}%)`
                 });
             }
             retarget(target) {
@@ -31939,7 +32334,7 @@
             }
             constructor() {
                 super(...arguments);
-                __runInitializers$1(this, _anchor_extraInitializers);
+                __runInitializers$1(this, _outside_extraInitializers);
             }
         };
     })();
@@ -31980,7 +32375,7 @@
         return new GradumRect({ x: rect.x, y: rect.y, width: rect.width, height: rect.height });
     }
 
-    var css_248z$5 = "demo-selection-box{border:1px dashed #3b82f6;box-sizing:border-box;display:none;left:0;pointer-events:none;position:absolute;top:0;z-index:10}body:not(.selecting) :is(demo-handle){display:none}demo-handle.rotate-handle{box-sizing:border-box;cursor:grab;height:24px;pointer-events:auto;position:absolute;width:24px}demo-handle.rotate-handle:active{cursor:grabbing}demo-handle.resize-handle{background-color:#fff;border:1px solid #3b82f6;border-radius:2px;box-sizing:border-box;cursor:pointer;height:10px;margin:-5px;pointer-events:auto;position:absolute;width:10px}";
+    var css_248z$5 = "demo-selection-box{border:1px dashed #3b82f6;box-sizing:border-box;display:none;left:0;pointer-events:none;position:absolute;top:0;z-index:10}body:not(.selecting) :is(demo-handle){display:none}demo-handle.rotate-handle{box-sizing:border-box;cursor:grab;height:24px;pointer-events:auto;position:absolute;width:24px}demo-handle.rotate-handle:active{cursor:grabbing}demo-handle.resize-handle{background-color:#fff;border:1px solid #3b82f6;border-radius:2px;box-sizing:border-box;cursor:pointer;height:10px;pointer-events:auto;position:absolute;width:10px}";
     styleInject(css_248z$5);
 
     //Rotate tool
@@ -32092,7 +32487,7 @@
         }
         setupUIElements() {
             super.setupUIElements();
-            this.rotateHandles = corners.map(anchor => Handle.create({ anchor, classes: "rotate-handle", tools: RotateTool }));
+            this.rotateHandles = corners.map(anchor => Handle.create({ anchor, outside: true, classes: "rotate-handle", tools: RotateTool }));
             this.resizeHandles = corners.map(anchor => Handle.create({ anchor, classes: "resize-handle", tools: ResizeTool }));
         }
         setupUILayout() {
@@ -32208,7 +32603,7 @@
         return class BucketTool extends _classSuper {
             static {
                 const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
-                _color_decorators = [signal];
+                _color_decorators = [toolSignal()];
                 _click_decorators = [behavior()];
                 _updateBorderColor_decorators = [effect];
                 __esDecorate$1(this, null, _click_decorators, { kind: "method", name: "click", static: false, private: false, access: { has: obj => "click" in obj, get: obj => obj.click }, metadata: _metadata }, null, _instanceExtraInitializers);
@@ -32217,7 +32612,7 @@
                 if (_metadata) Object.defineProperty(this, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
             }
             toolName = (__runInitializers$1(this, _instanceExtraInitializers), "bucket"); //Define the tool name
-            color = __runInitializers$1(this, _color_initializers, new Color()); //Signal to fire @effect callbacks when the value changes
+            color = __runInitializers$1(this, _color_initializers, new Color()); //Shared by every element carrying the bucket
             colorInput = __runInitializers$1(this, _color_extraInitializers);
             openPickerOnClick = true;
             //Equivalent to gradum(tool).addToolBehavior("click", "bucket", (e, el) => {...});
@@ -32240,12 +32635,19 @@
             //Function that sets up event listeners. Called on creation.
             setupUIListeners() {
                 super.setupUIListeners();
-                gradum(this).on(DefaultEventName.click, () => { if (this.openPickerOnClick)
-                    this.colorInput.click(); });
+                gradum(this).on(DefaultEventName.click, this.openPicker);
                 gradum(this.colorInput).on(DefaultEventName.input, () => { this.color = Color.from(this.colorInput.value); });
             }
+            openPicker = () => { if (this.openPickerOnClick)
+                this.colorInput.click(); };
             updateBorderColor() {
                 gradum(this).setStyle("borderColor", this.color.toString());
+            }
+            //Called when the tool is removed from its element.
+            detach() {
+                gradum(this).removeListener(DefaultEventName.click, this.openPicker)
+                    .setStyle("borderColor", "", true);
+                super.detach();
             }
         };
     })();
@@ -32534,12 +32936,15 @@
             //The selected object the event acts on, if any, and the tool it does so with. A handle acts on its own object, with its own tool.
             findAction(e) {
                 let node = e.target;
+                let toolName = e.toolName;
+                let embedded;
                 while (node) {
-                    const embedded = gradum(node).getEmbeddedToolTarget(this.manager);
-                    if (embedded)
-                        return { original: embedded, toolName: gradum(node).getToolName(this.manager) };
+                    if (!embedded && (embedded = gradum(node).getEmbeddedToolTarget(this.manager))) {
+                        toolName = gradum(node).getToolName(this.manager);
+                        node = embedded;
+                    }
                     if (this.context.has(node))
-                        return { original: node, toolName: e.toolName };
+                        return { original: node, toolName };
                     node = node.parentNode;
                 }
                 return {};
@@ -32715,23 +33120,20 @@
         };
     })();
 
-    //Space held shows the toolglass at the cursor until released, which picks the slot the cursor moved towards.
+    //Space held shows the toolglass at the cursor until released. Released over the edit button, it stays, to be edited.
     //Space pressed twice pins it, and unpins it. While pinned, a single press brings it to the cursor.
     let ToolglassKeyInteractor = (() => {
         let _classSuper = GradumInteractor;
         let _instanceExtraInitializers = [];
         let _keyPressed_decorators;
         let _keyReleased_decorators;
-        let _move_decorators;
         return class ToolglassKeyInteractor extends _classSuper {
             static {
                 const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
                 _keyPressed_decorators = [listener()];
                 _keyReleased_decorators = [listener()];
-                _move_decorators = [listener({ target: document.documentElement })];
                 __esDecorate$1(this, null, _keyPressed_decorators, { kind: "method", name: "keyPressed", static: false, private: false, access: { has: obj => "keyPressed" in obj, get: obj => obj.keyPressed }, metadata: _metadata }, null, _instanceExtraInitializers);
                 __esDecorate$1(this, null, _keyReleased_decorators, { kind: "method", name: "keyReleased", static: false, private: false, access: { has: obj => "keyReleased" in obj, get: obj => obj.keyReleased }, metadata: _metadata }, null, _instanceExtraInitializers);
-                __esDecorate$1(this, null, _move_decorators, { kind: "method", name: "move", static: false, private: false, access: { has: obj => "move" in obj, get: obj => obj.move }, metadata: _metadata }, null, _instanceExtraInitializers);
                 if (_metadata) Object.defineProperty(this, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
             }
             keyName = (__runInitializers$1(this, _instanceExtraInitializers), "key");
@@ -32753,8 +33155,6 @@
                 if (isDoublePress)
                     this.element.pinned = !this.element.pinned;
                 this.held = !isDoublePress && !this.element.pinned;
-                if (this.held)
-                    this.element.select.deselectAll();
                 const position = e.position ?? new Point(window.innerWidth / 2, window.innerHeight / 2);
                 if (isDoublePress && !this.element.pinned)
                     this.element.show(false);
@@ -32765,17 +33165,10 @@
                 if (e.keyReleased !== " " || !this.held)
                     return;
                 this.held = false;
-                this.highlight(null);
-                this.element.selectEntryInDirection(e.position);
-                this.element.show(false);
-            }
-            //On the root element, since move events only reach what is under the cursor, which leaves the document out.
-            move(e) {
-                if (this.held)
-                    this.highlight(this.element.getEntryInDirection(e.position));
-            }
-            highlight(slot) {
-                this.element.slots.forEach(entry => gradum(entry).toggleClass("targeted", entry === slot));
+                if (this.element.isOnEditButton(e.position))
+                    this.element.editing = true;
+                if (!this.element.pinned)
+                    this.element.show(false);
             }
             isTyping() {
                 const active = document.activeElement;
@@ -32784,50 +33177,296 @@
         };
     })();
 
-    var css_248z = "demo-toolglass{-webkit-user-select:none;-moz-user-select:none;user-select:none;z-index:10}.toolglass-slot{align-items:center;background-color:hsla(0,0%,100%,.7);border:1px solid var(--line);border-radius:50%;box-shadow:0 4px 12px rgb(0 0 0/8%);box-sizing:border-box;display:flex;height:56px;justify-content:center;width:56px}.toolglass-slot:empty{border-color:var(--muted);border-style:dashed}.toolglass-slot.targeted,.toolglass-slot:hover{background-color:var(--hover)}.toolglass-slot.selected{background-color:var(--active)}.toolglass-handle{background-color:var(--surface);border:1px solid var(--muted);border-radius:50%;box-shadow:0 2px 6px rgba(0,0,0,.12);box-sizing:border-box;cursor:grab;display:none;height:32px;position:absolute;transform:translate(-50%,-50%);width:32px}.pinned>.toolglass-handle{display:block}.toolglass-handle:active{cursor:grabbing}";
+    //Pressing on a filled slot acts on the object under it, with the slot's tool. A drag stays with the object it began on.
+    let ToolglassApplyInteractor = (() => {
+        let _classSuper = GradumInteractor;
+        let _instanceExtraInitializers = [];
+        let _interact_decorators;
+        return class ToolglassApplyInteractor extends _classSuper {
+            static {
+                const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
+                _interact_decorators = [listener()];
+                __esDecorate$1(this, null, _interact_decorators, { kind: "method", name: "interact", static: false, private: false, access: { has: obj => "interact" in obj, get: obj => obj.interact }, metadata: _metadata }, null, _instanceExtraInitializers);
+                if (_metadata) Object.defineProperty(this, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
+            }
+            keyName = (__runInitializers$1(this, _instanceExtraInitializers), "apply");
+            //On the way down, so that the slot has its target before its tool acts.
+            options = { capture: true };
+            interact(e) {
+                if (e.inputEventName !== GradumEventName.clickStart)
+                    return;
+                const slot = this.element.slots.find(slot => slot.contains(e.target));
+                if (!slot?.tool)
+                    return;
+                //While editing, a slot acts on nothing.
+                gradum(slot).embedTool(this.element.editing ? undefined
+                    : document.elementsFromPoint(e.position.x, e.position.y).find(element => !this.element.contains(element)));
+            }
+        };
+    })();
+
+    //In edit mode, drags a copy of anything that carries a tool. Dropped on a slot, it gives the slot its tool.
+    //What a slot holds can be dragged to another one, or out of the toolglass to empty the slot.
+    let ToolglassEditInteractor = (() => {
+        let _classSuper = GradumInteractor;
+        let _instanceExtraInitializers = [];
+        let _interact_decorators;
+        let _dragStart_decorators;
+        let _drag_decorators;
+        let _dragEnd_decorators;
+        return class ToolglassEditInteractor extends _classSuper {
+            static {
+                const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
+                _interact_decorators = [listener()];
+                _dragStart_decorators = [listener()];
+                _drag_decorators = [listener()];
+                _dragEnd_decorators = [listener()];
+                __esDecorate$1(this, null, _interact_decorators, { kind: "method", name: "interact", static: false, private: false, access: { has: obj => "interact" in obj, get: obj => obj.interact }, metadata: _metadata }, null, _instanceExtraInitializers);
+                __esDecorate$1(this, null, _dragStart_decorators, { kind: "method", name: "dragStart", static: false, private: false, access: { has: obj => "dragStart" in obj, get: obj => obj.dragStart }, metadata: _metadata }, null, _instanceExtraInitializers);
+                __esDecorate$1(this, null, _drag_decorators, { kind: "method", name: "drag", static: false, private: false, access: { has: obj => "drag" in obj, get: obj => obj.drag }, metadata: _metadata }, null, _instanceExtraInitializers);
+                __esDecorate$1(this, null, _dragEnd_decorators, { kind: "method", name: "dragEnd", static: false, private: false, access: { has: obj => "dragEnd" in obj, get: obj => obj.dragEnd }, metadata: _metadata }, null, _instanceExtraInitializers);
+                if (_metadata) Object.defineProperty(this, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
+            }
+            keyName = (__runInitializers$1(this, _instanceExtraInitializers), "edit");
+            #target_accessor_storage = document;
+            //Caught on the way down, so that neither the current tool nor the one being dragged acts.
+            get target() { return this.#target_accessor_storage; }
+            set target(value) { this.#target_accessor_storage = value; }
+            options = { capture: true };
+            dragged;
+            //Comes before each input event, for others to react to it.
+            interact(e) {
+                if (this.dragged || (e.inputEventName === GradumEventName.dragStart && this.findElementWithTool(e)))
+                    return Propagation.stopPropagation;
+            }
+            dragStart(e) {
+                this.dragged = this.findElementWithTool(e);
+                return Propagation.stopPropagation;
+            }
+            drag(e) {
+                if (!this.dragged)
+                    return;
+                gradum(this.dragged).feedforward({
+                    wrap: true,
+                    parent: document.body,
+                    classes: "toolglass-preview",
+                    centerAnchor: true,
+                    position: e.position,
+                    cloneOptions: { exclude: ["tools"], deepCloneNodes: true }
+                });
+                this.highlight(this.element.getSlotAt(e.position));
+                return Propagation.stopPropagation;
+            }
+            dragEnd(e) {
+                if (!this.dragged)
+                    return;
+                const from = this.element.slots.find(slot => slot === this.dragged);
+                const to = this.element.getSlotAt(e.position);
+                if (!from)
+                    to?.fill(this.dragged);
+                else if (!to)
+                    from.clear();
+                else if (to !== from)
+                    to.take(from);
+                this.dragged = undefined;
+                this.highlight(undefined);
+                return Propagation.stopPropagation;
+            }
+            highlight(slot) {
+                this.element.slots.forEach(entry => gradum(entry).toggleClass("targeted", entry === slot));
+            }
+            findElementWithTool(e) {
+                if (!this.element.editing)
+                    return;
+                let node = e.target;
+                while (node && !gradum(node).isTool(this.manager))
+                    node = node.parentElement;
+                return node;
+            }
+        };
+    })();
+
+    //Has the tool of an element, or a curried one that keeps the settings the tool had. Shows the element's icon, or
+    //else the icon named after the tool, or else the tool's name. Long pressing it in edit mode shows a button that curries
+    //its tool.
+    let ToolglassSlot = (() => {
+        let _classSuper = GradumRichElement;
+        let _instanceExtraInitializers = [];
+        let _longPress_decorators;
+        let _clickStart_decorators;
+        let _dragStart_decorators;
+        return class ToolglassSlot extends _classSuper {
+            static {
+                const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
+                _longPress_decorators = [listener()];
+                _clickStart_decorators = [listener({ target: document, options: { capture: true } })];
+                _dragStart_decorators = [listener({ target: document, options: { capture: true } })];
+                __esDecorate$1(this, null, _longPress_decorators, { kind: "method", name: "longPress", static: false, private: false, access: { has: obj => "longPress" in obj, get: obj => obj.longPress }, metadata: _metadata }, null, _instanceExtraInitializers);
+                __esDecorate$1(this, null, _clickStart_decorators, { kind: "method", name: "clickStart", static: false, private: false, access: { has: obj => "clickStart" in obj, get: obj => obj.clickStart }, metadata: _metadata }, null, _instanceExtraInitializers);
+                __esDecorate$1(this, null, _dragStart_decorators, { kind: "method", name: "dragStart", static: false, private: false, access: { has: obj => "dragStart" in obj, get: obj => obj.dragStart }, metadata: _metadata }, null, _instanceExtraInitializers);
+                if (_metadata) Object.defineProperty(this, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
+            }
+            static defaultProperties = { elementTag: "span" };
+            curryButton = __runInitializers$1(this, _instanceExtraInitializers);
+            get tool() {
+                return gradum(this).tools[0];
+            }
+            get curried() {
+                return !!this.tool?.curryOf;
+            }
+            fill(source) {
+                const toolName = gradum(source).getToolName();
+                const icon = source.leftIcon ?? source.querySelector(".gradum-icon");
+                this.replaceTool(gradum(source).tools[0]?.constructor ?? GradumTool, toolName);
+                this.leftIcon = (icon ? gradum(icon).clone() : this.createIcon(toolName));
+                this.text = "";
+            }
+            take(slot) {
+                const { tool, leftIcon, text } = slot;
+                slot.clear();
+                this.replaceTool(tool.constructor, tool.toolName);
+                this.leftIcon = leftIcon;
+                this.text = text;
+            }
+            clear() {
+                this.replaceTool(undefined);
+                this.leftIcon = undefined;
+                this.text = "";
+            }
+            curry() {
+                const Tool = this.tool.constructor;
+                this.replaceTool(Tool.curry(this.tool.toolSignals));
+            }
+            setupUIElements() {
+                super.setupUIElements();
+                this.curryButton = GradumButton.create({ text: "Curry", classes: "toolglass-curry" });
+            }
+            setupUILayout() {
+                super.setupUILayout();
+                gradum(this).addChild(this.curryButton);
+            }
+            setupUIListeners() {
+                super.setupUIListeners();
+                gradum(this.curryButton).on(DefaultEventName.click, () => {
+                    this.curry();
+                    return Propagation.stopPropagation;
+                });
+            }
+            longPress() {
+                const toolglass = gradum(this).closest("demo-toolglass");
+                if (!toolglass?.editing || !this.canCurry())
+                    return;
+                //Past the slot, seen from the center of the toolglass.
+                const { x, y, width, height } = this.getBoundingClientRect();
+                const offset = new Point(x + width / 2, y + height / 2).sub(toolglass.center).mul(0.9);
+                gradum(this.curryButton).setStyles({ left: `calc(50% + ${offset.x}px)`, top: `calc(50% + ${offset.y}px)` }, true);
+                this.showCurry(true);
+                return Propagation.stopPropagation;
+            }
+            //Only a tool with settings has something to keep, and a curried one has kept them already.
+            canCurry() {
+                return !this.curried && Object.keys(this.tool?.toolSignals ?? {}).length > 0;
+            }
+            showCurry(value) {
+                gradum(this.curryButton).toggleClass("shown", value);
+            }
+            //Pressing anywhere else, or dragging, puts the button away.
+            clickStart(e) {
+                if (!this.curryButton.contains(e.target))
+                    this.showCurry(false);
+            }
+            dragStart() {
+                this.showCurry(false);
+            }
+            //A tool belongs to the element it was created for, so a slot always gets one of its own.
+            replaceTool(Tool, toolName) {
+                this.showCurry(false);
+                if (this.tool)
+                    gradum(this).removeTool(this.tool);
+                //Clicking a slot doesn't pick its tool up: it is used by acting through it.
+                if (Tool)
+                    gradum(this).addTool(new Tool({ element: this, toolName, customActivation: () => { } }));
+                gradum(this).toggleClass("filled", !!Tool);
+            }
+            createIcon(toolName) {
+                const icon = GradumIcon.create({ icon: toolName, onFailed: () => {
+                        //The slot it is in by now, if any.
+                        const slot = icon.parentElement;
+                        if (!slot)
+                            return;
+                        slot.leftIcon = undefined;
+                        slot.text = camelToSentenceCase(toolName);
+                    } });
+                return icon;
+            }
+        };
+    })();
+    define(ToolglassSlot, "demo-toolglass-slot");
+
+    var css_248z = "demo-toolglass{-webkit-user-select:none;-moz-user-select:none;user-select:none;z-index:10}.toolglass-slot{align-items:center;background-color:hsla(0,0%,100%,.7);border:1px solid var(--line);border-radius:50%;box-shadow:0 4px 12px rgb(0 0 0/8%);box-sizing:border-box;display:flex;height:56px;justify-content:center;width:56px}.toolglass-slot:not(.filled){border-color:var(--muted);border-style:dashed}.toolglass-slot.targeted,.toolglass-slot:hover{background-color:var(--hover)}.toolglass-slot>.gradum-icon{display:block;height:20px;width:20px}.toolglass-slot svg{fill:var(--muted)}.toolglass-slot>span{font-size:10px;line-height:1.1;padding:4px;text-align:center}.toolglass-slot>span:empty{display:none}.toolglass-preview>demo-handle{background:url(assets/resize.svg) 50%/contain no-repeat;border:none;height:20px;margin:0;opacity:.5;width:20px}.toolglass-preview>demo-handle.rotate-handle{background-image:url(assets/rotate.svg)}.editing .toolglass-slot.filled{cursor:grab}.toolglass-edit{background-color:var(--surface);border:1px solid var(--line);border-radius:50%;box-shadow:0 2px 6px rgba(0,0,0,.12);box-sizing:border-box;cursor:pointer;height:30px;left:100px;padding:6px;position:absolute;top:0;transform:translate(-50%,-50%);width:30px}.toolglass-edit .gradum-icon{display:block;height:16px;margin:0;width:16px}.toolglass-edit svg{fill:var(--muted);stroke:none}.toolglass-edit:hover{background-color:var(--hover)}.editing>.toolglass-edit{background-color:var(--active)}.toolglass-curry{background-color:var(--surface);border:1px solid var(--line);border-radius:100px;box-shadow:0 2px 6px rgba(0,0,0,.12);box-sizing:border-box;color:var(--text);cursor:pointer;display:none;padding:6px 10px;position:absolute;transform:translate(-50%,-50%);-webkit-user-select:none;-moz-user-select:none;user-select:none;white-space:nowrap}.toolglass-curry>*{font-size:13px;font-weight:500;line-height:1;margin:0}.editing .toolglass-curry.shown{display:block}.toolglass-curry:hover{background-color:var(--active)}.toolglass-preview{opacity:.5;pointer-events:none;z-index:20}.toolglass-preview *{pointer-events:none!important}.toolglass-handle{background-color:var(--surface);border:1px solid var(--muted);border-radius:50%;box-shadow:0 2px 6px rgba(0,0,0,.12);box-sizing:border-box;cursor:grab;display:none;height:32px;position:absolute;transform:translate(-50%,-50%);width:32px}.pinned>.toolglass-handle{display:block}.toolglass-handle:active{cursor:grabbing}";
     styleInject(css_248z);
 
-    //A marking menu of empty slots. Shown while space is held, or pinned on screen, where a handle moves it around.
+    //A ring of slots, each holding a tool that acts on what is under it. Shown while space is held, or pinned on screen,
+    //where a handle moves it around. In edit mode, tools are dragged onto its slots.
     let Toolglass = (() => {
         let _classSuper = GradumMarkingMenu;
         let _instanceExtraInitializers = [];
-        let _pinned_decorators;
-        let _pinned_initializers = [];
-        let _pinned_extraInitializers = [];
-        let _updatePinned_decorators;
+        let _set_pinned_decorators;
+        let _set_editing_decorators;
+        let _updateState_decorators;
         return class Toolglass extends _classSuper {
             static {
                 const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
-                _pinned_decorators = [signal];
-                _updatePinned_decorators = [effect];
-                __esDecorate$1(this, null, _updatePinned_decorators, { kind: "method", name: "updatePinned", static: false, private: false, access: { has: obj => "updatePinned" in obj, get: obj => obj.updatePinned }, metadata: _metadata }, null, _instanceExtraInitializers);
-                __esDecorate$1(null, null, _pinned_decorators, { kind: "field", name: "pinned", static: false, private: false, access: { has: obj => "pinned" in obj, get: obj => obj.pinned, set: (obj, value) => { obj.pinned = value; } }, metadata: _metadata }, _pinned_initializers, _pinned_extraInitializers);
+                _set_pinned_decorators = [signal, auto({ initialValue: false })];
+                _set_editing_decorators = [signal, auto({ initialValue: false })];
+                _updateState_decorators = [effect];
+                __esDecorate$1(this, null, _set_pinned_decorators, { kind: "setter", name: "pinned", static: false, private: false, access: { has: obj => "pinned" in obj, set: (obj, value) => { obj.pinned = value; } }, metadata: _metadata }, null, _instanceExtraInitializers);
+                __esDecorate$1(this, null, _set_editing_decorators, { kind: "setter", name: "editing", static: false, private: false, access: { has: obj => "editing" in obj, set: (obj, value) => { obj.editing = value; } }, metadata: _metadata }, null, _instanceExtraInitializers);
+                __esDecorate$1(this, null, _updateState_decorators, { kind: "method", name: "updateState", static: false, private: false, access: { has: obj => "updateState" in obj, get: obj => obj.updateState }, metadata: _metadata }, null, _instanceExtraInitializers);
                 if (_metadata) Object.defineProperty(this, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
             }
             static defaultProperties = {
-                interactors: ToolglassKeyInteractor,
+                interactors: [ToolglassKeyInteractor, ToolglassApplyInteractor, ToolglassEditInteractor],
                 semiMajor: 44,
                 semiMinor: 44,
                 angleSkew: 0
             };
             slotCount = (__runInitializers$1(this, _instanceExtraInitializers), 6);
-            pinned = __runInitializers$1(this, _pinned_initializers, false);
-            ring = __runInitializers$1(this, _pinned_extraInitializers);
+            set pinned(value) {
+                if (!value)
+                    this.editing = false;
+            }
+            get pinned() { return; }
+            //Editing takes a toolglass that stays.
+            set editing(value) {
+                if (value)
+                    this.pinned = true;
+            }
+            get editing() { return; }
+            ring;
             handle;
-            //Fill one with gradum(toolglass.slots[i]).addChild(...).
+            editButton;
             get slots() {
                 return this.entries;
+            }
+            getSlotAt(position) {
+                const element = document.elementFromPoint(position.x, position.y);
+                return this.slots.find(slot => slot.contains(element));
+            }
+            isOnEditButton(position) {
+                return !!position && this.editButton.contains(document.elementFromPoint(position.x, position.y));
             }
             setupUIElements() {
                 super.setupUIElements();
                 this.ring = div({ classes: "toolglass-ring" });
                 this.handle = div({ classes: "toolglass-handle" });
+                this.editButton = GradumButton.create({ leftIcon: "edit", classes: "toolglass-edit" });
             }
             setupUILayout() {
                 super.setupUILayout();
-                gradum(this).addChild([this.ring, this.handle]);
+                gradum(this).addChild([this.ring, this.handle, this.editButton]);
                 this.select.parent = this.ring;
-                this.entries = Array.from({ length: this.slotCount }, () => div({ classes: "toolglass-slot" }));
+                this.entries = Array.from({ length: this.slotCount }, () => ToolglassSlot.create({ classes: "toolglass-slot" }));
             }
             setupUIListeners() {
                 super.setupUIListeners();
@@ -32835,9 +33474,15 @@
                     this.position = this.position.add(e.deltaPosition);
                     return Propagation.stopPropagation;
                 });
+                gradum(this.editButton).on(DefaultEventName.click, () => {
+                    this.editing = !this.editing;
+                    return Propagation.stopPropagation;
+                });
             }
-            updatePinned() {
-                gradum(this).toggleClass("pinned", this.pinned);
+            updateState() {
+                gradum(this).toggleClass("pinned", this.pinned).toggleClass("editing", this.editing);
+                if (!this.editing)
+                    this.slots.forEach(slot => slot.showCurry(false));
             }
         };
     })();

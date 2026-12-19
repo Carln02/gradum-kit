@@ -145,4 +145,11 @@ describe("GradumMarkingMenu", () => {
         expect(menu.style.transition).toBe("visibility 0.6s");
         expect(menu.style.pointerEvents).toBe("none");
     });
+
+    it("stays hidden after its creation until it is shown", async () => {
+        const menu = GradumMarkingMenu.create({parent: document.body}) as GradumMarkingMenu;
+        await new Promise(resolve => setTimeout(resolve, 50));
+        expect(menu.style.visibility).toBe("hidden");
+        menu.remove();
+    });
 });

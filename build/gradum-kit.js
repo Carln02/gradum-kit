@@ -392,6 +392,8 @@
  * @property {string} [key] - Optional keyboard key to map to this tool. When pressed, it will be set as the current key tool.
  * @property {string[]} [variationOf] - Names of the tools this one is a variation of. An element that ignores any of
  * them ignores this tool too.
+ * @property {string} [curryOf] - Name of the tool this one was curried from. Read by
+ * {@link GradumSelector.toolIsCurryOf}.
  * @property {string | string[]} [activeClasses] - Class or classes marking that this tool is active.
  * @property {Element} [activeClassesTarget] - What carries the active classes. Defaults to `document.body`.
  * @property {GradumEventManager} [manager] - The event manager instance this tool should register against. Defaults
@@ -549,7 +551,8 @@
  * @description Controls what {@link GradumSelector.clone} carries over to the copy. By default a clone gets
  * the origin's own fields but shares object and node references; these options let you deepen or narrow
  * that per field.
- * @property {PropertyKey[]} [exclude] - Fields to leave off the clone entirely.
+ * @property {PropertyKey[]} [exclude] - Fields to leave off the clone entirely, pieces included: `"tools"`
+ * gives a clone that looks the same without carrying the tools.
  * @property {PropertyKey[]} [forceInclude] - Fields to copy even though they would normally be skipped.
  * @property {PropertyKey[]} [deepClone] - Fields to deep-clone rather than copy by reference.
  * @property {PropertyKey[]} [copyReference] - Fields to copy by reference even under a deep-clone setting.
@@ -959,6 +962,7 @@
  * @property {string} [iconColor] - Color applied to the icon.
  * @property {(svg: SVGElement) => void} [onLoaded] - Called with the loaded SVG element, to modify it once
  * it is available. Ignored for icons that are not SVGs.
+ * @property {(error: any) => void} [onFailed] - Called when the icon could not be loaded.
  * @property {string} [type] - File type of the icon, used when the name carries no extension.
  * @property {string} [directory] - Directory the icon is loaded from.
  */
@@ -3884,7 +3888,15 @@ var Gradum = (function (exports, yjs) {
         }
     }
 
+    /**
+     * @internal
+     * @description The reactivity state, shared with the signal decorators defined in other files.
+     */
     const utils$a = new ReactivityUtils();
+    /**
+     * @internal
+     * @description What the signal decorators are made with, including those defined in other files.
+     */
     const signalUtils = new SignalUtils(utils$a);
     const effectUtils = new EffectUtils(utils$a);
     function signal(...args) {
@@ -5153,6 +5165,22 @@ var Gradum = (function (exports, yjs) {
         if (!str || str.length == 0)
             return;
         return str.replace(/-([a-z])/g, g => g[1].toUpperCase());
+    }
+    /**
+     * @function camelToSentenceCase
+     * @group Utilities
+     * @category String
+     *
+     * @description Convert a camelCase string to Sentence case, to show a name to the user: `"addCircle"` gives
+     * `"Add circle"`.
+     * @param {string} [str] - The string to convert.
+     * @returns {string} The Sentence case string, or `undefined` if the input was empty or missing.
+     */
+    function camelToSentenceCase(str) {
+        if (!str || str.length == 0)
+            return;
+        const words = str.replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase();
+        return words[0].toUpperCase() + words.slice(1);
     }
 
     const utils$9 = new DefineDecoratorUtils();
@@ -10096,7 +10124,7 @@ var Gradum = (function (exports, yjs) {
             for (let i = 0; i < path.length; i++) {
                 if (!this.isDispatchable(path[i], expanded))
                     continue;
-                const propagate = gradum(path[i]).executeAction(type, toolName, e, undefined, undefined, this.element);
+                const propagate = gradum(path[i]).executeAction(type, toolName, e, { capture: false }, undefined, this.element);
                 if (propagate !== exports.Propagation.propagate) {
                     e.stopPropagation();
                     break;
@@ -11390,6 +11418,31 @@ var Gradum = (function (exports, yjs) {
                     this.model.mappedKeysToTool.set(key, toolName);
             }
             /**
+             * @function removeTool
+             * @description Undo {@link GradumEventManager.addTool}: the instance is no longer found under that name, and
+             * stops being the current tool if it was. The name's keyboard key is freed once no instance is left.
+             * @param {ToolType} toolName - The name the instance was registered under.
+             * @param {Node} tool - The tool instance.
+             */
+            removeTool(toolName, tool) {
+                const tools = this.model.tools.get(toolName);
+                if (!tools?.has(tool))
+                    return;
+                if (this.getToolName(tool) === toolName)
+                    for (const [mode, current] of [...this.model.currentTools]) {
+                        if (current === tool)
+                            this.setTool(undefined, mode, { setAsNoAction: false });
+                    }
+                tools.delete(tool);
+                if (tools.size > 0)
+                    return;
+                this.model.tools.delete(toolName);
+                for (const [key, name] of [...this.model.mappedKeysToTool]) {
+                    if (name === toolName)
+                        this.model.mappedKeysToTool.delete(key);
+                }
+            }
+            /**
              * @function setTool
              * @description Make a tool the current one for a click mode, so interactions in that mode are
              * attributed to it. The previously held tool is deselected and deactivated first, and
@@ -12624,6 +12677,9 @@ var Gradum = (function (exports, yjs) {
                 Object.assign(properties, gradum(originElement).getMvcDifference());
             }
             catch { }
+            for (const key of exclude)
+                if (!force.has(key))
+                    delete properties[key];
             let clone;
             if (typeof constructor.create === "function") {
                 try {
@@ -13420,24 +13476,24 @@ var Gradum = (function (exports, yjs) {
             let propagation = exports.Propagation.propagate;
             if (this.bypassManagerOn)
                 utils$5.bypassManager(this, manager, this.bypassManagerOn(event));
-            //Whether the event started inside a subtree that opted out of the given tool. Walks up from the
-            //event's target, crossing shadow boundaries, so ignoring a tool on a component also covers the inner
-            //nodes a click actually lands on. Memoized: executeAction is called once per element of the path.
+            //Whether a node is inside a subtree that opted out of the given tool. Walks up from it, crossing shadow
+            //boundaries, so ignoring a tool on a component also covers the inner nodes a click actually lands on.
+            const isInsideIgnoring = (node, tool) => {
+                while (node) {
+                    if (gradum(node).isToolIgnored(tool, type, manager))
+                        return true;
+                    node = node.parentNode ?? node.host;
+                }
+                return false;
+            };
+            //The same, for where the event started. Memoized: it is asked about for each target of the action.
             const originIgnoresCache = new Map();
             const originIgnoresTool = (tool) => {
                 if (!tool)
                     return false;
                 if (originIgnoresCache.has(tool))
                     return originIgnoresCache.get(tool);
-                let ignored = false;
-                let node = (event?.target ?? undefined);
-                while (node) {
-                    if (gradum(node).isToolIgnored(tool, type, manager)) {
-                        ignored = true;
-                        break;
-                    }
-                    node = node.parentNode ?? node.host;
-                }
+                const ignored = isInsideIgnoring((event?.target ?? undefined), tool);
                 originIgnoresCache.set(tool, ignored);
                 return ignored;
             };
@@ -13471,7 +13527,11 @@ var Gradum = (function (exports, yjs) {
                     return;
                 const ts = target instanceof GradumSelector ? target : gradum(target);
                 const boundSet = utils$5.getBoundListenersSet(target);
-                const entries = utils$5.getBoundListeners({ target, type, toolName: tool, options, manager });
+                //An explicit `capture: false` is the way up of a dispatch, whose way down already ran the capturing ones.
+                const entries = options.capture !== false
+                    ? utils$5.getBoundListeners({ target, type, toolName: tool, options, manager })
+                    : utils$5.getBoundListeners({ target, type, toolName: tool, options: { ...options, capture: undefined }, manager })
+                        .filter(entry => !entry.options?.capture);
                 checkConstrainers(target, tool);
                 if (entries.length === 0)
                     return;
@@ -13535,21 +13595,36 @@ var Gradum = (function (exports, yjs) {
                     //rather than by being held.
                     for (const toolName of objectTools)
                         this.engageTool(toolName, embeddedTarget, manager);
-                    for (const toolName of objectTools) {
-                        runListeners(embeddedTarget, toolName);
-                        if (propagation === exports.Propagation.stopImmediatePropagation)
-                            return;
-                    }
-                    if (propagation !== exports.Propagation.propagate)
-                        return;
-                    if (!options.capture)
-                        for (const toolName of objectTools) {
-                            applyTool(embeddedTarget, toolName);
+                    //From there it travels like any event does: up from the target until something handles it, or
+                    //down to it when capturing.
+                    const tools = objectTools.filter(toolName => !isInsideIgnoring(embeddedTarget, toolName));
+                    const path = [];
+                    for (let node = embeddedTarget; node; node = utils$5.parentOf(node))
+                        path.push(node);
+                    if (options.capture)
+                        path.reverse();
+                    for (const node of path) {
+                        //The active tool reaches what is above this element on its own, so it is not applied there twice.
+                        const nodeTools = tools.filter(toolName => toolName !== activeTool || node === embeddedTarget
+                            || !(event instanceof GradumEvent && event.dispatchPath?.includes(node)));
+                        for (const toolName of nodeTools) {
+                            runListeners(node, toolName);
                             if (propagation === exports.Propagation.stopImmediatePropagation)
                                 return;
                         }
-                    if (propagation !== exports.Propagation.propagate)
-                        return;
+                        if (propagation !== exports.Propagation.propagate)
+                            return;
+                        let applied = exports.Propagation.propagate;
+                        for (const toolName of nodeTools) {
+                            applyTool(node, toolName);
+                            if (propagation === exports.Propagation.stopImmediatePropagation)
+                                return;
+                            applied = utils$5.processPropagation(propagation, applied, exports.Propagation.propagate);
+                        }
+                        propagation = applied;
+                        if (propagation !== exports.Propagation.propagate)
+                            return;
+                    }
                 }
                 runListeners(this, undefined);
             };
@@ -13693,6 +13768,8 @@ var Gradum = (function (exports, yjs) {
         }
         setStyle(selector, attribute, value, instant = false, apply = true) {
             if (instant) {
+                //An older value still waiting for the next frame would otherwise replace this one.
+                delete this.data(selector.element)["pendingStyles"]?.[attribute];
                 selector.element.style[attribute] = value.toString();
                 return;
             }
@@ -13898,6 +13975,7 @@ var Gradum = (function (exports, yjs) {
                 deactivationDelegates: new Map(),
                 engagementDelegates: new Map(),
                 disengagementDelegates: new Map(),
+                undo: new Map(),
             }));
         }
         getToolsData(manager, toolName) {
@@ -13992,6 +14070,42 @@ var Gradum = (function (exports, yjs) {
                 return;
             this.getElementData(element, manager).tools.add(toolName);
         }
+        /**
+         * @function onForget
+         * @description Note how to take back something set up for a named tool, for {@link forgetTool} to do.
+         * @param {Node} element - The element that is the tool.
+         * @param {string} toolName - The name of the tool.
+         * @param {GradumEventManager} manager - The associated event manager.
+         * @param {() => void} undo - Takes it back.
+         */
+        onForget(element, toolName, manager, undo) {
+            this.getOrCreate(this.getElementData(element, manager).undo, toolName, () => []).push(undo);
+        }
+        /**
+         * @function forgetTool
+         * @description Undo {@link saveTool} and everything noted with {@link onForget}. An element left without any
+         * tool has no embedded target either.
+         * @param {Node} element - The element that is the tool.
+         * @param {string} toolName - The name of the tool.
+         * @param {GradumEventManager} manager - The associated event manager.
+         */
+        forgetTool(element, toolName, manager) {
+            if (element instanceof GradumSelector)
+                element = element.element;
+            if (!element)
+                return;
+            const data = this.getElementData(element, manager);
+            if (!data.tools.has(toolName))
+                return;
+            if (this.getEngagedTool(toolName, manager) === element)
+                this.engageTool(undefined, toolName, undefined, manager);
+            manager.removeTool(toolName, element);
+            data.undo.get(toolName)?.forEach(undo => undo());
+            data.undo.delete(toolName);
+            data.tools.delete(toolName);
+            if (!data.tools.size)
+                data.embeddedTarget = undefined;
+        }
         getToolNames(element, manager) {
             if (element instanceof GradumSelector)
                 element = element.element;
@@ -14002,13 +14116,11 @@ var Gradum = (function (exports, yjs) {
         setEmbeddedToolTarget(element, target, manager) {
             if (target instanceof GradumSelector)
                 target = target.element;
-            if (!target)
-                return;
             if (element instanceof GradumSelector)
                 element = element.element;
             if (!element)
                 return;
-            this.getElementData(element, manager).embeddedTarget = target;
+            this.getElementData(element, manager).embeddedTarget = target ?? undefined;
         }
         getEmbeddedToolTarget(element, manager) {
             if (element instanceof GradumSelector)
@@ -14063,6 +14175,12 @@ var Gradum = (function (exports, yjs) {
         setVariationOf(toolName, originals, manager) {
             this.getToolsData(manager, toolName).variationOf = originals;
         }
+        setCurryOf(toolName, original, manager) {
+            this.getToolsData(manager, toolName).curryOf = original;
+        }
+        getCurryOf(toolName, manager) {
+            return this.getToolsData(manager, toolName).curryOf;
+        }
         isToolIgnored(element, toolName, type, manager) {
             const ignoredTools = this.getElementData(element, manager).ignoredTools;
             if (!ignoredTools.size)
@@ -14107,39 +14225,54 @@ var Gradum = (function (exports, yjs) {
                 options = {};
             if (!options.manager)
                 options.manager = GradumEventManager.instance;
-            options.manager.addTool(toolName, this.element, options.key);
+            const manager = options.manager;
+            const onForget = (undo) => utils$3.onForget(this, toolName, manager, undo);
+            const addTo = (delegate, callback) => {
+                delegate.add(callback);
+                onForget(() => delegate.remove(callback));
+            };
+            manager.addTool(toolName, this.element, options.key);
             if (options.customActivation && typeof options.customActivation === "function") {
-                options.customActivation(this, options.manager);
+                options.customActivation(this, manager);
             }
             else {
                 options.activationEvent ??= DefaultEventName.click;
                 options.clickMode ??= exports.ClickMode.left;
-                this.on(options.activationEvent, () => {
+                const activate = () => {
                     //An embedded tool acts on its target directly, so using it doesn't make it the current tool.
-                    if (this.isEmbeddedTool(options.manager))
+                    if (this.isEmbeddedTool(manager))
                         return exports.Propagation.propagate;
-                    options.manager.setTool(this.element, options.clickMode);
+                    manager.setTool(this.element, options.clickMode);
                     return exports.Propagation.stopPropagation;
-                }, undefined, options.manager);
+                };
+                this.on(options.activationEvent, activate, undefined, manager);
+                onForget(() => this.removeListener(options.activationEvent, activate, manager));
             }
-            utils$3.saveTool(this, toolName, options.manager);
+            utils$3.saveTool(this, toolName, manager);
             if (options.variationOf)
-                utils$3.setVariationOf(toolName, options.variationOf, options.manager);
+                utils$3.setVariationOf(toolName, options.variationOf, manager);
+            if (options.curryOf)
+                utils$3.setCurryOf(toolName, options.curryOf, manager);
+            const onActivate = utils$3.getActivationDelegate(this, toolName, manager);
+            const onDeactivate = utils$3.getDeactivationDelegate(this, toolName, manager);
             if (options.activeClasses) {
                 const target = options.activeClassesTarget ?? document.body;
-                utils$3.getActivationDelegate(this, toolName, options.manager)
-                    .add(() => gradum(target).addClass(options.activeClasses));
-                utils$3.getDeactivationDelegate(this, toolName, options.manager)
-                    .add(() => gradum(target).removeClass(options.activeClasses));
+                addTo(onActivate, () => gradum(target).addClass(options.activeClasses));
+                addTo(onDeactivate, () => gradum(target).removeClass(options.activeClasses));
             }
             if (options.onActivate)
-                utils$3.getActivationDelegate(this, toolName, options.manager).add(options.onActivate);
+                addTo(onActivate, options.onActivate);
             if (options.onDeactivate)
-                utils$3.getDeactivationDelegate(this, toolName, options.manager).add(options.onDeactivate);
+                addTo(onDeactivate, options.onDeactivate);
             if (options.onEngage)
-                utils$3.getEngagementDelegate(this, toolName, options.manager).add(options.onEngage);
+                addTo(utils$3.getEngagementDelegate(this, toolName, manager), options.onEngage);
             if (options.onDisengage)
-                utils$3.getDisengagementDelegate(this, toolName, options.manager).add(options.onDisengage);
+                addTo(utils$3.getDisengagementDelegate(this, toolName, manager), options.onDisengage);
+            return this;
+        };
+        GradumSelector.prototype.unmakeTool = function _unmakeTool(toolName = this.getToolName(), manager = GradumEventManager.instance) {
+            if (toolName)
+                utils$3.forgetTool(this, toolName, manager);
             return this;
         };
         GradumSelector.prototype.isTool = function _isTool(manager = GradumEventManager.instance) {
@@ -14152,6 +14285,12 @@ var Gradum = (function (exports, yjs) {
             const toolNames = utils$3.getToolNames(this.element, manager);
             if (toolNames.length > 0)
                 return toolNames[0];
+        };
+        GradumSelector.prototype.toolIsCurryOf = function _toolIsCurryOf(curriedToolName, manager = GradumEventManager.instance) {
+            const toolNames = utils$3.getToolNames(this.element, manager);
+            const toolName = curriedToolName ?? toolNames[0];
+            if (toolNames.includes(toolName))
+                return utils$3.getCurryOf(toolName, manager);
         };
         /*
          *
@@ -17862,6 +18001,173 @@ var Gradum = (function (exports, yjs) {
         });
     }
 
+    const members = new WeakMap();
+    const sharedSignals = new WeakMap();
+    //Tool instances, and whether their name is settled.
+    const tools = new WeakMap();
+    //Instances that follow the tool of an element that has none yet.
+    const waiting = new WeakMap();
+    /**
+     * @decorator
+     * @function toolSignal
+     * @group Decorators
+     * @category Signal
+     *
+     * @description Stage-3 decorator that turns a member into a reactive signal whose value belongs to a tool. It is the
+     * same for everything that declares a member of that name for that tool, under the same event manager. Use it for what
+     * is about the tool itself, such as the color a bucket paints with, whichever element it is used from.
+     *
+     * Which tool it belongs to depends on what declares it, unless `toolName` is given:
+     * - **On a {@link GradumTool}**: that tool. A variation made with {@link GradumTool.curry} has its own name, and so its
+     * own value.
+     * - **On anything else** (a {@link GradumElement}, view, operator, interactor...): the first tool of its element. Until
+     * the element has one, the value is the instance's own.
+     *
+     * The first starting value given is the one kept, and whatever comes later takes it on in place of its own. Outside of
+     * the tool, declare the member without a starting value to leave it to the tool.
+     * @param {string} [toolName] - The name of the tool the value belongs to.
+     *
+     * @example
+     * ```ts
+     * class BucketTool extends GradumTool {
+     *   public toolName = "bucket";
+     *   @toolSignal() public color: string = "black";
+     * }
+     *
+     * //Follows the color of the bucket, and can change it.
+     * class ColorPreview extends GradumElement {
+     *   @toolSignal("bucket") public color: string;
+     *
+     *   @effect protected updateColor() { gradum(this).setStyle("backgroundColor", this.color ?? ""); }
+     * }
+     * ```
+     */
+    function toolSignal(toolName) {
+        return function (value, context) {
+            const key = context.name;
+            context.addInitializer(function () { getMember(this, key, toolName); });
+            const decorated = signalUtils.signalDecorator(value, context, function () { return getEntry(this, key, toolName).get(); }, function (v) { getEntry(this, key, toolName).set(v); });
+            if (context.kind !== "field")
+                return decorated;
+            return function (initial) {
+                getMember(this, key, toolName).entry.set(initial);
+                return initial;
+            };
+        };
+    }
+    /**
+     * @internal
+     * @function holdToolSignals
+     * @description Have a tool instance keep its {@link toolSignal}s to itself until {@link shareToolSignals} is called.
+     * While it is being built, it may not have its final name yet.
+     * @param {ToolInstance} tool - The tool instance.
+     */
+    function holdToolSignals(tool) {
+        tools.set(tool, false);
+    }
+    /**
+     * @internal
+     * @function shareToolSignals
+     * @description Connect the {@link toolSignal}s of a tool instance, and of whatever was waiting for its element to have
+     * a tool.
+     * @param {ToolInstance} tool - The tool instance, once it has its final name.
+     */
+    function shareToolSignals(tool) {
+        if (tools.get(tool))
+            return;
+        tools.set(tool, true);
+        connectAll(tool);
+        const followers = waiting.get(tool.element);
+        waiting.delete(tool.element);
+        followers?.forEach(follower => connectAll(follower));
+    }
+    /**
+     * @internal
+     * @function getToolSignals
+     * @description The current values of the {@link toolSignal}s that belong to a tool.
+     * @param {ToolInstance} tool - The tool instance.
+     * @returns {Record<string, any>} The values, by member name.
+     */
+    function getToolSignals(tool) {
+        const values = {};
+        //One declared with a tool name of its own is about another tool.
+        members.get(tool)?.forEach((member, key) => {
+            if (!member.toolName)
+                values[key] = getEntry(tool, key).get();
+        });
+        return values;
+    }
+    function getMember(target, key, toolName) {
+        if (!members.has(target))
+            members.set(target, new Map());
+        const byKey = members.get(target);
+        if (!byKey.has(key))
+            byKey.set(key, { entry: utils$a.createSignalEntry(), toolName, connected: false });
+        return byKey.get(key);
+    }
+    function getEntry(target, key, toolName) {
+        const member = getMember(target, key, toolName);
+        connect(target, key, member);
+        return member.entry;
+    }
+    function connectAll(target) {
+        members.get(target)?.forEach((member, key) => connect(target, key, member));
+    }
+    function connect(target, key, member) {
+        if (member.connected || tools.get(target) === false)
+            return;
+        untrack(() => {
+            const { toolName, manager } = findTool(target, member.toolName);
+            if (!toolName)
+                return;
+            member.connected = true;
+            const own = member.entry;
+            //An accessor keeps its starting value to itself until it is written.
+            const value = own.get() ?? target[key];
+            const shared = getShared(manager, toolName, key);
+            member.entry = shared.entry;
+            if (!shared.hasValue && value !== undefined) {
+                if (shared.entry.get() === undefined)
+                    shared.entry.set(value);
+                shared.hasValue = true;
+            }
+            own.emit(); //Whatever read the instance's own value has to read the tool's instead.
+        });
+    }
+    function getShared(manager, toolName, key) {
+        if (!sharedSignals.has(manager))
+            sharedSignals.set(manager, new Map());
+        const byTool = sharedSignals.get(manager);
+        if (!byTool.has(toolName))
+            byTool.set(toolName, new Map());
+        const byKey = byTool.get(toolName);
+        if (!byKey.has(key))
+            byKey.set(key, { entry: utils$a.createSignalEntry(), hasValue: false });
+        return byKey.get(key);
+    }
+    function findTool(target, toolName) {
+        const given = target.manager;
+        const manager = given instanceof GradumEventManager ? given : GradumEventManager.instance;
+        if (tools.has(target))
+            return { toolName: toolName ?? target.toolName, manager };
+        if (toolName)
+            return { toolName, manager };
+        const element = gradum(target).element;
+        const tool = gradum(element).tools[0];
+        if (tool) {
+            //Connected first, so that its starting value is there to be read.
+            shareToolSignals(tool);
+            return { toolName: tool.toolName, manager: tool.manager };
+        }
+        toolName = gradum(element).getToolName(manager);
+        if (!toolName) {
+            if (!waiting.has(element))
+                waiting.set(element, new Set());
+            waiting.get(element).add(target);
+        }
+        return { toolName, manager };
+    }
+
     /**
      * @function flexCol
      * @group Element Creation
@@ -18624,6 +18930,11 @@ var Gradum = (function (exports, yjs) {
              */
             onLoaded;
             /**
+             * @description Called when the icon could not be loaded, for instance because there is no such file. Use it to
+             * show something else instead.
+             */
+            onFailed;
+            /**
              * @description The type of the icon.
              */
             type = __runInitializers(this, _type_initializers, void 0);
@@ -18738,6 +19049,8 @@ var Gradum = (function (exports, yjs) {
                     return;
                 const token = ++this._loadToken;
                 const element = this.getLoader(type)(path);
+                if (element instanceof HTMLImageElement)
+                    element.addEventListener("error", e => this.onFailed?.(e));
                 if (element instanceof Element)
                     this.setupLoadedElement(element);
                 else
@@ -18745,7 +19058,11 @@ var Gradum = (function (exports, yjs) {
                         if (token !== this._loadToken)
                             return;
                         this.setupLoadedElement(element);
-                    }).catch(error => console.error(`Failed to load icon: ${error}`));
+                    }).catch(error => {
+                        console.error(`Failed to load icon: ${error}`);
+                        if (token === this._loadToken)
+                            this.onFailed?.(error);
+                    });
             }
             getLoader(type) {
                 if (!type)
@@ -18760,7 +19077,8 @@ var Gradum = (function (exports, yjs) {
                 throw new Error(`Unsupported icon type: ${type}`);
             }
             setupLoadedElement(element) {
-                if (this.element || !element)
+                //One that is not inside the icon is a leftover: a deep clone is given a copy of the original's.
+                if (!element || (this.element && this.contains(this.element)))
                     return;
                 if (element.parentElement)
                     element = element.cloneNode(true);
@@ -24160,6 +24478,12 @@ var Gradum = (function (exports, yjs) {
         variationOf;
         /**
          * @readonly
+         * @description The name of the tool this one was curried from, or `undefined` if it was not made with
+         * {@link GradumTool.curry}. For a curry of a curry, it is the closest one.
+         */
+        curryOf;
+        /**
+         * @readonly
          * @description The target of this tool. If defined, will embed the tool.
          */
         embeddedTarget;
@@ -24214,6 +24538,7 @@ var Gradum = (function (exports, yjs) {
          */
         constructor(properties) {
             super(properties);
+            holdToolSignals(this);
             this.toolName = properties.toolName ?? this.toolName ?? undefined;
             if (properties.embeddedTarget)
                 this.embeddedTarget = properties.embeddedTarget;
@@ -24265,9 +24590,27 @@ var Gradum = (function (exports, yjs) {
                     super(...args);
                     const toolName = values.toolName ?? `${this.toolName}-${id}`;
                     const variationOf = inheritIgnore ? [this.toolName, ...(this.variationOf ?? [])] : [];
-                    Object.assign(this, { keyName: toolName }, values, { toolName, variationOf });
+                    Object.assign(this, { keyName: toolName }, values, { toolName, variationOf, curryOf: this.toolName });
                 }
             };
+        }
+        /**
+         * @readonly
+         * @description The current values of this tool's {@link toolSignal}s, by name. Give them to {@link GradumTool.curry}
+         * to make a variation that keeps the tool as it is now.
+         */
+        get toolSignals() {
+            return getToolSignals(this);
+        }
+        /**
+         * @function initializeUIElements
+         * @override
+         * @description Connects the tool's {@link toolSignal}s to those of its other instances, so that its UI is built with
+         * their values, then runs {@link setupUIElements}, once.
+         */
+        initializeUIElements() {
+            shareToolSignals(this);
+            super.initializeUIElements();
         }
         /**
          * @function initialize
@@ -24287,6 +24630,7 @@ var Gradum = (function (exports, yjs) {
                     customActivation: typeof this.customActivation === "function" ? this.customActivation.bind(this) : undefined,
                     key: this.key,
                     variationOf: this.variationOf,
+                    curryOf: this.curryOf,
                     activeClasses: this.activeClasses,
                     activeClassesTarget: this.activeClassesTarget,
                     manager: this.manager,
@@ -24294,6 +24638,23 @@ var Gradum = (function (exports, yjs) {
             if (this.embeddedTarget)
                 gradum(this).embedTool(this.embeddedTarget, this.manager);
             super.initialize();
+        }
+        /**
+         * @function detach
+         * @description Undoes {@link initialize}: the element is no longer this tool. The tool's behaviors keep working
+         * for the other elements that carry it. Called for you when the tool is removed from the element.
+         */
+        detach() {
+            if (this.toolName)
+                gradum(this).unmakeTool(this.toolName, this.manager);
+            super.detach();
+            if (!this.toolName)
+                return;
+            //Behaviors are registered once per name. If they were this one's, another element's tool takes over.
+            this.manager.getToolsByName(this.toolName).forEach(element => gradum(element).tools.forEach((tool) => {
+                if (tool.toolName === this.toolName && tool.manager === this.manager)
+                    reattachListenersAndBehaviors(tool);
+            }));
         }
     }
     addRegistryCategory(GradumTool);
@@ -25200,6 +25561,7 @@ var Gradum = (function (exports, yjs) {
     exports.callOnce = callOnce;
     exports.callOncePerInstance = callOncePerInstance;
     exports.camelToKebabCase = camelToKebabCase;
+    exports.camelToSentenceCase = camelToSentenceCase;
     exports.canvas = canvas;
     exports.checker = checker;
     exports.clearCache = clearCache;
@@ -25316,6 +25678,7 @@ var Gradum = (function (exports, yjs) {
     exports.textToElement = textToElement;
     exports.textarea = textarea;
     exports.tool = tool;
+    exports.toolSignal = toolSignal;
     exports.trackSignal = trackSignal;
     exports.trim = trim;
     exports.untrack = untrack;

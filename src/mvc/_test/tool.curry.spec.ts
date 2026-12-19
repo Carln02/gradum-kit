@@ -80,6 +80,36 @@ describe("GradumTool.curry", () => {
         PaintTool.curry({size: "big"});
     });
 
+    describe("and asking what a tool was curried from", () => {
+        const toolOf = (el: Element) => gradum(el).tools[0] as GradumTool;
+
+        it("names the closest original, and nothing for a tool that wasn't curried", () => {
+            const First = PaintTool.curry({toolName: "of-a"});
+            expect(toolOf(div({tools: PaintTool})).curryOf).toBeUndefined();
+            expect(toolOf(div({tools: First})).curryOf).toBe("paint");
+            expect(toolOf(div({tools: First.curry({toolName: "of-b"})})).curryOf).toBe("of-a");
+        });
+
+        it("is set whether or not ignoring is inherited", () => {
+            const el = div({tools: PaintTool.curry({toolName: "of-c", inheritIgnore: false})});
+            expect([toolOf(el).curryOf, gradum(el).toolIsCurryOf()]).toEqual(["paint", "paint"]);
+        });
+
+        it("can be asked of an element, for one of its tools", () => {
+            const First = PaintTool.curry({toolName: "of-d"});
+            const el = div({tools: [PaintTool, First, First.curry({toolName: "of-e"})]});
+            expect(["paint", "of-d", "of-e"].map(name => gradum(el).toolIsCurryOf(name)))
+                .toEqual([undefined, "paint", "of-d"]);
+            expect(gradum(el).toolIsCurryOf()).toBeUndefined();
+        });
+
+        it("gives nothing for a tool the element doesn't have", () => {
+            div({tools: PaintTool.curry({toolName: "of-f"})});
+            expect(gradum(div({tools: PaintTool})).toolIsCurryOf("of-f")).toBeUndefined();
+            expect(gradum(div()).toolIsCurryOf()).toBeUndefined();
+        });
+    });
+
     describe("and ignoring the original", () => {
         const ignores = (ignored: string, toolName: string, type?: string) =>
             gradum(div()).ignoreTool(ignored, type).isToolIgnored(toolName, "gradum-click");
