@@ -385,11 +385,13 @@
  * @property {(target: Node, toolInstance: object) => void} [onDisengage] - Function to execute when another
  * element takes over.
  * @property {DefaultEventNameEntry} [activationEvent] - Custom activation event to listen to. Defaults to the
- * default click event name.
+ * default click event name. Ignored while the tool is embedded (see {@link GradumSelector.embedTool}).
  * @property {ClickMode} [clickMode] -  Click mode that will hold this tool when activated. Defaults to `ClickMode.left`.
  * @property {(element: Gradum<Element>, manager: GradumEventManager) => void} [customActivation] - Custom activation
  * function. If provided, is called with `(el, manager)` to define when the tool is activated.
  * @property {string} [key] - Optional keyboard key to map to this tool. When pressed, it will be set as the current key tool.
+ * @property {string[]} [variationOf] - Names of the tools this one is a variation of. An element that ignores any of
+ * them ignores this tool too.
  * @property {string | string[]} [activeClasses] - Class or classes marking that this tool is active.
  * @property {Element} [activeClassesTarget] - What carries the active classes. Defaults to `document.body`.
  * @property {GradumEventManager} [manager] - The event manager instance this tool should register against. Defaults
@@ -438,6 +440,17 @@
  * @description Options used to create a new {@link GradumTool} attached to an element.
  * @property {string} [toolName] - The name of the tool.
  * @property {Node} [embeddedTarget] - If the tool is embedded, its target.
+ */
+
+/**
+ * @typedef {Object} CurryToolProperties
+ * @group MVC
+ * @category Tool
+ *
+ * @template {object} ToolType - The type of the tool being curried.
+ * @description What {@link GradumTool.curry} takes: any of the tool's own properties, plus the one below.
+ * @property {boolean} [inheritIgnore=true] - Whether elements that ignore the original tool also ignore the
+ * variation. If `false`, only ignoring the variation by its own name has an effect on it.
  */
 
 /**
@@ -3220,7 +3233,7 @@ function stringify(value) {
  * @param {string} str - The string to convert back.
  * @returns {any} The recovered value, or the original string if it matched no known form.
  */
-function parse$1(str) {
+function parse(str) {
     if (isUndefined(str))
         return undefined;
     switch (str) {
@@ -5244,7 +5257,7 @@ function applyDefine(Base, className, elementName, options = { injectAttributeBr
                 return;
             try {
                 utils$9.data(this).attributeBridgePass = true;
-                this[property] = newValue === null ? undefined : parse$1(newValue);
+                this[property] = newValue === null ? undefined : parse(newValue);
             }
             finally {
                 utils$9.data(this).attributeBridgePass = false;
@@ -11910,127 +11923,6 @@ function defineUIPrototype(constructor) {
     });
 }
 
-const VOID       = -1;
-const PRIMITIVE  = 0;
-const ARRAY      = 1;
-const OBJECT     = 2;
-const DATE       = 3;
-const REGEXP     = 4;
-const MAP        = 5;
-const SET        = 6;
-const ERROR      = 7;
-const BIGINT     = 8;
-// export const SYMBOL = 9;
-
-const env = typeof self === 'object' ? self : globalThis;
-
-const guard = (name, init) => {
-  switch (name) {
-    case 'Function':
-    case 'SharedWorker':
-    case 'Worker':
-    case 'eval':
-    case 'setInterval':
-    case 'setTimeout':
-      throw new TypeError('unable to deserialize ' + name);
-  }
-  return new env[name](init);
-};
-
-const deserializer = ($, _) => {
-  const as = (out, index) => {
-    $.set(index, out);
-    return out;
-  };
-
-  const unpair = index => {
-    if ($.has(index))
-      return $.get(index);
-
-    const [type, value] = _[index];
-    switch (type) {
-      case PRIMITIVE:
-      case VOID:
-        return as(value, index);
-      case ARRAY: {
-        const arr = as([], index);
-        for (const index of value)
-          arr.push(unpair(index));
-        return arr;
-      }
-      case OBJECT: {
-        const object = as({}, index);
-        for (const [key, index] of value)
-          object[unpair(key)] = unpair(index);
-        return object;
-      }
-      case DATE:
-        return as(new Date(value), index);
-      case REGEXP: {
-        const {source, flags} = value;
-        return as(new RegExp(source, flags), index);
-      }
-      case MAP: {
-        const map = as(new Map, index);
-        for (const [key, index] of value)
-          map.set(unpair(key), unpair(index));
-        return map;
-      }
-      case SET: {
-        const set = as(new Set, index);
-        for (const index of value)
-          set.add(unpair(index));
-        return set;
-      }
-      case ERROR: {
-        const {name, message} = value;
-        return as(
-          typeof env[name] === 'function' ?
-            guard(name, message) :
-            new Error(message),
-          index
-        );
-      }
-      case BIGINT:
-        return as(BigInt(value), index);
-      case 'BigInt':
-        return as(Object(BigInt(value)), index);
-      case 'ArrayBuffer':
-        return as(new Uint8Array(value).buffer, value);
-      case 'DataView': {
-        const { buffer } = new Uint8Array(value);
-        return as(new DataView(buffer), value);
-      }
-    }
-    return as(guard(type, value), index);
-  };
-
-  return unpair;
-};
-
-/**
- * @typedef {Array<string,any>} Record a type representation
- */
-
-/**
- * Returns a deserialized value from a serialized array of Records.
- * @param {Record[]} serialized a previously serialized value.
- * @returns {any}
- */
-const deserialize = serialized => deserializer(new Map, serialized)(0);
-
-/*! (c) Andrea Giammarchi - ISC */
-
-
-const {parse: $parse} = JSON;
-
-/**
- * Revive a previously stringified structured clone.
- * @param {string} str previously stringified data as string.
- * @returns {any} whatever was previously stringified as clone.
- */
-const parse = str => deserialize($parse(str));
-
 /**
  * @class GradumElement
  * @group MVC
@@ -12602,8 +12494,11 @@ function setupElementFunctions() {
         if (parent)
             gradum(element).addToParent(parent);
         if (initialize === undefined || initialize) {
-            if ("initialize" in this.element && typeof this.element.initialize === "function")
-                this.element.initialize();
+            if ("initialize" in this.element && typeof this.element.initialize === "function") {
+                //Adding a custom element to the document, just above, may already have initialized it.
+                if (!this.element["initialized"])
+                    this.element.initialize();
+            }
             else if (mvcUpdated)
                 this.initializeMvc();
         }
@@ -14166,13 +14061,19 @@ class ToolFunctionsUtils {
             ignoredTools.get(toolName).add(type);
         }
     }
+    setVariationOf(toolName, originals, manager) {
+        this.getToolsData(manager, toolName).variationOf = originals;
+    }
     isToolIgnored(element, toolName, type, manager) {
-        const ignoredTool = this.getElementData(element, manager).ignoredTools?.get(toolName);
-        if (!ignoredTool)
+        const ignoredTools = this.getElementData(element, manager).ignoredTools;
+        if (!ignoredTools.size)
             return false;
-        if (ignoredTool === "all" || !type)
-            return true;
-        return ignoredTool.has(type);
+        return [toolName, ...(this.getToolsData(manager, toolName).variationOf ?? [])].some(name => {
+            const ignoredTool = ignoredTools.get(name);
+            if (!ignoredTool)
+                return false;
+            return ignoredTool === "all" || !type || ignoredTool.has(type);
+        });
     }
     processPropagation(currentPropagation, storedPropagation = exports.Propagation.propagate, defaultPropagation = exports.Propagation.stopPropagation) {
         const orderedValues = [
@@ -14215,11 +14116,16 @@ function setupToolFunctions() {
             options.activationEvent ??= DefaultEventName.click;
             options.clickMode ??= exports.ClickMode.left;
             this.on(options.activationEvent, () => {
+                //An embedded tool acts on its target directly, so using it doesn't make it the current tool.
+                if (this.isEmbeddedTool(options.manager))
+                    return exports.Propagation.propagate;
                 options.manager.setTool(this.element, options.clickMode);
                 return exports.Propagation.stopPropagation;
             }, undefined, options.manager);
         }
         utils$3.saveTool(this, toolName, options.manager);
+        if (options.variationOf)
+            utils$3.setVariationOf(toolName, options.variationOf, options.manager);
         if (options.activeClasses) {
             const target = options.activeClassesTarget ?? document.body;
             utils$3.getActivationDelegate(this, toolName, options.manager)
@@ -18859,10 +18765,10 @@ let GradumIcon = (() => {
                 return;
             if (element.parentElement)
                 element = element.cloneNode(true);
+            this.element = element;
             gradum(this).addChild(element);
             this.updateColor();
             this.onLoaded?.(element);
-            this.element = element;
         }
         clear() {
             gradum(this.element).destroy();
@@ -19169,12 +19075,13 @@ let GradumIconSwitch = (() => {
         }
         /**
          * @function initialize
-         * @description Set the icon up and apply its default state.
+         * @description Set the icon up in its default state.
          */
         initialize() {
-            super.initialize();
+            //The state comes first, since it may rename the icon, which is loaded as it is initialized.
             if (this.defaultState)
                 this.switchReifect?.apply(this.defaultState, this);
+            super.initialize();
         }
         constructor() {
             super(...arguments);
@@ -19607,7 +19514,8 @@ let GradumInput = (() => {
          * @template {{prototype: GradumElement}} This - The class `create` was called on. The constraint
          * matches the base signature; the return type still narrows to this class.
          * @template {"input" | "textarea"} InputTag - Inferred from `properties.inputTag`.
-         * @template ValueType - Inferred from the properties' value type.
+         * @template ValueType - Inferred from the properties' value type. Left `unknown` otherwise, so that the
+         * class `create` was called on decides, such as `number` for a {@link GradumNumericalInput}.
          * @param {GradumInputProperties} [properties] - Properties to set on the new input.
          * @returns {GradumInput} The created input, typed as the class this was called on.
          */
@@ -22961,53 +22869,262 @@ let GradumDropdown = (() => {
 define(GradumDropdown);
 
 /**
+ * @class GradumMarkingMenu
  * @group Components
  * @category Menus
+ *
+ * @extends GradumSelectElement
+ * @template ValueType - The type of the value held by each entry.
+ * @template SecondaryValueType - The type of each entry's secondary value.
+ * @template {HTMLElement} EntryType - The type of the entry elements.
+ * @template {GradumView} ViewType - The element's view type, if initializing MVC.
+ * @template {object} DataType - The element's data type, if initializing MVC.
+ * @template {GradumModel<DataType>} ModelType - The element's model type, if initializing MVC.
+ * @description A radial menu. Its entries sit on a ring around the point it is shown at, and can be picked by
+ * the direction the pointer moved in from there. It starts hidden, with nothing selected.
  */
 let GradumMarkingMenu = (() => {
-    let _classSuper = GradumElement;
+    let _classSuper = GradumSelectElement;
+    let _instanceExtraInitializers = [];
+    let _position_decorators;
+    let _position_initializers = [];
+    let _position_extraInitializers = [];
+    let _set_anchor_decorators;
+    let _semiMajor_decorators;
+    let _semiMajor_initializers = [];
+    let _semiMajor_extraInitializers = [];
+    let _semiMinor_decorators;
+    let _semiMinor_initializers = [];
+    let _semiMinor_extraInitializers = [];
     let _startAngle_decorators;
     let _startAngle_initializers = [];
     let _startAngle_extraInitializers = [];
     let _endAngle_decorators;
     let _endAngle_initializers = [];
     let _endAngle_extraInitializers = [];
+    let _angleSkew_decorators;
+    let _angleSkew_initializers = [];
+    let _angleSkew_extraInitializers = [];
+    let _set_transition_decorators;
+    let _updatePosition_decorators;
+    let _layoutEntries_decorators;
     return class GradumMarkingMenu extends _classSuper {
         static {
             const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
-            _startAngle_decorators = [auto({
-                    initialValue: 0,
-                    preprocessValue: (value) => value - Math.PI / 2
+            _position_decorators = [signal];
+            _set_anchor_decorators = [signal, auto({
+                    initialValue: exports.Anchor.Center,
+                    preprocessValue: (value) => value instanceof AnchorPoint ? value : new AnchorPoint(value ?? exports.Anchor.Center)
                 })];
-            _endAngle_decorators = [auto({
-                    initialValue: Math.PI * 2,
-                    preprocessValue: (value) => value - Math.PI / 2
+            _semiMajor_decorators = [signal];
+            _semiMinor_decorators = [signal];
+            _startAngle_decorators = [signal];
+            _endAngle_decorators = [signal];
+            _angleSkew_decorators = [signal];
+            _set_transition_decorators = [signal, auto({
+                    initialValue: {},
+                    //Left in place, the previous transition would go on adding its styles to the new one's.
+                    callBefore: function () {
+                        if (this.entries.length)
+                            this.transition?.unapply(this.entries).detach(...this.entries);
+                    },
+                    preprocessValue: function (value) {
+                        return value instanceof StatefulReifect ? value : this.createTransition(value);
+                    }
                 })];
+            _updatePosition_decorators = [effect];
+            _layoutEntries_decorators = [effect];
+            __esDecorate(this, null, _set_anchor_decorators, { kind: "setter", name: "anchor", static: false, private: false, access: { has: obj => "anchor" in obj, set: (obj, value) => { obj.anchor = value; } }, metadata: _metadata }, null, _instanceExtraInitializers);
+            __esDecorate(this, null, _set_transition_decorators, { kind: "setter", name: "transition", static: false, private: false, access: { has: obj => "transition" in obj, set: (obj, value) => { obj.transition = value; } }, metadata: _metadata }, null, _instanceExtraInitializers);
+            __esDecorate(this, null, _updatePosition_decorators, { kind: "method", name: "updatePosition", static: false, private: false, access: { has: obj => "updatePosition" in obj, get: obj => obj.updatePosition }, metadata: _metadata }, null, _instanceExtraInitializers);
+            __esDecorate(this, null, _layoutEntries_decorators, { kind: "method", name: "layoutEntries", static: false, private: false, access: { has: obj => "layoutEntries" in obj, get: obj => obj.layoutEntries }, metadata: _metadata }, null, _instanceExtraInitializers);
+            __esDecorate(null, null, _position_decorators, { kind: "field", name: "position", static: false, private: false, access: { has: obj => "position" in obj, get: obj => obj.position, set: (obj, value) => { obj.position = value; } }, metadata: _metadata }, _position_initializers, _position_extraInitializers);
+            __esDecorate(null, null, _semiMajor_decorators, { kind: "field", name: "semiMajor", static: false, private: false, access: { has: obj => "semiMajor" in obj, get: obj => obj.semiMajor, set: (obj, value) => { obj.semiMajor = value; } }, metadata: _metadata }, _semiMajor_initializers, _semiMajor_extraInitializers);
+            __esDecorate(null, null, _semiMinor_decorators, { kind: "field", name: "semiMinor", static: false, private: false, access: { has: obj => "semiMinor" in obj, get: obj => obj.semiMinor, set: (obj, value) => { obj.semiMinor = value; } }, metadata: _metadata }, _semiMinor_initializers, _semiMinor_extraInitializers);
             __esDecorate(null, null, _startAngle_decorators, { kind: "field", name: "startAngle", static: false, private: false, access: { has: obj => "startAngle" in obj, get: obj => obj.startAngle, set: (obj, value) => { obj.startAngle = value; } }, metadata: _metadata }, _startAngle_initializers, _startAngle_extraInitializers);
             __esDecorate(null, null, _endAngle_decorators, { kind: "field", name: "endAngle", static: false, private: false, access: { has: obj => "endAngle" in obj, get: obj => obj.endAngle, set: (obj, value) => { obj.endAngle = value; } }, metadata: _metadata }, _endAngle_initializers, _endAngle_extraInitializers);
+            __esDecorate(null, null, _angleSkew_decorators, { kind: "field", name: "angleSkew", static: false, private: false, access: { has: obj => "angleSkew" in obj, get: obj => obj.angleSkew, set: (obj, value) => { obj.angleSkew = value; } }, metadata: _metadata }, _angleSkew_initializers, _angleSkew_extraInitializers);
             if (_metadata) Object.defineProperty(this, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
         }
-        transition;
-        currentOrigin;
+        /**
+         * @description Where the menu's {@link anchor} is, in viewport coordinates. Assigning it moves the menu.
+         */
+        position = (__runInitializers(this, _instanceExtraInitializers), __runInitializers(this, _position_initializers, new Point()));
+        /**
+         * @description The point of the ellipse's bounding box that sits at {@link position}. Defaults to
+         * `Anchor.Center`. With `Anchor.TopLeft`, for instance, the ellipse extends down and to the right from there.
+         * Accepts a named {@link Anchor}, or a {@link Point} in percentages from `-100` to `100`. *Note: entries sit
+         * on the outside of the ellipse, so they can extend past its bounding box.*
+         */
+        set anchor(value) { }
+        get anchor() { return; }
         /**
          * @description How far the pointer must travel, in pixels, before a drag counts as choosing an entry
          * rather than a stray movement.
          */
-        minDragDistance = 20;
+        minDragDistance = (__runInitializers(this, _position_extraInitializers), 20);
         /**
          * @description The radius of the ring the entries are arranged on, along its wider axis, in pixels.
          */
-        semiMajor = 50;
+        semiMajor = __runInitializers(this, _semiMajor_initializers, 50);
         /**
          * @description The radius of the ring the entries are arranged on, along its narrower axis, in pixels.
          * Set it differently from the wider radius to lay the entries out on an ellipse.
          */
-        semiMinor = 45;
-        startAngle = __runInitializers(this, _startAngle_initializers, void 0);
-        endAngle = (__runInitializers(this, _startAngle_extraInitializers), __runInitializers(this, _endAngle_initializers, void 0));
+        semiMinor = (__runInitializers(this, _semiMajor_extraInitializers), __runInitializers(this, _semiMinor_initializers, 45));
+        /**
+         * @description The angle of the first entry, in radians. 0 is the top, and angles grow clockwise.
+         */
+        startAngle = (__runInitializers(this, _semiMinor_extraInitializers), __runInitializers(this, _startAngle_initializers, 0));
+        /**
+         * @description The angle the entries end at, in radians. See {@link startAngle}.
+         */
+        endAngle = (__runInitializers(this, _startAngle_extraInitializers), __runInitializers(this, _endAngle_initializers, Math.PI * 2));
+        /**
+         * @description How much entries are pushed away from the diagonals, in radians, which leaves wide entries
+         * more room. Set it to 0 to space entries evenly.
+         */
+        angleSkew = (__runInitializers(this, _endAngle_extraInitializers), __runInitializers(this, _angleSkew_initializers, 0.2));
+        /**
+         * @description How long the menu stays visible once hidden, in seconds, which gives its entries time to leave.
+         * Make it at least as long as the `out` part of {@link transition}, delays included.
+         */
+        hideDelay = (__runInitializers(this, _angleSkew_extraInitializers), 0.15);
+        /**
+         * @description The transition that moves entries between the center and their place on the ring. Accepts a
+         * reifect, or properties to merge with the default one. *Note: giving `styles` replaces the default ones, which
+         * place the entries. Read them from the current transition's `styles` to build on them.*
+         */
+        set transition(value) { }
+        get transition() { return; }
         constructor() {
-            super(...arguments);
-            __runInitializers(this, _endAngle_extraInitializers);
+            super();
+            //Here rather than in `initialize`, since entries given at creation arrive before that.
+            this.forceSelection = false;
+        }
+        /**
+         * @readonly
+         * @description The center of the ellipse, in viewport coordinates. Follows from {@link position} and
+         * {@link anchor}.
+         */
+        get center() {
+            return this.position.sub(this.anchor.offsetIn({ x: this.semiMajor * 2, y: this.semiMinor * 2 }));
+        }
+        /**
+         * @description The angle the entries are spread over, in radians.
+         */
+        get totalAngle() {
+            let totalAngle = this.endAngle - this.startAngle;
+            while (totalAngle > Math.PI * 2)
+                totalAngle -= Math.PI * 2;
+            return totalAngle;
+        }
+        initialize() {
+            gradum(this).setStyles({ position: "fixed", top: 0, left: 0 });
+            //Neither the shown state nor the list of entries is a signal, so the layout has to be told of changes.
+            const refresh = () => queueMicrotask(() => this.layoutEntries());
+            gradum(this).showTransition = new StatefulReifect({
+                states: exports.Shown,
+                styles: (state) => ({
+                    visibility: state,
+                    transition: `visibility ${this.hideDelay}s`,
+                    //So that an entry can't be picked on its way out.
+                    pointerEvents: state === exports.Shown.hidden ? "none" : ""
+                })
+            });
+            gradum(this).showTransition.attach(this, refresh)
+                .initialize(exports.Shown.hidden, this, { applyStylesInstantly: true });
+            this.onEntryAdded.add(refresh);
+            this.onEntryRemoved.add(refresh);
+            this.onEnabled.add(refresh);
+            super.initialize();
+        }
+        /**
+         * @description Show or hide the menu.
+         * @param {boolean} [b] - Whether to show it. Toggles it when omitted.
+         * @param {Point} [position] - Where to put its {@link anchor}, in viewport coordinates. Stays in place when omitted.
+         * @returns {this} Itself, allowing for method chaining.
+         */
+        show(b = !gradum(this).isShown, position) {
+            if (position)
+                this.position = position;
+            gradum(this).show(b);
+            return this;
+        }
+        /**
+         * @description The enabled entry lying in the direction of a point, seen from the {@link center} of the menu.
+         * @param {Point} position - The point, in viewport coordinates.
+         * @returns {EntryType | null} The entry, or `null` if the point is closer than
+         * {@link minDragDistance} to the menu's {@link position}.
+         */
+        getEntryInDirection(position) {
+            if (!position || Point.dist(position, this.position) < this.minDragDistance)
+                return null;
+            const { x, y } = position.sub(this.center);
+            const angle = Math.atan2(y, x);
+            const entries = this.enabledEntries;
+            //The cosine of the angle between two directions is highest when they are the closest.
+            const closeness = entries.map((_, index) => Math.cos(this.computeAngle(index, entries.length) - angle));
+            return entries[closeness.indexOf(Math.max(...closeness))] ?? null;
+        }
+        /**
+         * @description Select the entry lying in the direction of a point, if any. See {@link getEntryInDirection}.
+         * @param {Point} position - The point, in viewport coordinates.
+         */
+        selectEntryInDirection(position) {
+            this.select.select(this.getEntryInDirection(position));
+        }
+        /**
+         * @protected
+         * @description Put the menu's anchor at its position, with its box around the center.
+         */
+        updatePosition() {
+            const { x, y } = this.center;
+            gradum(this).setStyle("transform", `translate3d(calc(${x}px - 50%), calc(${y}px - 50%), 0)`, true);
+        }
+        /**
+         * @protected
+         * @description Place the enabled entries on the ring if the menu is shown, and at its center otherwise.
+         */
+        layoutEntries() {
+            const state = gradum(this).isShown ? exports.InOut.in : exports.InOut.out;
+            const entries = this.enabledEntries;
+            if (entries.length)
+                this.transition.apply(state, entries);
+        }
+        /**
+         * @protected
+         * @description The angle an entry sits at, in radians, where 0 points right and angles grow clockwise.
+         * @param {number} index - The entry's position among the enabled entries.
+         * @param {number} totalCount - How many entries are enabled.
+         * @returns {number} The angle.
+         */
+        computeAngle(index, totalCount) {
+            //A full circle has no last entry to put at its end: that is where the first one is.
+            const gaps = this.totalAngle < Math.PI * 2 ? Math.max(totalCount - 1, 1) : totalCount;
+            const angle = this.startAngle + this.totalAngle * index / gaps;
+            return angle + Math.sin(angle * 2) * this.angleSkew - Math.PI / 2;
+        }
+        createTransition(properties) {
+            return new StatefulReifect({
+                states: exports.InOut,
+                styles: (state, index, totalCount) => {
+                    const isIn = state === exports.InOut.in;
+                    const angle = this.computeAngle(index, totalCount);
+                    const [x, y] = isIn ? [Math.cos(angle), Math.sin(angle)] : [0, 0];
+                    return {
+                        position: "absolute",
+                        opacity: isIn ? 1 : 0,
+                        left: `calc(50% + ${this.semiMajor * x}px)`,
+                        top: `calc(50% + ${this.semiMinor * y}px)`,
+                        //Shifted by its own size, so that an entry touches the ring with the side facing the center.
+                        transform: `translate3d(${ -50 * (1 - x)}%, ${ -50 * (1 - y)}%, 0)`,
+                        transition: `0.1s ${isIn ? "ease-out" : "ease-in"}`,
+                        transitionProperty: "opacity, left, top, transform"
+                    };
+                },
+                ...properties
+            });
         }
     };
 })();
@@ -24013,6 +24130,8 @@ let GradumYModel = (() => {
     };
 })();
 
+//Numbers the variations that are not given a name.
+let curriedCount = 0;
 /**
  * @class GradumTool
  * @group MVC
@@ -24036,6 +24155,12 @@ class GradumTool extends GradumOperator {
     toolName;
     /**
      * @readonly
+     * @description The names of the tools this one was curried from, closest first. An element that ignores any of
+     * them ignores this tool too. Set by {@link GradumTool.curry}.
+     */
+    variationOf;
+    /**
+     * @readonly
      * @description The target of this tool. If defined, will embed the tool.
      */
     embeddedTarget;
@@ -24046,7 +24171,8 @@ class GradumTool extends GradumOperator {
     manager;
     /**
      * @readonly
-     * @description Custom activation event to listen to. Defaults to the default click event name.
+     * @description Custom activation event to listen to. Defaults to the default click event name. Ignored while the
+     * tool is embedded.
      */
     activationEvent = DefaultEventName.click;
     /**
@@ -24116,6 +24242,35 @@ class GradumTool extends GradumOperator {
         this.setup();
     }
     /**
+     * @static
+     * @function curry
+     * @template {new (...args: any[]) => GradumTool} Type - The tool class this is called on.
+     * @description Create a variation of this tool with some of its properties set in advance. The variation is a
+     * tool class of its own, with its own name, so it can be used next to the original and curried again.
+     * @param {CurryToolProperties<InstanceType<Type>>} [properties={}] - The values to assign to each new instance, over the
+     * tool's own defaults. A `toolName` is generated from the original's when not given, and `keyName` defaults to
+     * the `toolName`. Set `inheritIgnore` to `false` for elements that ignore the original tool to still accept the
+     * variation.
+     * @returns {Type} The new tool class.
+     * @example
+     * ```ts
+     * const GreenPaintTool = BucketTool.curry({toolName: "greenPaint", color: Color.from("#2e9e4f")});
+     * GradumButton.create({text: "Green", tools: GreenPaintTool});
+     * ```
+     */
+    static curry(properties = {}) {
+        const { inheritIgnore = true, ...values } = properties;
+        const id = ++curriedCount;
+        return class extends this {
+            constructor(...args) {
+                super(...args);
+                const toolName = values.toolName ?? `${this.toolName}-${id}`;
+                const variationOf = inheritIgnore ? [this.toolName, ...(this.variationOf ?? [])] : [];
+                Object.assign(this, { keyName: toolName }, values, { toolName, variationOf });
+            }
+        };
+    }
+    /**
      * @function initialize
      * @override
      * @description Initialization function that calls {@link GradumSelector.makeTool} on `this.element`, sets it up,
@@ -24132,6 +24287,7 @@ class GradumTool extends GradumOperator {
                 clickMode: this.clickMode,
                 customActivation: typeof this.customActivation === "function" ? this.customActivation.bind(this) : undefined,
                 key: this.key,
+                variationOf: this.variationOf,
                 activeClasses: this.activeClasses,
                 activeClassesTarget: this.activeClassesTarget,
                 manager: this.manager,
@@ -25138,7 +25294,7 @@ exports.nestedModelSignal = nestedModelSignal;
 exports.observe = observe;
 exports.operator = operator;
 exports.p = p;
-exports.parse = parse$1;
+exports.parse = parse;
 exports.pointInsideRect = pointInsideRect;
 exports.polygonsIntersect = polygonsIntersect;
 exports.projectPolygonOntoAxis = projectPolygonOntoAxis;

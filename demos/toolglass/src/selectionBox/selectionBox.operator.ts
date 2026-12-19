@@ -1,4 +1,4 @@
-import {GradumOperator, gradum} from "../../../../../build/gradum-kit.esm";
+import {GradumOperator, gradum} from "../../../../build/gradum-kit.esm";
 import {SelectionBox} from "./selectionBox";
 
 //Shows a selection box over the element for as long as it is selected.

@@ -32,6 +32,20 @@ type GradumToolProperties<
     embeddedTarget?: Node,
 };
 
+/**
+ * @type {CurryToolProperties}
+ * @group MVC
+ * @category Tool
+ *
+ * @template {object} ToolType - The type of the tool being curried.
+ * @description What {@link GradumTool.curry} takes: any of the tool's own properties, plus the one below.
+ * @property {boolean} [inheritIgnore=true] - Whether elements that ignore the original tool also ignore the
+ * variation. If `false`, only ignoring the variation by its own name has an effect on it.
+ */
+type CurryToolProperties<ToolType extends object = object> = Partial<ToolType> & {
+    inheritIgnore?: boolean
+};
+
 declare module "./tool" {
     interface GradumTool<ElementType extends object = object> {
         /**
@@ -80,4 +94,4 @@ declare module "./tool" {
     }
 }
 
-export {GradumToolProperties};
+export {CurryToolProperties, GradumToolProperties};

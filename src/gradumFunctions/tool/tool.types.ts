@@ -17,11 +17,13 @@ import {Propagation} from "../event/event.types";
  * @property {(target: Node, toolInstance: object) => void} [onDisengage] - Function to execute when another
  * element takes over.
  * @property {DefaultEventNameEntry} [activationEvent] - Custom activation event to listen to. Defaults to the
- * default click event name.
+ * default click event name. Ignored while the tool is embedded (see {@link GradumSelector.embedTool}).
  * @property {ClickMode} [clickMode] -  Click mode that will hold this tool when activated. Defaults to `ClickMode.left`.
  * @property {(element: Gradum<Element>, manager: GradumEventManager) => void} [customActivation] - Custom activation
  * function. If provided, is called with `(el, manager)` to define when the tool is activated.
  * @property {string} [key] - Optional keyboard key to map to this tool. When pressed, it will be set as the current key tool.
+ * @property {string[]} [variationOf] - Names of the tools this one is a variation of. An element that ignores any of
+ * them ignores this tool too.
  * @property {string | string[]} [activeClasses] - Class or classes marking that this tool is active.
  * @property {Element} [activeClassesTarget] - What carries the active classes. Defaults to `document.body`.
  * @property {GradumEventManager} [manager] - The event manager instance this tool should register against. Defaults
@@ -30,6 +32,7 @@ import {Propagation} from "../event/event.types";
 type MakeToolOptions<ElementType extends object = object> = {
     clickMode?: ClickMode,
     key?: string,
+    variationOf?: string[],
 
     onActivate?: () => void,
     onDeactivate?: () => void,
@@ -323,7 +326,8 @@ declare module "../gradumSelector" {
          * @function embedTool
          * @category Tools
          * @description Embeds this tool into a target node, so all interactions on the tool element apply to the
-         * defined target.
+         * defined target. While embedded, clicking the tool element doesn't make it the current tool. Give the tool a
+         * `customActivation` if it should.
          * @param {Node} target - The node to manipulate when interacting with the tool element itself.
          * @param {GradumEventManager} [manager] - The associated manager (defaults to `GradumEventManager.instance`).
          * @returns {this} Itself for chaining.
@@ -352,7 +356,8 @@ declare module "../gradumSelector" {
          * @function ignoreTool
          * @category Tools
          * @description Make the current element ignore the provided tool, so interacting with the tool on this
-         * element will have no effect and propagate.
+         * element will have no effect and propagate. Also covers the tool's variations, unless they were curried with
+         * `inheritIgnore: false` (see {@link GradumTool.curry}).
          * @param {string} toolName - The name of the tool to ignore.
          * @param {string} [type] - The type of the event. If undefined, all event types will be considered.
          * @param {boolean} [ignore] - Whether to ignore the tool. Defaults to true.

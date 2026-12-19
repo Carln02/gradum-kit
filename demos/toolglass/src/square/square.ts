@@ -4,7 +4,7 @@ import {
 import {SquareModel} from "./square.model";
 import {SquareView} from "./square.view";
 import "./square.css";
-import {SelectionBoxOperator} from "../tools/select/selectionBox.operator";
+import {SelectionBoxOperator} from "../selectionBox/selectionBox.operator";
 
 //Custom square element, defined as a custom element
 export class Square extends GradumElement<SquareView, any, SquareModel> {

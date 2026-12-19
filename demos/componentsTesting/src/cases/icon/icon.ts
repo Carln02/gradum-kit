@@ -59,14 +59,13 @@ function iconTest4() {
 }
 
 function iconTest5() {
-    const badType = GradumIcon.create({icon: "share", type: "tiff"});
     box("GradumIcon — errors")
         .addSubBox("missing svg (expect console error)", GradumIcon.create({icon: "i-do-not-exist", type: "svg"}))
         .addContent(GradumButton.create({
             text: "Create bad type",
             onClick: () => {
                 try {
-                    (badType as any).type = "tiff";
+                    GradumIcon.create({icon: "share", type: "tiff"});
                 } catch (e) {
                     console.warn("[bad type] caught expected error:", e);
                 }

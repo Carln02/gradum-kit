@@ -217,10 +217,10 @@ class GradumIcon<
         if (this.element || !element) return;
         if (element.parentElement) element = element.cloneNode(true) as Element;
 
+        this.element = element;
         gradum(this).addChild(element);
         this.updateColor();
         this.onLoaded?.(element);
-        this.element = element;
     }
 
     private clear() {

@@ -3284,11 +3284,13 @@ type GradumEventNameEntry = typeof GradumEventName[GradumEventNameKey];
  * @property {(target: Node, toolInstance: object) => void} [onDisengage] - Function to execute when another
  * element takes over.
  * @property {DefaultEventNameEntry} [activationEvent] - Custom activation event to listen to. Defaults to the
- * default click event name.
+ * default click event name. Ignored while the tool is embedded (see {@link GradumSelector.embedTool}).
  * @property {ClickMode} [clickMode] -  Click mode that will hold this tool when activated. Defaults to `ClickMode.left`.
  * @property {(element: Gradum<Element>, manager: GradumEventManager) => void} [customActivation] - Custom activation
  * function. If provided, is called with `(el, manager)` to define when the tool is activated.
  * @property {string} [key] - Optional keyboard key to map to this tool. When pressed, it will be set as the current key tool.
+ * @property {string[]} [variationOf] - Names of the tools this one is a variation of. An element that ignores any of
+ * them ignores this tool too.
  * @property {string | string[]} [activeClasses] - Class or classes marking that this tool is active.
  * @property {Element} [activeClassesTarget] - What carries the active classes. Defaults to `document.body`.
  * @property {GradumEventManager} [manager] - The event manager instance this tool should register against. Defaults
@@ -3297,6 +3299,7 @@ type GradumEventNameEntry = typeof GradumEventName[GradumEventNameKey];
 type MakeToolOptions<ElementType extends object = object> = {
     clickMode?: ClickMode;
     key?: string;
+    variationOf?: string[];
     onActivate?: () => void;
     onDeactivate?: () => void;
     onEngage?: (target: Node, toolInstance: object) => void;
@@ -3358,6 +3361,19 @@ type GradumToolProperties<ElementType extends object = object, ViewType extends 
     toolName?: string;
     embeddedTarget?: Node;
 };
+/**
+ * @type {CurryToolProperties}
+ * @group MVC
+ * @category Tool
+ *
+ * @template {object} ToolType - The type of the tool being curried.
+ * @description What {@link GradumTool.curry} takes: any of the tool's own properties, plus the one below.
+ * @property {boolean} [inheritIgnore=true] - Whether elements that ignore the original tool also ignore the
+ * variation. If `false`, only ignoring the variation by its own name has an effect on it.
+ */
+type CurryToolProperties<ToolType extends object = object> = Partial<ToolType> & {
+    inheritIgnore?: boolean;
+};
 
 /**
  * @class GradumTool
@@ -3388,6 +3404,12 @@ declare class GradumTool<ElementType extends object = object, ViewType extends G
     toolName: string;
     /**
      * @readonly
+     * @description The names of the tools this one was curried from, closest first. An element that ignores any of
+     * them ignores this tool too. Set by {@link GradumTool.curry}.
+     */
+    readonly variationOf: string[];
+    /**
+     * @readonly
      * @description The target of this tool. If defined, will embed the tool.
      */
     readonly embeddedTarget: Node;
@@ -3398,7 +3420,8 @@ declare class GradumTool<ElementType extends object = object, ViewType extends G
     readonly manager: GradumEventManager;
     /**
      * @readonly
-     * @description Custom activation event to listen to. Defaults to the default click event name.
+     * @description Custom activation event to listen to. Defaults to the default click event name. Ignored while the
+     * tool is embedded.
      */
     readonly activationEvent: DefaultEventNameEntry;
     /**
@@ -3440,6 +3463,24 @@ declare class GradumTool<ElementType extends object = object, ViewType extends G
      * target, activation event, click mode, mapped key, and the activation and engagement callbacks.
      */
     constructor(properties: GradumToolProperties<ElementType, ViewType, ModelType, EmitterType>);
+    /**
+     * @static
+     * @function curry
+     * @template {new (...args: any[]) => GradumTool} Type - The tool class this is called on.
+     * @description Create a variation of this tool with some of its properties set in advance. The variation is a
+     * tool class of its own, with its own name, so it can be used next to the original and curried again.
+     * @param {CurryToolProperties<InstanceType<Type>>} [properties={}] - The values to assign to each new instance, over the
+     * tool's own defaults. A `toolName` is generated from the original's when not given, and `keyName` defaults to
+     * the `toolName`. Set `inheritIgnore` to `false` for elements that ignore the original tool to still accept the
+     * variation.
+     * @returns {Type} The new tool class.
+     * @example
+     * ```ts
+     * const GreenPaintTool = BucketTool.curry({toolName: "greenPaint", color: Color.from("#2e9e4f")});
+     * GradumButton.create({text: "Green", tools: GreenPaintTool});
+     * ```
+     */
+    static curry<Type extends new (...args: any[]) => GradumTool<any, any, any, any>>(this: Type, properties?: CurryToolProperties<InstanceType<Type>>): Type;
     /**
      * @function initialize
      * @override
@@ -9226,7 +9267,7 @@ declare class GradumIconSwitch<State extends string | number | symbol = OnOff, V
     set appendStateToIconName(value: boolean);
     /**
      * @function initialize
-     * @description Set the icon up and apply its default state.
+     * @description Set the icon up in its default state.
      */
     initialize(): void;
 }
@@ -9405,13 +9446,14 @@ declare class GradumInput<InputTag extends "input" | "textarea" = "input", Value
      * @template {{prototype: GradumElement}} This - The class `create` was called on. The constraint
      * matches the base signature; the return type still narrows to this class.
      * @template {"input" | "textarea"} InputTag - Inferred from `properties.inputTag`.
-     * @template ValueType - Inferred from the properties' value type.
+     * @template ValueType - Inferred from the properties' value type. Left `unknown` otherwise, so that the
+     * class `create` was called on decides, such as `number` for a {@link GradumNumericalInput}.
      * @param {GradumInputProperties} [properties] - Properties to set on the new input.
      * @returns {GradumInput} The created input, typed as the class this was called on.
      */
     static create<This extends {
         prototype: GradumElement;
-    }, InputTag extends "input" | "textarea" = "input", ValueType = string, ViewType extends GradumView = GradumView<any, any>, DataType extends object = object, ModelType extends GradumModel = GradumModel, EmitterType extends GradumEmitter = GradumEmitter<any>>(this: This, properties?: This["prototype"]["properties"] & GradumInputProperties<InputTag, ValueType, ViewType, DataType, ModelType, EmitterType>): This["prototype"] & GradumInput<InputTag, ValueType, ViewType, DataType, ModelType, EmitterType>;
+    }, InputTag extends "input" | "textarea" = "input", ValueType = unknown, ViewType extends GradumView = GradumView<any, any>, DataType extends object = object, ModelType extends GradumModel = GradumModel, EmitterType extends GradumEmitter = GradumEmitter<any>>(this: This, properties?: This["prototype"]["properties"] & GradumInputProperties<InputTag, ValueType, ViewType, DataType, ModelType, EmitterType>): This["prototype"] & GradumInput<InputTag, ValueType, ViewType, DataType, ModelType, EmitterType>;
     /**
      * @static
      * @description Default properties assigned to a new input: an `<input>` element, wired to the
@@ -11109,23 +11151,47 @@ declare class GradumDropdown<ValueType = string, SecondaryValueType = string, En
  * @group Components
  * @category Menus
  */
-type GradumMarkingMenuProperties<ValueType = string, SecondaryValueType = string, EntryType extends HTMLElement = HTMLElement, ViewType extends GradumView = GradumView, DataType extends object = object, ModelType extends GradumModel = GradumModel> = GradumElementProperties<ViewType, DataType, ModelType> & {
+type GradumMarkingMenuProperties<ValueType = string, SecondaryValueType = string, EntryType extends HTMLElement = HTMLElement, ViewType extends GradumView = GradumView, DataType extends object = object, ModelType extends GradumModel = GradumModel> = GradumSelectElementProperties<ValueType, SecondaryValueType, EntryType, ViewType, DataType, ModelType> & {
     transition?: StatefulReifect<InOut> | StatefulReifectProperties<InOut>;
+    anchor?: AnchorPoint | Anchor | Point;
     startAngle?: number;
     endAngle?: number;
     semiMajor?: number;
     semiMinor?: number;
+    angleSkew?: number;
     minDragDistance?: number;
+    hideDelay?: number;
 };
 
 /**
+ * @class GradumMarkingMenu
  * @group Components
  * @category Menus
+ *
+ * @extends GradumSelectElement
+ * @template ValueType - The type of the value held by each entry.
+ * @template SecondaryValueType - The type of each entry's secondary value.
+ * @template {HTMLElement} EntryType - The type of the entry elements.
+ * @template {GradumView} ViewType - The element's view type, if initializing MVC.
+ * @template {object} DataType - The element's data type, if initializing MVC.
+ * @template {GradumModel<DataType>} ModelType - The element's model type, if initializing MVC.
+ * @description A radial menu. Its entries sit on a ring around the point it is shown at, and can be picked by
+ * the direction the pointer moved in from there. It starts hidden, with nothing selected.
  */
-declare class GradumMarkingMenu<ValueType = string, SecondaryValueType = string, EntryType extends HTMLElement = HTMLElement, ViewType extends GradumView = GradumView<any, any>, DataType extends object = object, ModelType extends GradumModel<DataType> = GradumModel> extends GradumElement<ViewType, DataType, ModelType> {
+declare class GradumMarkingMenu<ValueType = string, SecondaryValueType = string, EntryType extends HTMLElement = HTMLElement, ViewType extends GradumView = GradumView<any, any>, DataType extends object = object, ModelType extends GradumModel<DataType> = GradumModel> extends GradumSelectElement<ValueType, SecondaryValueType, EntryType, ViewType, DataType, ModelType> {
     readonly properties: GradumMarkingMenuProperties;
-    private readonly transition;
-    private currentOrigin;
+    /**
+     * @description Where the menu's {@link anchor} is, in viewport coordinates. Assigning it moves the menu.
+     */
+    position: Point;
+    /**
+     * @description The point of the ellipse's bounding box that sits at {@link position}. Defaults to
+     * `Anchor.Center`. With `Anchor.TopLeft`, for instance, the ellipse extends down and to the right from there.
+     * Accepts a named {@link Anchor}, or a {@link Point} in percentages from `-100` to `100`. *Note: entries sit
+     * on the outside of the ellipse, so they can extend past its bounding box.*
+     */
+    set anchor(value: AnchorPoint | Anchor | Point);
+    get anchor(): AnchorPoint;
     /**
      * @description How far the pointer must travel, in pixels, before a drag counts as choosing an entry
      * rather than a stray movement.
@@ -11140,8 +11206,81 @@ declare class GradumMarkingMenu<ValueType = string, SecondaryValueType = string,
      * Set it differently from the wider radius to lay the entries out on an ellipse.
      */
     semiMinor: number;
+    /**
+     * @description The angle of the first entry, in radians. 0 is the top, and angles grow clockwise.
+     */
     startAngle: number;
+    /**
+     * @description The angle the entries end at, in radians. See {@link startAngle}.
+     */
     endAngle: number;
+    /**
+     * @description How much entries are pushed away from the diagonals, in radians, which leaves wide entries
+     * more room. Set it to 0 to space entries evenly.
+     */
+    angleSkew: number;
+    /**
+     * @description How long the menu stays visible once hidden, in seconds, which gives its entries time to leave.
+     * Make it at least as long as the `out` part of {@link transition}, delays included.
+     */
+    hideDelay: number;
+    /**
+     * @description The transition that moves entries between the center and their place on the ring. Accepts a
+     * reifect, or properties to merge with the default one. *Note: giving `styles` replaces the default ones, which
+     * place the entries. Read them from the current transition's `styles` to build on them.*
+     */
+    set transition(value: StatefulReifect<InOut> | StatefulReifectProperties<InOut>);
+    get transition(): StatefulReifect<InOut>;
+    constructor();
+    /**
+     * @readonly
+     * @description The center of the ellipse, in viewport coordinates. Follows from {@link position} and
+     * {@link anchor}.
+     */
+    get center(): Point;
+    /**
+     * @description The angle the entries are spread over, in radians.
+     */
+    get totalAngle(): number;
+    initialize(): void;
+    /**
+     * @description Show or hide the menu.
+     * @param {boolean} [b] - Whether to show it. Toggles it when omitted.
+     * @param {Point} [position] - Where to put its {@link anchor}, in viewport coordinates. Stays in place when omitted.
+     * @returns {this} Itself, allowing for method chaining.
+     */
+    show(b?: boolean, position?: Point): this;
+    /**
+     * @description The enabled entry lying in the direction of a point, seen from the {@link center} of the menu.
+     * @param {Point} position - The point, in viewport coordinates.
+     * @returns {EntryType | null} The entry, or `null` if the point is closer than
+     * {@link minDragDistance} to the menu's {@link position}.
+     */
+    getEntryInDirection(position: Point): EntryType | null;
+    /**
+     * @description Select the entry lying in the direction of a point, if any. See {@link getEntryInDirection}.
+     * @param {Point} position - The point, in viewport coordinates.
+     */
+    selectEntryInDirection(position: Point): void;
+    /**
+     * @protected
+     * @description Put the menu's anchor at its position, with its box around the center.
+     */
+    protected updatePosition(): void;
+    /**
+     * @protected
+     * @description Place the enabled entries on the ring if the menu is shown, and at its center otherwise.
+     */
+    protected layoutEntries(): void;
+    /**
+     * @protected
+     * @description The angle an entry sits at, in radians, where 0 points right and angles grow clockwise.
+     * @param {number} index - The entry's position among the enabled entries.
+     * @param {number} totalCount - How many entries are enabled.
+     * @returns {number} The angle.
+     */
+    protected computeAngle(index: number, totalCount: number): number;
+    private createTransition;
 }
 
 /**
@@ -12926,7 +13065,7 @@ type FontProperties = {
 declare function loadLocalFont(font: FontProperties): void;
 
 export { $, AccessLevel, ActionMode, Anchor, AnchorPoint, ApplyDefaultsMergeProperties, BasicInputEvents, ClickMode, ClosestOrigin, Color, ContentSwitchMode, DefaultClickEventName, DefaultDragEventName, DefaultEventName, DefaultKeyEventName, DefaultMoveEventName, DefaultWheelEventName, Delegate, Direction, GradumBaseElement, GradumButton, GradumButtonPopup, GradumClickEventName, GradumConstrainer, GradumContentSwitch, GradumContextManager, GradumDragEvent, GradumDragEventName, GradumDrawer, GradumDropdown, GradumElement, GradumEmitter, GradumEvent, GradumEventManager, GradumEventName, GradumGrid, GradumHandler, GradumHeadlessElement, GradumIcon, GradumIconSwitch, GradumIconToggle, GradumInput, GradumInteractEventName, GradumInteractor, GradumKeyEvent, GradumKeyEventName, GradumLabelElement, GradumMap, GradumMarkingMenu, GradumModel, GradumMovable, GradumMoveEventName, GradumNestedMap, GradumNodeList, GradumNumericalInput, GradumObserver, GradumOperator, GradumPopup, GradumProxiedElement, GradumQueue, GradumRect, GradumRichElement, GradumSelect, GradumSelectElement, GradumSelectInputEvent, GradumSelectWheel, GradumSelector, GradumTool, GradumView, GradumWeakSet, GradumWheelEvent, GradumWheelEventName, GradumYModel, InOut, InputDevice, Listener, ListenerSet, MathMLNamespace, MathMLTags, NonPassiveEvents, OnOff, Open, Point, PopupFallbackMode, Propagation, Range, RegistryCategory, Reifect, Shown, Side, SideH, SideV, StatefulReifect, SvgNamespace, SvgTags, a, aabbCorners, addInYArray, addInYMap, addRegistryCategory, alphabeticalSorting, areEqual, areSimilar, attachListenersAndBehaviors, auto, behavior, blindElement, blobToUrl, button, cache, callOnce, callOncePerInstance, camelToKebabCase, canvas, checker, clearCache, clearCacheEntry, clearUrlParams, closestPointOnAabb, closestPointOnEdge, closestPointOnSegment, constrainer, createProxy, createYArray, createYDoc, createYMap, css, dataSignal, deepObserveAll, deepObserveAny, define, detachListenersAndBehaviors, disposeEffect, div, drawer, eachEqualToAny, effect, element, equalToAny, expose, fetchSvg, findRegistered, flexCol, flexColCenter, flexRow, flexRowCenter, form, formatHHMMSS, formatMMSS, formatMmSs, g, generateTagFunction, getAllRegistered, getConstructorChain, getDeclaringPrototype, getEventPosition, getFileExtension, getFirstDescriptorInChain, getFirstPrototypeInChainWith, getPrototypeChain, getRegisteredByCategories, getRegisteredElements, getRegisteredEntry, getRegisteredMvc, getSignal, getSuperDescriptor, getSuperMethod, getUrlParam, getVideoDuration, gr, gradum, gradumify, h1, h2, h3, h4, h5, h6, handler, hasPropertyInChain, hasSeparatingAxisForPolygons, hashBySize, hashString, img, initializeEffects, input, interactor, intersectSegments, isNull, isPointInConvexPolygon, isUndefined, isolatedModelSignal, jsonToYjs, kebabToCamelCase, linearInterpolation, link, listener, loadLocalFont, markDirty, markDirtyPath, mod, mutator, nestedModelSignal, observe, operator, p, parse, pointInsideRect, polygonsIntersect, projectPolygonOntoAxis, pushUrlParams, randomFromRange, randomId, randomString, reattachListenersAndBehaviors, removeFromYArray, replaceUrlParams, segmentIntersectsPolygon, setSignal, signal, solver, spacer, span, stringify, style, stylesheet, textToElement, textarea, tool, trackSignal, trim, untrack, urlToBlob, video };
-export type { ApplyDefaultsOptions, AutoOptions, BasicPropertyConfig, BlockStoreType, CacheOptions, ChildHandler, CloneElementOptions, ConstrainerAddCallbackProperties, ConstrainerCallbackProperties, ConstrainerChecker, ConstrainerMutator, ConstrainerMutatorProperties, ConstrainerSolver, Coordinate, DefaultEventNameEntry, DefaultEventNameKey, DefineOptions, ElementTagDefinition, ElementTagMap, EnabledGradumEventTypes, FeedforwardProperties, FlatKeyType, FlexRect, FontProperties, Gradum, GradumButtonPopupProperties, GradumConstrainerProperties, GradumContentSwitchProperties, GradumDragEventProperties, GradumDrawerProperties, GradumDropdownProperties, GradumElementDefaultInterface, GradumElementMvcInterface, GradumElementProperties, GradumElementPropertiesMap, GradumElementTagNameMap, GradumElementUiInterface, GradumEventManagerLockStateProperties, GradumEventManagerProperties, GradumEventManagerStateProperties, GradumEventNameEntry, GradumEventNameKey, GradumEventProperties, GradumHeadlessProperties, GradumIconProperties, GradumIconSwitchProperties, GradumIconToggleProperties, GradumInputProperties, GradumInteractorProperties, GradumKeyEventProperties, GradumLabelElementProperties, GradumMarkingMenuProperties, GradumModelProperties, GradumModelProxy, GradumNestedModelOptions, GradumNumericalInputProperties, GradumObserverProperties, GradumOperatorProperties, GradumPopupProperties, GradumProperties, GradumProxiedProperties, GradumRawEventProperties, GradumRectProperties, GradumRichElementProperties, GradumSelectElementProperties, GradumSelectInputEventProperties, GradumSelectProperties, GradumSelectWheelProperties, GradumSelectWheelStylingProperties, GradumToolProperties, GradumViewProperties, GradumWheelEventProperties, GradumifyOptions, HTMLElementMutableFields, HTMLElementNonFunctions, HTMLTag, HitResolver, KeyType, ListenerCallback, ListenerOptions, ListenerProperties, MakeConstrainerOptions, MakeToolOptions, MatchListenerProperties, MathMLTag, MvcBlockKeyType, MvcBlocksType, MvcFlatKeyType, MvcGenerationProperties, MvcProperties, NodeListSlot, NodeListType, PartialRecord, PreventDefaultOptions, PreventDefaultsSetting, PropertyConfig, RegistryEntry, ReifectAppliedOptions, ReifectEnabledObject, ReifectInterpolator, ReifectObjectData, ReifectOnSwitchCallback, SVGTag, SVGTagMap, ScopedKey, SetToolOptions, SignalBox, SignalEntry, StateInterpolator, StateSpecificProperty, StatefulReifectCoreProperties, StatefulReifectProperties, StatelessPropertyConfig, StatelessReifectCoreProperties, StatelessReifectProperties, StylesRoot, StylesType, ToolBehaviorCallback, ToolBehaviorOptions, ValidElement, ValidHTMLElement, ValidMathMLElement, ValidNode, ValidSVGElement, ValidTag, YDocumentProperties };
+export type { ApplyDefaultsOptions, AutoOptions, BasicPropertyConfig, BlockStoreType, CacheOptions, ChildHandler, CloneElementOptions, ConstrainerAddCallbackProperties, ConstrainerCallbackProperties, ConstrainerChecker, ConstrainerMutator, ConstrainerMutatorProperties, ConstrainerSolver, Coordinate, CurryToolProperties, DefaultEventNameEntry, DefaultEventNameKey, DefineOptions, ElementTagDefinition, ElementTagMap, EnabledGradumEventTypes, FeedforwardProperties, FlatKeyType, FlexRect, FontProperties, Gradum, GradumButtonPopupProperties, GradumConstrainerProperties, GradumContentSwitchProperties, GradumDragEventProperties, GradumDrawerProperties, GradumDropdownProperties, GradumElementDefaultInterface, GradumElementMvcInterface, GradumElementProperties, GradumElementPropertiesMap, GradumElementTagNameMap, GradumElementUiInterface, GradumEventManagerLockStateProperties, GradumEventManagerProperties, GradumEventManagerStateProperties, GradumEventNameEntry, GradumEventNameKey, GradumEventProperties, GradumHeadlessProperties, GradumIconProperties, GradumIconSwitchProperties, GradumIconToggleProperties, GradumInputProperties, GradumInteractorProperties, GradumKeyEventProperties, GradumLabelElementProperties, GradumMarkingMenuProperties, GradumModelProperties, GradumModelProxy, GradumNestedModelOptions, GradumNumericalInputProperties, GradumObserverProperties, GradumOperatorProperties, GradumPopupProperties, GradumProperties, GradumProxiedProperties, GradumRawEventProperties, GradumRectProperties, GradumRichElementProperties, GradumSelectElementProperties, GradumSelectInputEventProperties, GradumSelectProperties, GradumSelectWheelProperties, GradumSelectWheelStylingProperties, GradumToolProperties, GradumViewProperties, GradumWheelEventProperties, GradumifyOptions, HTMLElementMutableFields, HTMLElementNonFunctions, HTMLTag, HitResolver, KeyType, ListenerCallback, ListenerOptions, ListenerProperties, MakeConstrainerOptions, MakeToolOptions, MatchListenerProperties, MathMLTag, MvcBlockKeyType, MvcBlocksType, MvcFlatKeyType, MvcGenerationProperties, MvcProperties, NodeListSlot, NodeListType, PartialRecord, PreventDefaultOptions, PreventDefaultsSetting, PropertyConfig, RegistryEntry, ReifectAppliedOptions, ReifectEnabledObject, ReifectInterpolator, ReifectObjectData, ReifectOnSwitchCallback, SVGTag, SVGTagMap, ScopedKey, SetToolOptions, SignalBox, SignalEntry, StateInterpolator, StateSpecificProperty, StatefulReifectCoreProperties, StatefulReifectProperties, StatelessPropertyConfig, StatelessReifectCoreProperties, StatelessReifectProperties, StylesRoot, StylesType, ToolBehaviorCallback, ToolBehaviorOptions, ValidElement, ValidHTMLElement, ValidMathMLElement, ValidNode, ValidSVGElement, ValidTag, YDocumentProperties };
 
 // Flattened from relative module augmentations
 interface GradumSelector {
@@ -13357,7 +13496,8 @@ interface GradumSelector {
          * @function embedTool
          * @category Tools
          * @description Embeds this tool into a target node, so all interactions on the tool element apply to the
-         * defined target.
+         * defined target. While embedded, clicking the tool element doesn't make it the current tool. Give the tool a
+         * `customActivation` if it should.
          * @param {Node} target - The node to manipulate when interacting with the tool element itself.
          * @param {GradumEventManager} [manager] - The associated manager (defaults to `GradumEventManager.instance`).
          * @returns {this} Itself for chaining.
@@ -13383,7 +13523,8 @@ interface GradumSelector {
          * @function ignoreTool
          * @category Tools
          * @description Make the current element ignore the provided tool, so interacting with the tool on this
-         * element will have no effect and propagate.
+         * element will have no effect and propagate. Also covers the tool's variations, unless they were curried with
+         * `inheritIgnore: false` (see {@link GradumTool.curry}).
          * @param {string} toolName - The name of the tool to ignore.
          * @param {string} [type] - The type of the event. If undefined, all event types will be considered.
          * @param {boolean} [ignore] - Whether to ignore the tool. Defaults to true.

@@ -1,6 +1,6 @@
 import {define, GradumElement, gradum} from "../../../../build/gradum-kit.esm";
 import "./canvas.css";
-import {GroupInteractor} from "../tools/select/group.interactor";
+import {GroupInteractor} from "../selectionBox/group.interactor";
 
 export class Canvas extends GradumElement {
     public static defaultProperties: any = {

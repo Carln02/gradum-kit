@@ -153,8 +153,10 @@ export function setupElementFunctions() {
         if (parent) gradum(element).addToParent(parent);
 
         if (initialize === undefined || initialize) {
-            if ("initialize" in this.element && typeof this.element.initialize === "function") this.element.initialize();
-            else if (mvcUpdated) this.initializeMvc();
+            if ("initialize" in this.element && typeof this.element.initialize === "function") {
+                //Adding a custom element to the document, just above, may already have initialized it.
+                if (!this.element["initialized"]) this.element.initialize();
+            } else if (mvcUpdated) this.initializeMvc();
         }
 
         return this;

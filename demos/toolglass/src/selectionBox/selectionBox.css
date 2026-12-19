@@ -12,11 +12,11 @@ demo-selection-box {
 }
 
 /* The handles belong to the select tool. Out of the way of every other one, which has the object to act on. */
-body:not(.selecting) :is(demo-rotate-handle, demo-resize-handle) {
+body:not(.selecting) :is(demo-handle) {
     display: none;
 }
 
-demo-rotate-handle {
+demo-handle.rotate-handle {
     position: absolute;
     box-sizing: border-box;
     width: 24px;
@@ -26,11 +26,11 @@ demo-rotate-handle {
     cursor: grab;
 }
 
-demo-rotate-handle:active {
+demo-handle.rotate-handle:active {
     cursor: grabbing;
 }
 
-demo-resize-handle {
+demo-handle.resize-handle {
     position: absolute;
     box-sizing: border-box;
     width: 10px;

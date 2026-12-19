@@ -51,7 +51,6 @@
     "@rollup/plugin-node-resolve": "^15.2.3",
     "@rollup/plugin-terser": "^0.4.4",
     "@rollup/plugin-typescript": "^11.1.6",
-    "@types/ungap__structured-clone": "^1.2.0",
     "autoprefixer": "^10.4.19",
     "better-docs": "^2.7.3",
     "css-loader": "^7.1.2",
@@ -82,7 +81,6 @@
     "yjs": "^13.6.27"
   },
   "peerDependencies": {
-    "@ungap/structured-clone": "^1.2.0",
     "yjs": "^13.6.27"
   },
   "dependencies": {

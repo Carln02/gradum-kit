@@ -1,7 +1,7 @@
 import {
     GradumTool, GradumDragEvent, GradumEvent, gradum, Coordinate, Propagation, behavior
-} from "../../../../../build/gradum-kit.esm";
-import {SelectionBox} from "./selectionBox";
+} from "../../../../build/gradum-kit.esm";
+import {SelectionBox} from "../selectionBox/selectionBox";
 
 //Select tool
 export class SelectTool extends GradumTool {

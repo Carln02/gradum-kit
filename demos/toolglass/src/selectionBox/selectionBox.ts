@@ -6,18 +6,19 @@ import {
     GradumElement,
     Shown,
     StatefulReifect
-} from "../../../../../build/gradum-kit.esm";
-import {ResizeHandle} from "./resizeHandle";
-import {RotateHandle} from "./rotateHandle";
-import {getRect} from "../../utils/getRect";
+} from "../../../../build/gradum-kit.esm";
+import {Handle} from "./handle";
+import {getRect} from "../utils/getRect";
 import "./selectionBox.css";
+import {RotateTool} from "../tools/rotate.tool";
+import {ResizeTool} from "../tools/resize.tool";
 
 //Module-level rather than a static: a private static makes TypeScript reduce `Gradum<this>` to `never`.
 const corners = [Anchor.TopLeft, Anchor.TopRight, Anchor.BottomLeft, Anchor.BottomRight];
 
 export class SelectionBox extends GradumElement {
-    public resizeHandles: ResizeHandle[] = [];
-    public rotateHandles: RotateHandle[] = [];
+    public resizeHandles: Handle[] = [];
+    public rotateHandles: Handle[] = [];
 
     protected stopTracking: () => void;
 
@@ -36,8 +37,8 @@ export class SelectionBox extends GradumElement {
 
     protected setupUIElements() {
         super.setupUIElements();
-        this.rotateHandles = corners.map(anchor => RotateHandle.create({anchor}));
-        this.resizeHandles = corners.map(anchor => ResizeHandle.create({anchor}));
+        this.rotateHandles = corners.map(anchor => Handle.create({anchor, classes: "rotate-handle", tools: RotateTool}));
+        this.resizeHandles = corners.map(anchor => Handle.create({anchor, classes: "resize-handle", tools: ResizeTool}));
     }
 
     protected setupUILayout() {

@@ -53,11 +53,12 @@ class GradumIconSwitch<
 
     /**
      * @function initialize
-     * @description Set the icon up and apply its default state.
+     * @description Set the icon up in its default state.
      */
     public initialize() {
-        super.initialize();
+        //The state comes first, since it may rename the icon, which is loaded as it is initialized.
         if (this.defaultState) this.switchReifect?.apply(this.defaultState, this);
+        super.initialize();
     }
 }
 

@@ -4,15 +4,28 @@ import {GradumView} from "../../../mvc/view/view";
 import {define} from "../../../decorators/define/define";
 import {GradumModel} from "../../../mvc/model/model";
 import {auto} from "../../../decorators/auto/auto";
-import {$} from "../../../gradumFunctions/gradumFunctions";
-import {GradumElement} from "../../../gradumElement/gradumElement";
-import {InOut} from "../../../types/enums.types";
+import {effect, signal} from "../../../decorators/reactivity/reactivity";
+import {gradum} from "../../../gradumFunctions/gradumFunctions";
+import {Anchor, InOut, Shown} from "../../../types/enums.types";
 import {Point} from "../../datatypes/point/point";
+import {AnchorPoint} from "../../datatypes/anchorPoint/anchorPoint";
+import {GradumSelectElement} from "../../basics/selectElement/selectElement";
 import {GradumMarkingMenuProperties} from "./markingMenu.types";
 
 /**
+ * @class GradumMarkingMenu
  * @group Components
  * @category Menus
+ *
+ * @extends GradumSelectElement
+ * @template ValueType - The type of the value held by each entry.
+ * @template SecondaryValueType - The type of each entry's secondary value.
+ * @template {HTMLElement} EntryType - The type of the entry elements.
+ * @template {GradumView} ViewType - The element's view type, if initializing MVC.
+ * @template {object} DataType - The element's data type, if initializing MVC.
+ * @template {GradumModel<DataType>} ModelType - The element's model type, if initializing MVC.
+ * @description A radial menu. Its entries sit on a ring around the point it is shown at, and can be picked by
+ * the direction the pointer moved in from there. It starts hidden, with nothing selected.
  */
 class GradumMarkingMenu<
     ValueType = string,
@@ -21,10 +34,25 @@ class GradumMarkingMenu<
     ViewType extends GradumView = GradumView<any, any>,
     DataType extends object = object,
     ModelType extends GradumModel<DataType> = GradumModel
-> extends GradumElement<ViewType, DataType, ModelType> {
-     public declare readonly properties: GradumMarkingMenuProperties;
-    private readonly transition: StatefulReifect<InOut>;
-    private currentOrigin: Point;
+> extends GradumSelectElement<ValueType, SecondaryValueType, EntryType, ViewType, DataType, ModelType> {
+    public declare readonly properties: GradumMarkingMenuProperties;
+
+    /**
+     * @description Where the menu's {@link anchor} is, in viewport coordinates. Assigning it moves the menu.
+     */
+    @signal public position: Point = new Point();
+
+    /**
+     * @description The point of the ellipse's bounding box that sits at {@link position}. Defaults to
+     * `Anchor.Center`. With `Anchor.TopLeft`, for instance, the ellipse extends down and to the right from there.
+     * Accepts a named {@link Anchor}, or a {@link Point} in percentages from `-100` to `100`. *Note: entries sit
+     * on the outside of the ellipse, so they can extend past its bounding box.*
+     */
+    @signal @auto({
+        initialValue: Anchor.Center,
+        preprocessValue: (value) => value instanceof AnchorPoint ? value : new AnchorPoint(value ?? Anchor.Center)
+    }) public set anchor(value: AnchorPoint | Anchor | Point) {}
+    public get anchor(): AnchorPoint {return}
 
     /**
      * @description How far the pointer must travel, in pixels, before a drag counts as choosing an entry
@@ -35,52 +63,188 @@ class GradumMarkingMenu<
     /**
      * @description The radius of the ring the entries are arranged on, along its wider axis, in pixels.
      */
-    public semiMajor: number = 50;
+    @signal public semiMajor: number = 50;
     /**
      * @description The radius of the ring the entries are arranged on, along its narrower axis, in pixels.
      * Set it differently from the wider radius to lay the entries out on an ellipse.
      */
-    public semiMinor: number = 45;
+    @signal public semiMinor: number = 45;
 
-    @auto({
-        initialValue: 0,
-        preprocessValue: (value) => value - Math.PI / 2
-    }) public startAngle: number;
+    /**
+     * @description The angle of the first entry, in radians. 0 is the top, and angles grow clockwise.
+     */
+    @signal public startAngle: number = 0;
+    /**
+     * @description The angle the entries end at, in radians. See {@link startAngle}.
+     */
+    @signal public endAngle: number = Math.PI * 2;
 
-    @auto({
-        initialValue: Math.PI * 2,
-        preprocessValue: (value) => value - Math.PI / 2
-    }) public endAngle: number;
+    /**
+     * @description How much entries are pushed away from the diagonals, in radians, which leaves wide entries
+     * more room. Set it to 0 to space entries evenly.
+     */
+    @signal public angleSkew: number = 0.2;
 
-    // public constructor(properties: GradumMarkingMenuProperties<ValueType, SecondaryValueType, EntryType, ViewType,
-    //     DataType, ModelType> = {}) {
-    //     super(properties);
-    //     super.show(false);
-    //
-    //     // this.startAngle = 0;
-    //     // this.endAngle = properties.endAngle ?? Math.PI * 2;
-    //     //
-    //     // this.semiMajor = properties.semiMajor ?? 50;
-    //     // this.semiMinor = properties.semiMinor ?? 45;
-    //     // this.minDragDistance = properties.minDragDistance ?? 20;
-    //
-    //     this.transition = properties.transition instanceof StatefulReifect ? properties.transition
-    //         : this.initializeTransition(properties.transition ?? {});
-    //     this.transition.initialize(InOut.out, this.entries);
-    //
-    //     $(this).setStyles({position: "fixed", top: 0, left: 0});
-    //
-    //     this.showTransition = this.showTransition.clone();
-    //     this.showTransition.transitionDelay = {hidden: (index, totalCount) => 0.13 + totalCount * 0.02, visible: 0};
-    //
-    //     this.initEvents();
-    // }
-    //
-    // public get totalAngle(): number {
-    //     let totalAngle = this.endAngle - this.startAngle;
-    //     while (totalAngle > Math.PI * 2) totalAngle -= Math.PI * 2;
-    //     return totalAngle;
-    // }
+    /**
+     * @description How long the menu stays visible once hidden, in seconds, which gives its entries time to leave.
+     * Make it at least as long as the `out` part of {@link transition}, delays included.
+     */
+    public hideDelay: number = 0.15;
+
+    /**
+     * @description The transition that moves entries between the center and their place on the ring. Accepts a
+     * reifect, or properties to merge with the default one. *Note: giving `styles` replaces the default ones, which
+     * place the entries. Read them from the current transition's `styles` to build on them.*
+     */
+    @signal @auto({
+        initialValue: {},
+        //Left in place, the previous transition would go on adding its styles to the new one's.
+        callBefore: function () {
+            if (this.entries.length) this.transition?.unapply(this.entries).detach(...this.entries);
+        },
+        preprocessValue: function (value) {
+            return value instanceof StatefulReifect ? value : this.createTransition(value);
+        }
+    }) public set transition(value: StatefulReifect<InOut> | StatefulReifectProperties<InOut>) {}
+    public get transition(): StatefulReifect<InOut> {return}
+
+    public constructor() {
+        super();
+        //Here rather than in `initialize`, since entries given at creation arrive before that.
+        this.forceSelection = false;
+    }
+
+    /**
+     * @readonly
+     * @description The center of the ellipse, in viewport coordinates. Follows from {@link position} and
+     * {@link anchor}.
+     */
+    public get center(): Point {
+        return this.position.sub(this.anchor.offsetIn({x: this.semiMajor * 2, y: this.semiMinor * 2}));
+    }
+
+    /**
+     * @description The angle the entries are spread over, in radians.
+     */
+    public get totalAngle(): number {
+        let totalAngle = this.endAngle - this.startAngle;
+        while (totalAngle > Math.PI * 2) totalAngle -= Math.PI * 2;
+        return totalAngle;
+    }
+
+    public initialize() {
+        gradum(this).setStyles({position: "fixed", top: 0, left: 0});
+        //Neither the shown state nor the list of entries is a signal, so the layout has to be told of changes.
+        const refresh = () => queueMicrotask(() => this.layoutEntries());
+        gradum(this).showTransition = new StatefulReifect<Shown>({
+            states: Shown,
+            styles: (state: Shown) => ({
+                visibility: state,
+                transition: `visibility ${this.hideDelay}s`,
+                //So that an entry can't be picked on its way out.
+                pointerEvents: state === Shown.hidden ? "none" : ""
+            })
+        });
+        gradum(this).showTransition.attach(this, refresh)
+            .initialize(Shown.hidden, this, {applyStylesInstantly: true});
+        this.onEntryAdded.add(refresh);
+        this.onEntryRemoved.add(refresh);
+        this.onEnabled.add(refresh);
+        super.initialize();
+    }
+
+    /**
+     * @description Show or hide the menu.
+     * @param {boolean} [b] - Whether to show it. Toggles it when omitted.
+     * @param {Point} [position] - Where to put its {@link anchor}, in viewport coordinates. Stays in place when omitted.
+     * @returns {this} Itself, allowing for method chaining.
+     */
+    public show(b: boolean = !gradum(this).isShown, position?: Point): this {
+        if (position) this.position = position;
+        gradum(this).show(b);
+        return this;
+    }
+
+    /**
+     * @description The enabled entry lying in the direction of a point, seen from the {@link center} of the menu.
+     * @param {Point} position - The point, in viewport coordinates.
+     * @returns {EntryType | null} The entry, or `null` if the point is closer than
+     * {@link minDragDistance} to the menu's {@link position}.
+     */
+    public getEntryInDirection(position: Point): EntryType | null {
+        if (!position || Point.dist(position, this.position) < this.minDragDistance) return null;
+        const {x, y} = position.sub(this.center);
+        const angle = Math.atan2(y, x);
+        const entries = this.enabledEntries;
+        //The cosine of the angle between two directions is highest when they are the closest.
+        const closeness = entries.map((_, index) => Math.cos(this.computeAngle(index, entries.length) - angle));
+        return entries[closeness.indexOf(Math.max(...closeness))] ?? null;
+    }
+
+    /**
+     * @description Select the entry lying in the direction of a point, if any. See {@link getEntryInDirection}.
+     * @param {Point} position - The point, in viewport coordinates.
+     */
+    public selectEntryInDirection(position: Point) {
+        this.select.select(this.getEntryInDirection(position));
+    }
+
+    /**
+     * @protected
+     * @description Put the menu's anchor at its position, with its box around the center.
+     */
+    @effect protected updatePosition() {
+        const {x, y} = this.center;
+        gradum(this).setStyle("transform", `translate3d(calc(${x}px - 50%), calc(${y}px - 50%), 0)`, true);
+    }
+
+    /**
+     * @protected
+     * @description Place the enabled entries on the ring if the menu is shown, and at its center otherwise.
+     */
+    @effect protected layoutEntries() {
+        const state = gradum(this).isShown ? InOut.in : InOut.out;
+        const entries = this.enabledEntries;
+        if (entries.length) this.transition.apply(state, entries);
+    }
+
+    /**
+     * @protected
+     * @description The angle an entry sits at, in radians, where 0 points right and angles grow clockwise.
+     * @param {number} index - The entry's position among the enabled entries.
+     * @param {number} totalCount - How many entries are enabled.
+     * @returns {number} The angle.
+     */
+    protected computeAngle(index: number, totalCount: number): number {
+        //A full circle has no last entry to put at its end: that is where the first one is.
+        const gaps = this.totalAngle < Math.PI * 2 ? Math.max(totalCount - 1, 1) : totalCount;
+        const angle = this.startAngle + this.totalAngle * index / gaps;
+        return angle + Math.sin(angle * 2) * this.angleSkew - Math.PI / 2;
+    }
+
+    private createTransition(properties: StatefulReifectProperties<InOut>): StatefulReifect<InOut> {
+        return new StatefulReifect<InOut>({
+            states: InOut,
+            styles: (state: InOut, index: number, totalCount: number) => {
+                const isIn = state === InOut.in;
+                const angle = this.computeAngle(index, totalCount);
+                const [x, y] = isIn ? [Math.cos(angle), Math.sin(angle)] : [0, 0];
+                return {
+                    position: "absolute",
+                    opacity: isIn ? 1 : 0,
+                    left: `calc(50% + ${this.semiMajor * x}px)`,
+                    top: `calc(50% + ${this.semiMinor * y}px)`,
+                    //Shifted by its own size, so that an entry touches the ring with the side facing the center.
+                    transform: `translate3d(${-50 * (1 - x)}%, ${-50 * (1 - y)}%, 0)`,
+                    transition: `0.1s ${isIn ? "ease-out" : "ease-in"}`,
+                    transitionProperty: "opacity, left, top, transform"
+                };
+            },
+            ...properties
+        });
+    }
+
+    //TODO Opening the menu from another element, and hiding it on outside events.
     //
     // private initEvents() {
     //     const hideOnEvent = (e: Event) => {
@@ -91,111 +255,6 @@ class GradumMarkingMenu<
     //     $(document).on(DefaultEventName.scroll, hideOnEvent);
     //     $(document).on(DefaultEventName.clickEnd, hideOnEvent);
     //     $(document).on(DefaultEventName.dragStart, hideOnEvent);
-    // }
-    //
-    // private initializeTransition(properties: StatefulReifectProperties<InOut>) {
-    //     properties.states = [InOut.in, InOut.out];
-    //
-    //     if (!properties.transitionProperties) properties.transitionProperties = "opacity transform";
-    //     if (properties.transitionDuration == undefined) properties.transitionDuration = 0.1;
-    //     if (!properties.transitionTimingFunction) properties.transitionTimingFunction = {
-    //         in: "ease-out",
-    //         out: "ease-in"
-    //     };
-    //
-    //     if (!properties.transitionDelay) properties.transitionDelay = {
-    //         in: (index) => 0.01 + index * 0.02,
-    //         out: (index, totalCount) => 0.01 + (totalCount - index) * 0.02
-    //     };
-    //
-    //     if (!properties.styles) properties.styles = {
-    //         in: (index, totalCount) => {
-    //             //Compute angle of current entry (offset by 90 deg)
-    //             const angle = this.computeAngle(index, totalCount);
-    //
-    //             //Compute x and y
-    //             const x = this.semiMajor * Math.cos(angle);
-    //             const y = this.semiMinor * Math.sin(angle);
-    //
-    //             //Translate the div to move its anchor as close as possible to the center
-    //             //I.e., for x, the more it's close to 0, the more centered horizontally it gets,
-    //             //and the farthest from 0, the closer it gets to the edge
-    //             const translations = {
-    //                 x: -50 * (1 - x / this.semiMajor),
-    //                 y: -50 * (1 - y / this.semiMinor)
-    //             };
-    //
-    //             return {
-    //                 opacity: 1,
-    //                 top: y + "px",
-    //                 left: x + "px",
-    //                 transform: `translate3d(${translations.x}%, ${translations.y}%, 0)`
-    //             };
-    //         },
-    //         out: {opacity: 0, transform: `translate3d(-50%, -50%, 0)`}
-    //     }
-    //
-    //     return statefulReifier(properties);
-    // }
-    //
-    // private computeAngle(index: number, totalCount: number): number {
-    //     const totalAngleEntriesCount = totalCount - (this.totalAngle < Math.PI * 2 ? 1 : 0);
-    //     let angle = this.totalAngle * index / totalAngleEntriesCount + this.startAngle;
-    //     angle += Math.sin((angle + (Math.PI / 2)) * 2) * 0.2;
-    //     while (angle < 0) angle += Math.PI * 2;
-    //     while (angle >= Math.PI * 2) angle -= Math.PI * 2;
-    //     return angle;
-    // }
-    //
-    // public addEntry(entry: ValueType | GradumSelectEntryProperties<ValueType, SecondaryValueType> | EntryType
-    //                 , index: number = this.entries.length): EntryType {
-    //     entry = super.addEntry(entry, index);
-    //     this.transition?.initialize(this.isShown ? InOut.in : InOut.out, entry);
-    //     $(entry).setStyles({position: "absolute"});
-    //     return entry;
-    // }
-    //
-    // public show(b: boolean = !this.isShown, position?: Point) {
-    //     if (position) this.currentOrigin = position;
-    //     else this.currentOrigin = new Point(this.offsetLeft, this.offsetTop);
-    //
-    //     if (position && b) $(this).setStyle("transform", `translate3d(${position.x}px, ${position.y}px, 0)`);
-    //     this.transition.apply(b ? InOut.in : InOut.out, this.enabledEntries);
-    //
-    //     super.show(b);
-    //     return this;
-    // }
-    //
-    // public getEntryInDirection(position: Point): EntryType | null {
-    //     if (!this.currentOrigin) return null;
-    //     if (Point.dist(position, this.currentOrigin) < this.minDragDistance) return null;
-    //
-    //     let angle = Math.atan2(position.y - this.currentOrigin.y, position.x - this.currentOrigin.x);
-    //     if (angle < 0) angle += Math.PI * 2;
-    //
-    //     // Find the closest entry based on the calculated angle
-    //     let closestEntry: EntryType | null = null;
-    //     let smallestAngleDifference = Infinity;
-    //
-    //     this.enabledEntries.forEach((entry, index) => {
-    //         // Compute the angle of the current entry
-    //         const entryAngle = this.computeAngle(index, this.enabledEntries.length);
-    //
-    //         // Calculate the absolute difference between the entry angle and the position angle
-    //         const angleDifference = Math.abs(entryAngle - angle);
-    //
-    //         // Update the closest entry if this one is closer
-    //         if (angleDifference < smallestAngleDifference) {
-    //             smallestAngleDifference = angleDifference;
-    //             closestEntry = entry;
-    //         }
-    //     });
-    //
-    //     return closestEntry;
-    // }
-    //
-    // public selectEntryInDirection(position: Point) {
-    //     this.select(this.getEntryInDirection(position));
     // }
     //
     // public attachTo(element: Element,

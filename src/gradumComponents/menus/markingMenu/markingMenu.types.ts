@@ -2,8 +2,10 @@ import {StatefulReifect} from "../../wrappers/statefulReifect/statefulReifect";
 import {StatefulReifectProperties} from "../../wrappers/statefulReifect/statefulReifect.types";
 import {GradumView} from "../../../mvc/view/view";
 import {GradumModel} from "../../../mvc/model/model";
-import {GradumElementProperties} from "../../../gradumElement/gradumElement.types";
-import {InOut} from "../../../types/enums.types";
+import {GradumSelectElementProperties} from "../../basics/selectElement/selectElement.types";
+import {Anchor, InOut} from "../../../types/enums.types";
+import {Point} from "../../datatypes/point/point";
+import {AnchorPoint} from "../../datatypes/anchorPoint/anchorPoint";
 import {GradumMarkingMenu} from "./markingMenu";
 
 /**
@@ -17,15 +19,19 @@ type GradumMarkingMenuProperties<
     ViewType extends GradumView = GradumView,
     DataType extends object = object,
     ModelType extends GradumModel = GradumModel
-> = GradumElementProperties<ViewType, DataType, ModelType> & {
+> = GradumSelectElementProperties<ValueType, SecondaryValueType, EntryType, ViewType, DataType, ModelType> & {
     transition?: StatefulReifect<InOut> | StatefulReifectProperties<InOut>,
+
+    anchor?: AnchorPoint | Anchor | Point,
 
     startAngle?: number,
     endAngle?: number,
 
     semiMajor?: number,
     semiMinor?: number,
-    minDragDistance?: number
+    angleSkew?: number,
+    minDragDistance?: number,
+    hideDelay?: number
 }
 
 

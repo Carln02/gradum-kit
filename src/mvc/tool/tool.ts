@@ -1,6 +1,6 @@
 import {GradumView} from "../view/view";
 import {GradumEventManager} from "../../eventHandling/gradumEventManager/gradumEventManager";
-import {GradumToolProperties} from "./tool.types";
+import {CurryToolProperties, GradumToolProperties} from "./tool.types";
 import {gradum} from "../../gradumFunctions/gradumFunctions";
 import {ClickMode} from "../../eventHandling/gradumEventManager/gradumEventManager.types";
 import {DefaultEventName, DefaultEventNameEntry} from "../../types/eventNaming.types";
@@ -8,6 +8,9 @@ import {GradumEmitter} from "../emitter/emitter";
 import {GradumModel} from "../model/model";
 import {GradumOperator} from "../operator/operator";
 import {addRegistryCategory, define} from "../../decorators/define/define";
+
+//Numbers the variations that are not given a name.
+let curriedCount = 0;
 
 /**
  * @class GradumTool
@@ -45,6 +48,13 @@ class GradumTool<
 
     /**
      * @readonly
+     * @description The names of the tools this one was curried from, closest first. An element that ignores any of
+     * them ignores this tool too. Set by {@link GradumTool.curry}.
+     */
+    public readonly variationOf: string[];
+
+    /**
+     * @readonly
      * @description The target of this tool. If defined, will embed the tool.
      */
     public readonly embeddedTarget: Node;
@@ -57,7 +67,8 @@ class GradumTool<
 
     /**
      * @readonly
-     * @description Custom activation event to listen to. Defaults to the default click event name.
+     * @description Custom activation event to listen to. Defaults to the default click event name. Ignored while the
+     * tool is embedded.
      */
     public readonly activationEvent: DefaultEventNameEntry = DefaultEventName.click;
 
@@ -123,6 +134,38 @@ class GradumTool<
     }
 
     /**
+     * @static
+     * @function curry
+     * @template {new (...args: any[]) => GradumTool} Type - The tool class this is called on.
+     * @description Create a variation of this tool with some of its properties set in advance. The variation is a
+     * tool class of its own, with its own name, so it can be used next to the original and curried again.
+     * @param {CurryToolProperties<InstanceType<Type>>} [properties={}] - The values to assign to each new instance, over the
+     * tool's own defaults. A `toolName` is generated from the original's when not given, and `keyName` defaults to
+     * the `toolName`. Set `inheritIgnore` to `false` for elements that ignore the original tool to still accept the
+     * variation.
+     * @returns {Type} The new tool class.
+     * @example
+     * ```ts
+     * const GreenPaintTool = BucketTool.curry({toolName: "greenPaint", color: Color.from("#2e9e4f")});
+     * GradumButton.create({text: "Green", tools: GreenPaintTool});
+     * ```
+     */
+    public static curry<Type extends new (...args: any[]) => GradumTool<any, any, any, any>>(
+        this: Type, properties: CurryToolProperties<InstanceType<Type>> = {}
+    ): Type {
+        const {inheritIgnore = true, ...values} = properties;
+        const id = ++curriedCount;
+        return class extends this {
+            public constructor(...args: any[]) {
+                super(...args);
+                const toolName = values.toolName ?? `${this.toolName}-${id}`;
+                const variationOf = inheritIgnore ? [this.toolName, ...(this.variationOf ?? [])] : [];
+                Object.assign(this, {keyName: toolName}, values, {toolName, variationOf});
+            }
+        };
+    }
+
+    /**
      * @function initialize
      * @override
      * @description Initialization function that calls {@link GradumSelector.makeTool} on `this.element`, sets it up,
@@ -138,6 +181,7 @@ class GradumTool<
             clickMode: this.clickMode,
             customActivation: typeof this.customActivation === "function" ? this.customActivation.bind(this) : undefined,
             key: this.key,
+            variationOf: this.variationOf,
             activeClasses: this.activeClasses,
             activeClassesTarget: this.activeClassesTarget,
             manager: this.manager,

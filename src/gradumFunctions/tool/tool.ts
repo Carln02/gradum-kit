@@ -39,11 +39,14 @@ export function setupToolFunctions() {
             options.activationEvent ??= DefaultEventName.click;
             options.clickMode ??= ClickMode.left;
             this.on(options.activationEvent, () => {
+                //An embedded tool acts on its target directly, so using it doesn't make it the current tool.
+                if (this.isEmbeddedTool(options.manager)) return Propagation.propagate;
                 options.manager.setTool(this.element, options.clickMode);
                 return Propagation.stopPropagation;
             }, undefined, options.manager);
         }
         utils.saveTool(this, toolName, options.manager);
+        if (options.variationOf) utils.setVariationOf(toolName, options.variationOf, options.manager);
 
         if (options.activeClasses) {
             const target = options.activeClassesTarget ?? document.body;

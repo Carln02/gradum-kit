@@ -9959,30 +9959,6 @@
       return undefined;
   }
   /**
-   * @function getSuperMethod
-   * @group Utilities
-   * @category Prototype
-   *
-   * @description Find the inherited implementation a wrapper is standing in for, so a decorator or patched
-   * method can call through to it. The wrapper itself is skipped, which is what stops a patched method from
-   * finding and recursing into itself.
-   * @param {object} object - The object whose ancestors to search.
-   * @param {PropertyKey} key - The member to look for.
-   * @param {Function} wrapperFn - The wrapping function to skip over.
-   * @returns {Function} The inherited implementation, or `undefined` if there is none.
-   */
-  function getSuperMethod(object, key, wrapperFn) {
-      let currentObject = Object.getPrototypeOf(object);
-      while (currentObject && currentObject !== Object.prototype) {
-          const descriptor = Object.getOwnPropertyDescriptor(currentObject, key);
-          const fn = descriptor?.value ?? descriptor?.get ?? descriptor?.set;
-          if (typeof fn === "function" && fn !== wrapperFn)
-              return fn;
-          currentObject = Object.getPrototypeOf(currentObject);
-      }
-      return undefined;
-  }
-  /**
    * @function getSuperDescriptor
    * @group Utilities
    * @category Prototype
@@ -10264,6 +10240,80 @@
       }
   }
 
+  /**
+   * @internal
+   * @description The node set of the operator whose UI phases are running, if any. Kept in a module of its own,
+   * with no imports, so the hierarchy functions can record into it without importing the MVC classes.
+   */
+  let currentOwner;
+  /**
+   * @internal
+   * @function recordOwnedNode
+   * @description Record a node just added to the DOM as belonging to the operator whose UI phases are running.
+   * Called by {@link GradumSelector.addChild} and {@link GradumSelector.addChildBefore}; does nothing outside
+   * those phases.
+   * @param {Node} node - The node that was added.
+   */
+  function recordOwnedNode(node) {
+      currentOwner?.add(node);
+  }
+  /**
+   * @internal
+   * @function runWithOwner
+   * @description Run some work with `owner` collecting every node it adds through `gradum(...).addChild`.
+   * Nests: the previous owner is restored afterwards, whether the work returns or throws. Pass `undefined` to
+   * run work whose additions belong to no operator, such as a view's phases.
+   * @template Type - What the work returns.
+   * @param {Set<Node> | undefined} owner - The set to collect into.
+   * @param {() => Type} work - The work to run.
+   * @returns {Type} Whatever the work returned.
+   */
+  function runWithOwner(owner, work) {
+      const previous = currentOwner;
+      currentOwner = owner;
+      try {
+          return work();
+      }
+      finally {
+          currentOwner = previous;
+      }
+  }
+  /**
+   * @internal
+   * @description The set of the piece whose setup is running, collecting the observers it creates, if any.
+   */
+  let currentDisposableOwner;
+  /**
+   * @internal
+   * @function recordOwnedDisposable
+   * @description Record something just created, such as an observer from {@link GradumModel.generateObserver}, as
+   * belonging to the view or operator whose setup is running. Does nothing outside a setup.
+   * @param {OwnedDisposable} disposable - What was created.
+   */
+  function recordOwnedDisposable(disposable) {
+      currentDisposableOwner?.add(disposable);
+  }
+  /**
+   * @internal
+   * @function runWithDisposableOwner
+   * @description Run some work with `owner` collecting every observer it creates. Nests like {@link runWithOwner}:
+   * the previous owner is restored afterwards. Pass `undefined` to run work whose observers belong to no piece.
+   * @template Type - What the work returns.
+   * @param {Set<OwnedDisposable> | undefined} owner - The set to collect into.
+   * @param {() => Type} work - The work to run.
+   * @returns {Type} Whatever the work returned.
+   */
+  function runWithDisposableOwner(owner, work) {
+      const previous = currentDisposableOwner;
+      currentDisposableOwner = owner;
+      try {
+          return work();
+      }
+      finally {
+          currentDisposableOwner = previous;
+      }
+  }
+
   const utils$c = new HierarchyFunctionsUtils();
   /**
    * @internal
@@ -10394,6 +10444,7 @@
                       if (child instanceof GradumSelector)
                           child = child.element;
                       this.childHandler.appendChild(child);
+                      recordOwnedNode(child);
                       //TODO
                       // if (child["__outName"] && !this[child["__outName"]]) this[child["__outName"]] = child;
                   });
@@ -10450,6 +10501,7 @@
                   if (child instanceof GradumSelector)
                       child = child.element;
                   this.childHandler.insertBefore(child, sibling);
+                  recordOwnedNode(child);
               });
           }
           catch (e) {
@@ -11253,8 +11305,20 @@
    * @group Event Handling
    * @category Event Names
    *
+   * @description The name of the event {@link GradumEventManager} dispatches for any user input. It accompanies
+   * every click, key, move, drag, and wheel event, so one listener hears all of them. Read
+   * {@link GradumEvent.inputEventName} to know which one it came with.
+   * @property {string} interact - Fired right before each of the manager's other events.
+   */
+  const GradumInteractEventName = {
+      interact: "gradum-interact"
+  };
+  /**
+   * @group Event Handling
+   * @category Event Names
+   *
    * @description Every event name {@link GradumEventManager} can dispatch, combining the key, click, move,
-   * drag, and wheel families with the select-input event.
+   * drag, and wheel families with the interact and select-input events.
    * @property {string} selectInput - Fired when a selection component's value changes.
    */
   const GradumEventName = {
@@ -11262,7 +11326,8 @@
       ...GradumKeyEventName,
       ...GradumMoveEventName,
       ...GradumDragEventName,
-      ...GradumWheelEventName};
+      ...GradumWheelEventName,
+      ...GradumInteractEventName};
   /**
    * @group Event Handling
    * @category Event Names
@@ -11276,6 +11341,7 @@
       ...DefaultMoveEventName,
       ...DefaultDragEventName,
       ...DefaultWheelEventName,
+      ...GradumInteractEventName,
       wheel: "wheel",
       scroll: "scroll",
       input: "input",
@@ -11342,7 +11408,7 @@
    * @param {string} str - The string to convert back.
    * @returns {any} The recovered value, or the original string if it matched no known form.
    */
-  function parse$1(str) {
+  function parse(str) {
       if (isUndefined(str))
           return undefined;
       switch (str) {
@@ -11569,7 +11635,7 @@
       data(target) {
           let obj = this.dataMap.get(target);
           if (!obj) {
-              obj = { propertyKeyMap: new Map(), pathMap: new Map() };
+              obj = { propertyKeyMap: new Map(), pathMap: new Map(), pathSignals: new Map() };
               this.dataMap.set(target, obj);
           }
           return obj;
@@ -11661,14 +11727,37 @@
       }
       markDirtyPath(target, keys) {
           const changed = this.serializePath(keys);
-          for (const [boundPath, propertyKey] of this.data(target).pathMap) {
-              // An empty changed path means the root was replaced, which overlaps every bound path
-              if (changed === ""
-                  || boundPath === changed
-                  || boundPath.startsWith(changed + "|")
-                  || changed.startsWith(boundPath + "|"))
+          // An empty changed path means the root was replaced, which overlaps every bound path
+          const overlaps = (boundPath) => changed === ""
+              || boundPath === changed
+              || boundPath.startsWith(changed + "|")
+              || changed.startsWith(boundPath + "|");
+          const data = this.data(target);
+          for (const [boundPath, propertyKey] of data.pathMap)
+              if (overlaps(boundPath))
                   this.markDirty(target, propertyKey);
+          for (const [boundPath, entry] of data.pathSignals)
+              if (overlaps(boundPath))
+                  entry.emit();
+      }
+      /**
+       * @description Make the running effect depend on a key path of `target`'s data, so it re-runs whenever
+       * {@link markDirtyPath} reports a change overlapping that path. This is how something reading another
+       * object's data (an element reading its model's) hears about changes it did not make itself.
+       * @param {object} target - The object owning the data, typically a model.
+       * @param {KeyType[]} keys - The key path being read.
+       */
+      trackPath(target, keys) {
+          if (!this.activeEffect || !target)
+              return;
+          const path = this.serializePath(keys);
+          const pathSignals = this.data(target).pathSignals;
+          let entry = pathSignals.get(path);
+          if (!entry) {
+              entry = this.createSignalEntry(undefined);
+              pathSignals.set(path, entry);
           }
+          this.track(entry);
       }
       bindPath(target, propertyKey, keys) {
           this.data(target).pathMap.set(this.serializePath(keys), propertyKey);
@@ -11693,7 +11782,7 @@
   /**
    * @internal
    * @class SignalUtils
-   * @description Creates the signals behind `@signal`, `@modelSignal`, `@nestedModelSignal`, and
+   * @description Creates the signals behind `@signal`, `@dataSignal`, `@nestedModelSignal`, and
    * `@isolatedModelSignal`, and installs the accessors that route property reads and writes through them.
    */
   class SignalUtils {
@@ -11760,7 +11849,7 @@
                           const value = baseGetter.call(this);
                           //The base pair answers first, and only gives way when it has nothing to say. That is
                           //what lets a default carried by whatever is installed closer to the declaration —
-                          //`@modelSignal @auto({defaultValue})` — still be reached: the model holds nothing
+                          //`@dataSignal @auto({defaultValue})` — still be reached: the model holds nothing
                           //until something is written, and the default is the answer until then.
                           if (!isUndefined(value) || !customGetter)
                               return value;
@@ -11777,7 +11866,7 @@
                       return;
                   }
                   //Whatever is installed closer to the declaration writes first, and what it made of the value
-                  //is what carries on to the base pair. `@modelSignal @auto({preprocessValue})` is the case
+                  //is what carries on to the base pair. `@dataSignal @auto({preprocessValue})` is the case
                   //that needs it: the preprocessing lives in the installed setter, while the model is where
                   //reads come from — so handing the model the raw value would leave it holding exactly what
                   //the preprocessor had just turned down, with the processed one stranded where nothing looks.
@@ -11807,6 +11896,26 @@
                       delete self[key];
                   return entry;
               };
+              //A field a superclass already made a signal, declared again further down. By the time this runs the
+              //redeclaration has defined a plain value over the superclass's accessor, and the signal is already
+              //there — so carry on with that one rather than building a second: hand it the new initial value
+              //and put the accessor back. Building another would find the first and keep it, leaving the new
+              //accessor reading a slot nothing ever writes.
+              if (kind === "field") {
+                  const inherited = utils.getSignal(this, key);
+                  const own = Object.getOwnPropertyDescriptor(this, key);
+                  if (inherited && own && "value" in own) {
+                      delete this[key];
+                      Object.defineProperty(this, key, {
+                          configurable: true,
+                          enumerable: own.enumerable ?? true,
+                          get: () => inherited.get(),
+                          set: (v) => inherited.set(v),
+                      });
+                      inherited.set(own.value);
+                      return;
+                  }
+              }
               if (kind === "field" || kind === "accessor") {
                   const descriptor = getFirstDescriptorInChain(this, key);
                   const acc = value;
@@ -11889,7 +11998,12 @@
               dependencies: new Set(),
               cleanups: [],
               scheduled: false,
+              disposed: false,
               run() {
+                  //A run queued before the effect was disposed — by the same write that led to the disposal —
+                  //still reaches here. It is skipped, so a disposed effect never writes again.
+                  if (this.disposed)
+                      return;
                   for (const c of this.cleanups)
                       c();
                   this.cleanups = [];
@@ -11901,12 +12015,16 @@
                   finally {
                       utils.activeEffect = null;
                   }
+                  //Disposed by its own callback: following its signals again would bring it back.
+                  if (this.disposed)
+                      return;
                   for (const dep of this.dependencies) {
                       const unsub = dep.sub(() => utils.schedule(this));
                       this.cleanups.push(unsub);
                   }
               },
               dispose() {
+                  this.disposed = true;
                   for (const c of this.cleanups)
                       c();
                   this.cleanups = [];
@@ -11990,7 +12108,7 @@
    * @group Decorators
    * @category Signal
    *
-   * @description Marks as dirty every signal whose bound key path (registered via {@link modelSignal} or
+   * @description Marks as dirty every signal whose bound key path (registered via {@link dataSignal} or
    * {@link nestedModelSignal}) overlaps the given changed key path, and fires their attached effects.
    * A bound path overlaps the changed path when either is a prefix of (or equal to) the other:
    * replacing a parent value invalidates signals bound deeper inside it, and changing a nested value
@@ -12741,7 +12859,7 @@
    * @property {RegistryCategory.GradumOperator} GradumOperator - MVC pieces.
    * @property {RegistryCategory.GradumHandler} GradumHandler - Model-only helper.
    * @property {RegistryCategory.GradumInteractor} GradumInteractor - Tool-event listener holder.
-   * @property {RegistryCategory.GradumTool} GradumTool - Capture-phase behavior holder.
+   * @property {RegistryCategory.GradumTool} GradumTool - Tool behavior holder.
    * @property {RegistryCategory.GradumConstrainer} GradumConstrainer - Constraint solver.
    * @property {RegistryCategory.GradumView} GradumView - View.
    * @property {RegistryCategory.GradumEmitter} GradumEmitter - Emitter.
@@ -12918,6 +13036,20 @@
   }
   /**
    * @internal
+   * @function getOriginalCallback
+   * @description Get the lifecycle callback a hook installed on the given prototype stands in for: the one the
+   * prototype declares, or else the one it inherits. Looked up from the prototype rather than from the instance,
+   * whose class may override the callback and reach the hook through `super`. Call before installing the hook.
+   * @param {object} prototype - The prototype about to receive the hook.
+   * @param {string} key - The name of the callback.
+   * @returns {() => Function} A function returning the callback, or `undefined` if there is none.
+   */
+  function getOriginalCallback(prototype, key) {
+      const declared = Object.getOwnPropertyDescriptor(prototype, key)?.value;
+      return () => declared ?? Object.getPrototypeOf(prototype)?.[key];
+  }
+  /**
+   * @internal
    * @function applyDefine
    * @template {new (...args: any[]) => HTMLElement} T - The class being defined.
    * @description The shared body behind {@link define} in both its decorator and imperative forms. Registers
@@ -12972,8 +13104,9 @@
       });
       if (options.injectAttributeBridge !== false && !utils$9.skipAttributeChangedCallback(prototype)) {
           utils$9.prototype(prototype).setupAttributeChangedCallback = true;
+          const original = getOriginalCallback(prototype, "attributeChangedCallback");
           const wrapper = function (name, oldValue, newValue) {
-              getSuperMethod(this, "attributeChangedCallback", wrapper)?.call(this, name, oldValue, newValue);
+              original()?.call(this, name, oldValue, newValue);
               if (newValue === oldValue)
                   return;
               if (utils$9.data(this).attributeBridgePass)
@@ -12983,7 +13116,7 @@
                   return;
               try {
                   utils$9.data(this).attributeBridgePass = true;
-                  this[property] = newValue === null ? undefined : parse$1(newValue);
+                  this[property] = newValue === null ? undefined : parse(newValue);
               }
               finally {
                   utils$9.data(this).attributeBridgePass = false;
@@ -12998,8 +13131,9 @@
       }
       if (!utils$9.skipConnectedCallback(prototype)) {
           utils$9.prototype(prototype).setupConnectedCallback = true;
+          const original = getOriginalCallback(prototype, "connectedCallback");
           const wrapper = function () {
-              getSuperMethod(this, "connectedCallback", wrapper)?.call(this);
+              original()?.call(this);
               if (!(this instanceof HTMLElement))
                   return;
               for (const attribute of this.constructor.observedAttributes ?? []) {
@@ -13052,6 +13186,60 @@
    */
   function addRegistryCategory(type, category) {
       utils$9.setCategory(type, type.name);
+  }
+
+  /**
+   * @function randomId
+   * @group Utilities
+   * @category Random
+   *
+   * @description Generate a random identifier from the platform's cryptographic random source. Prefer it over
+   * {@link randomString} whenever the value has to be unpredictable, such as an element or record ID.
+   * @param {number} [length=8] - How many characters the ID should be.
+   * @returns {string} A random alphanumeric ID of the requested length.
+   */
+  function randomId(length = 8) {
+      const array = new Uint8Array(length);
+      crypto.getRandomValues(array);
+      return Array.from(array)
+          .map(b => b.toString(36).padStart(2, "0"))
+          .join("")
+          .slice(0, length);
+  }
+  /**
+   * @function randomFromRange
+   * @group Utilities
+   * @category Random
+   *
+   * @description Pick a random number between two bounds. The bounds may be given in either order, and
+   * non-numeric input yields `0` rather than `NaN`.
+   * @param {number} n1 - One end of the range.
+   * @param {number} n2 - The other end of the range.
+   * @returns {number} A number in `[min, max)`, or `0` if either bound was not a number.
+   */
+  function randomFromRange(n1, n2) {
+      if (typeof n1 != "number" || typeof n2 != "number")
+          return 0;
+      const min = Math.min(n1, n2);
+      const max = Math.max(n1, n2);
+      return (Math.random() * (max - min)) + min;
+  }
+  /**
+   * @function randomString
+   * @group Utilities
+   * @category Random
+   *
+   * @description Generate a random alphanumeric string from `Math.random`. Suitable for filler and test data;
+   * use {@link randomId} instead when the value must be unguessable.
+   * @param {number} [length=12] - How many characters the string should be.
+   * @returns {string} A random string of the requested length.
+   */
+  function randomString(length = 12) {
+      const chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+      let result = "";
+      for (let i = 0; i < length; i++)
+          result += chars.charAt(Math.floor(Math.random() * chars.length));
+      return result;
   }
 
   /**
@@ -13157,7 +13345,8 @@
           set enabledCallbacks(value) { this.#enabledCallbacks_accessor_storage = value; }
           #bubbleChanges_accessor_storage = (__runInitializers$1(this, _enabledCallbacks_extraInitializers), __runInitializers$1(this, _bubbleChanges_initializers, void 0));
           /**
-           * @description Whether changes bubble up from nested models to their parent.
+           * @description Whether changes made in nested models are also announced by this model, under the full path
+           * from this model: changing `x` in the model nested at `a` is announced as `a`, `x`.
            */
           get bubbleChanges() { return this.#bubbleChanges_accessor_storage; }
           set bubbleChanges(value) { this.#bubbleChanges_accessor_storage = value; }
@@ -13181,6 +13370,66 @@
            * @description Whether {@link GradumModel.initialize} has already run on this model.
            */
           isInitialized = false;
+          /**
+           * @private
+           * @description The elements this model is attached to, in the order they attached.
+           */
+          attachments = new Set();
+          /**
+           * @description The elements this model is currently attached to. A model can back several elements at
+           * once (two views of the same data); each of them reads and writes the same data.
+           * @returns {object[]} A copy of the list, safe to iterate while detaching.
+           */
+          get attachedElements() {
+              return Array.from(this.attachments);
+          }
+          /**
+           * @internal
+           * @function trackAttachment
+           * @description Record that this model was attached to or detached from an element. Called by the MVC
+           * wiring when `gradum(element).model` changes; use {@link GradumModel.detach} or that setter instead.
+           * @param {object} element - The element.
+           * @param {boolean} [attached=true] - Whether it was attached (`true`) or detached (`false`).
+           */
+          trackAttachment(element, attached = true) {
+              if (!element)
+                  return;
+              if (attached)
+                  this.attachments.add(element);
+              else
+                  this.attachments.delete(element);
+          }
+          /**
+           * @function detach
+           * @description Detach this model from some of the elements it is attached to, or from all of them. Each
+           * element is left without a model: its view, operators and interactors are torn down (their DOM, listeners,
+           * effects and observers) until a model is attached to it again, which rebuilds them. The model and its data
+           * are untouched, and every other element keeps using it.
+           * @param {...object[]} elements - The elements to detach from. Omit to detach from all of them.
+           * @returns {this} Itself, for chaining.
+           *
+           * @example
+           * ```ts
+           * const shared = SquareModel.create({data});
+           * const a = Square.create({model: shared}), b = Square.create({model: shared});
+           *
+           * shared.detach(a);   // a has no model now, b still shows and edits the data
+           * shared.detach();    // detached from every element
+           * ```
+           */
+          detach(...elements) {
+              const targets = elements.length > 0 ? elements : this.attachedElements;
+              for (const element of targets) {
+                  if (!this.attachments.has(element))
+                      continue;
+                  const selector = gradum(element);
+                  if (selector.model === this)
+                      selector.model = undefined;
+                  else
+                      this.attachments.delete(element);
+              }
+              return this;
+          }
           signals = new Map();
           /**
            * @protected
@@ -13194,6 +13443,29 @@
            * @description Child models created for nested keys, one per key that has been nested.
            */
           nestedModels = new Map();
+          /**
+           * @protected
+           * @readonly
+           * @description The nested models that were provided through {@link GradumModel.setNested} rather than
+           * created by this model, with whether each is isolated. This model links to them but never clears them,
+           * since other models or elements may be using them.
+           */
+          providedNestedModels = new Map();
+          /**
+           * @private
+           * @readonly
+           * @description For each nested model, the function that removes the listeners linking it to this model.
+           */
+          nestedLinks = new Map();
+          /**
+           * @description The path this model is currently changing through a nested model, if any. It announces that
+           * change itself, so the nested model's own announcement of it is not relayed.
+           */
+          drivenPath;
+          /**
+           * @description The models this one is nested in, as functions relaying its changes to them.
+           */
+          parentRelays = new Set();
           /**
            * @protected
            * @description Listeners relaying changes from nested models up to this one.
@@ -13278,9 +13550,11 @@
                   const key = keys[i];
                   if (nested && i === keys.length - 1)
                       trackSignal(nested?.signals.get(key));
-                  else
-                      nested = nested?.nestedModels.get(key);
-                  current = this.getAction(current, key);
+                  const child = nested?.nestedModels.get(key);
+                  //An isolated nested model's data isn't stored in its parent's data, so read it from the model.
+                  current = child && nested.providedNestedModels.get(key)?.isolated
+                      ? child.data : this.getAction(current, key);
+                  nested = child;
               }
               return current;
           }
@@ -13406,10 +13680,17 @@
                   model.data = value;
                   return true;
               }
+              //A provided nested model owns its data: write through it, and its link updates this model's data.
+              if (model?.providedNestedModels.has(key)) {
+                  const nested = model.getNested(key);
+                  const previous = nested.data;
+                  model.drive([key], () => nested.data = value);
+                  return nested.data !== previous;
+              }
               if (model) {
                   const nested = model.getNested(key);
                   if (nested)
-                      nested.data = value;
+                      model.drive([key], () => nested.data = value);
               }
               if (!data || typeof data !== "object")
                   return false;
@@ -13426,7 +13707,7 @@
               else {
                   const nested = this.getNested(keys[0]);
                   if (nested)
-                      bool = nested.set(value, ...keys.slice(1));
+                      bool = this.drive(keys, () => nested.set(value, ...keys.slice(1)));
                   else
                       bool = this.internalSet(undefined, this.get(keys[0], ...keys.slice(1, -1)), value, keys[keys.length - 1]);
               }
@@ -13469,6 +13750,17 @@
           }
           /**
            * @protected
+           * @function isListAction
+           * @description Whether a container is an ordered list (indexed by position). Override this method to
+           * support other datatypes.
+           * @param {any} data - The container to test.
+           * @returns {boolean} `true` for arrays.
+           */
+          isListAction(data) {
+              return Array.isArray(data);
+          }
+          /**
+           * @protected
            * @function addAction
            * @description Perform the raw insertion. Override this method to support other datatypes.
            * @param {GradumModel} model - The owning model.
@@ -13497,15 +13789,38 @@
               else {
                   const nested = this.getNested(keys[0]);
                   if (nested)
-                      key = nested.add(value, ...keys.slice(1));
+                      key = this.drive(keys, () => nested.add(value, ...keys.slice(1)));
                   else
                       key = this.internalAdd(undefined, this.get(keys[0], ...keys.slice(1, -1)), value, keys[keys.length - 1]);
               }
               const lastKeyWasUndefined = isUndefined(keys[keys.length - 1]);
               const changePath = lastKeyWasUndefined ? [...keys.slice(0, -1), key] : keys;
-              if (!isUndefined(key))
-                  this.keyChanged(changePath);
+              if (isUndefined(key))
+                  return key;
+              //Plain arrays shift their later entries; move the observed instances along with them.
+              const basePath = changePath.slice(0, -1);
+              const container = this.get(...basePath);
+              if (Array.isArray(container) && key < container.length - 1)
+                  this.shiftIndices(basePath, key, 1);
+              this.keyChanged(changePath);
               return key;
+          }
+          /**
+           * @function push
+           * @description Insert a value into the container at the given key path: appended to the end of an array,
+           * or stored under a new random key in a map or object.
+           * @param {unknown} value - The value to insert.
+           * @param {...KeyType[]} keys - Key path to the container. Empty targets the model's own data.
+           * @returns {KeyType} The index (arrays) or generated key (maps and objects) where the value was stored.
+           *
+           * @example
+           * ```ts
+           * model.push({text: "", checked: false}, "items");
+           * ```
+           */
+          push(value, ...keys) {
+              const container = keys.length ? this.get(...keys) : this.data;
+              return this.add(value, ...keys, this.isListAction(container) ? undefined : randomId());
           }
           /**
            * @function addFlat
@@ -13590,6 +13905,13 @@
            * @param {KeyType} key - The key to remove.
            */
           internalDelete(model, data, key) {
+              //A provided nested model is only unlinked, never cleared: others may be using it.
+              const provided = model?.providedNestedModels.get(key);
+              if (provided) {
+                  model.removeNested(key);
+                  if (provided.isolated)
+                      return;
+              }
               if (!data || !this.hasAction(data, key))
                   return;
               if (model) {
@@ -13613,7 +13935,7 @@
               else {
                   const nested = this.getNested(keys[0]);
                   if (nested)
-                      nested.delete(...keys.slice(1));
+                      this.drive(keys, () => nested.delete(...keys.slice(1)));
                   else {
                       const parentData = this.get(keys[0], ...keys.slice(1, -1));
                       if (typeof parentData !== "object")
@@ -13621,6 +13943,41 @@
                       this.internalDelete(undefined, parentData, keys[keys.length - 1]);
                   }
               }
+              //Plain arrays shift their later entries back; move the observed instances along with them.
+              const basePath = keys.slice(0, -1);
+              const index = keys[keys.length - 1];
+              if (Array.isArray(this.get(...basePath)) && typeof index === "number")
+                  this.shiftIndices(basePath, index + 1, -1);
+          }
+          /**
+           * @protected
+           * @function shiftIndices
+           * @description Move the observer instances under `basePath` whose index is at or after `fromIndex` by
+           * `offset`, so they stay aligned with their entries after an array insertion or removal.
+           * @param {KeyType[]} basePath - Key path of the array.
+           * @param {number} fromIndex - First index to move.
+           * @param {number} offset - How far to move them: positive after an insertion, negative after a removal.
+           */
+          shiftIndices(basePath, fromIndex, offset) {
+              const depth = basePath.length;
+              Array.from(this.changeObservers).forEach(entry => {
+                  const observer = entry.observer;
+                  const pathsToShift = observer.paths.filter(path => path.length > depth &&
+                      basePath.every((k, i) => path[i] == k) &&
+                      Number(path[depth]) >= fromIndex);
+                  const itemsToShift = pathsToShift
+                      .map(path => [Number(path[depth]), path, observer.get(...path)]);
+                  itemsToShift.sort((a, b) => offset < 0 ? a[0] - b[0] : b[0] - a[0]);
+                  pathsToShift.forEach(path => observer.detach(...path));
+                  for (const [oldIndex, path, instance] of itemsToShift) {
+                      const newIndex = oldIndex + offset;
+                      if (typeof instance === "object" && "dataId" in instance)
+                          instance.dataId = String(newIndex);
+                      const newPath = [...basePath, newIndex, ...path.slice(depth + 1)];
+                      observer.set(instance, ...newPath);
+                  }
+              });
+              this.parentRelays.forEach(relay => relay.shiftIndices(basePath, fromIndex, offset));
           }
           /**
            * @function deleteFlat
@@ -13718,9 +14075,11 @@
           diffAction(oldData, newData) {
               this._data = newData;
               for (const [key, child] of this.nestedModels) {
+                  if (this.syncProvidedNested(key))
+                      continue;
                   const newVal = this.getAction(newData, key);
                   if (child.data !== newVal)
-                      child.data = newVal;
+                      this.drive([key], () => child.data = newVal);
               }
               const oldKeys = new Set(this.getKeysAction(oldData));
               const newKeys = new Set(this.getKeysAction(newData));
@@ -13787,11 +14146,13 @@
                   return;
               this.isInitialized = true;
               for (const [key, child] of this.nestedModels) {
+                  if (this.syncProvidedNested(key))
+                      continue;
                   const newData = this.get(key);
                   if (child.data !== newData)
-                      child.data = newData;
+                      this.drive([key], () => child.data = newData);
                   else if (!child.isInitialized)
-                      child.initialize();
+                      this.drive([key], () => child.initialize());
               }
               for (const key of this.keys)
                   this.keyChanged([key]);
@@ -13806,9 +14167,16 @@
           clear(clearData = true) {
               if (clearData)
                   this._data = undefined;
-              this.nestedModels.forEach(nested => nested.clear(clearData));
-              if (clearData)
+              this.nestedModels.forEach((nested, key) => {
+                  if (!this.providedNestedModels.has(key))
+                      nested.clear(clearData);
+              });
+              if (clearData) {
+                  this.nestedLinks.forEach(unlink => unlink());
+                  this.nestedLinks.clear();
                   this.nestedModels.clear();
+                  this.providedNestedModels.clear();
+              }
               this.signals.clear();
               if (clearData)
                   this.nestedListeners.clear();
@@ -13936,6 +14304,7 @@
                   }
               });
               this.changeObservers.add({ keys, observer });
+              recordOwnedDisposable(observer);
               if (initialize)
                   observer.initialize();
               return observer;
@@ -13969,6 +14338,7 @@
                   }
               });
               this.changeObservers.add({ keys, observer, deep: true });
+              recordOwnedDisposable(observer);
               if (initialize)
                   observer.initialize();
               return observer;
@@ -14022,7 +14392,7 @@
                   return;
               this.signals.get(key)?.emit();
               markDirtyPath(this, keys);
-              if (deleted)
+              if (deleted && keys.length === 1)
                   this.signals.delete(key);
               if (!this.enabledCallbacks)
                   return;
@@ -14030,6 +14400,50 @@
                   this.nestedListeners.forEach(({ listener }) => listener(keys, value));
               this.onKeyChanged.fire(value, ...keys);
               this.changeObservers.forEach(({ observer, keys: pattern, deep }) => this.matchObserverAndNotify(observer, keys, pattern, [], value, deleted, deep));
+              this.parentRelays.forEach(relay => relay.keyChanged(keys, value, deleted));
+          }
+          /**
+           * @private
+           * @function drive
+           * @template Type - What the work returns.
+           * @description Change a nested model as part of a change this model announces itself.
+           * @param {KeyType[]} path - The path this model announces. An undefined last key stands for any key.
+           * @param {() => Type} work - The work changing the nested model.
+           * @returns {Type} Whatever the work returned.
+           */
+          drive(path, work) {
+              const previous = this.drivenPath;
+              this.drivenPath = path;
+              try {
+                  return work();
+              }
+              finally {
+                  this.drivenPath = previous;
+              }
+          }
+          /**
+           * @private
+           * @function isDriving
+           * @description Whether a path is part of the change this model is making through a nested model.
+           * @param {KeyType[]} path - The path to test.
+           * @param {KeyType[]} [driven] - The path being changed.
+           * @returns {boolean} Whether the path is the one being changed, or lies below it.
+           */
+          isDriving(path, driven = this.drivenPath) {
+              return !!driven && path.length >= driven.length
+                  && driven.every((key, i) => isUndefined(key) || path[i] === key);
+          }
+          /**
+           * @protected
+           * @function hearsNestedChanges
+           * @description Whether this model already hears by itself about changes made to a container inside one of
+           * its nested models, in which case they are not relayed to it. Override this method for data that
+           * notifies every model observing it.
+           * @param {any} container - The container holding the changed entry.
+           * @returns {boolean} `false` for plain data.
+           */
+          hearsNestedChanges(container) {
+              return false;
           }
           matchObserverAndNotify(observer, incomingKeys, pattern, prefixKeys, value, deleted, deep = false) {
               if (!observer.isInitialized)
@@ -14193,21 +14607,157 @@
               if (model.nestedModels.has(key))
                   return model.nestedModels.get(key);
               const child = this.modelConstructor.create({ ...properties, data: model.get(key), initialize: this.isInitialized });
-              model.onKeyChanged.add((value, changedKey) => {
-                  if (changedKey !== key)
-                      return;
-                  if (child.data !== value)
-                      child.data = value;
-              });
-              child.onKeyChanged.add((_value, ...keys) => {
-                  if (!model.enabledCallbacks || !model.bubbleChanges)
-                      return;
-                  model.keyChanged(keys, model.get(key));
-              });
               model.nestedModels.set(key, child);
+              model.linkNested(key, child);
               return child;
           }
           ;
+          /**
+           * @function setNested
+           * @description Use a model you already have as the nested model at a key path, instead of one this model
+           * creates. Reading the path (`nest(...)`, `getNested(...)`, a `@nestedModelSignal` field) then gives back
+           * that same instance, so everything holding it (other models, elements, views) shares its signals and
+           * hears its changes in real time.
+           *
+           * By default the provided model's data is also stored in this model's data at that key, and kept there
+           * when the provided model's data is replaced. Pass `{isolated: true}` to leave this model's data alone,
+           * e.g. when the data is a Y.js type that already lives elsewhere in the document (a Y.js type can only
+           * have one parent). Either way, `get(...)` at that path reads through the provided model.
+           *
+           * This model never clears a provided model; removing the key or clearing this model only unlinks it.
+           * Pass `undefined` to unlink the model at that key.
+           * @param {GradumModel | undefined} model - The model to nest, or `undefined` to remove the current one.
+           * @param {...[...KeyType[], GradumNestedModelOptions?]} keysAndOptions - The key path, optionally followed by
+           * `{isolated}`.
+           * @returns {this} This model, for chaining.
+           *
+           * @example
+           * ```ts
+           * const note = NoteModel.create({data: {title: "Groceries"}, initialize: true});
+           * const editor = NoteEditorModel.create({data: {draft: ""}, initialize: true});
+           * editor.setNested(note, "note");
+           * editor.nest("note") === note;              // true
+           * editor.set("Shopping", "note", "title");   // every element using `note` updates
+           * ```
+           */
+          setNested(model, ...keysAndOptions) {
+              const last = keysAndOptions[keysAndOptions.length - 1];
+              const options = last && typeof last === "object" ? keysAndOptions.pop() : {};
+              const keys = keysAndOptions;
+              if (keys.length === 0)
+                  return this;
+              const parent = keys.length > 1 ? this.nest(...keys.slice(0, -1)) : this;
+              parent.provideNested(keys[keys.length - 1], model, !!options.isolated);
+              return this;
+          }
+          /**
+           * @function removeNested
+           * @description Unlink the nested model at a key, whether this model created it or it was provided. A provided
+           * model is left as it is; this model's data at that key is not changed. Reading the key again with
+           * `nest(...)` creates a new nested model over that data.
+           * @param {DataKeyType} key - The key of the nested model.
+           * @returns {this} This model, for chaining.
+           */
+          removeNested(key) {
+              this.nestedLinks.get(key)?.();
+              this.nestedLinks.delete(key);
+              this.nestedModels.delete(key);
+              this.providedNestedModels.delete(key);
+              return this;
+          }
+          /**
+           * @protected
+           * @function provideNested
+           * @description Install a provided model as the nested model at one key of this model.
+           * @param {DataKeyType} key - The key.
+           * @param {GradumModel | undefined} model - The model, or `undefined` to remove the current one.
+           * @param {boolean} isolated - Whether to leave this model's data untouched.
+           */
+          provideNested(key, model, isolated) {
+              const current = this.providedNestedModels.get(key);
+              if (this.nestedModels.get(key) === model && current?.isolated === isolated)
+                  return;
+              this.removeNested(key);
+              if (model) {
+                  this.nestedModels.set(key, model);
+                  this.providedNestedModels.set(key, { isolated });
+                  this.linkNested(key, model);
+                  this.syncProvidedNested(key);
+              }
+              this.keyChanged([key]);
+          }
+          /**
+           * @private
+           * @function syncProvidedNested
+           * @description If the nested model at a key was provided and isn't isolated, make sure this model's data
+           * at that key is the provided model's data.
+           * @param {DataKeyType} key - The key.
+           * @returns {boolean} Whether the key holds a provided model (which this model must not re-point).
+           */
+          syncProvidedNested(key) {
+              const provided = this.providedNestedModels.get(key);
+              if (!provided)
+                  return false;
+              if (provided.isolated || !this.data || typeof this.data !== "object")
+                  return true;
+              const data = this.nestedModels.get(key).data;
+              if (this.getAction(this.data, key) !== data)
+                  this.setAction(this.data, data, key);
+              return true;
+          }
+          /**
+           * @private
+           * @function linkNested
+           * @description Connect a nested model to this one, and record how to disconnect it.
+           *
+           * A model this one created follows this model's data at the key. A provided model works the other way
+           * around: it owns its data, and this model follows it, so replacing that data from anywhere is reflected
+           * here. Changes inside either kind are relayed up, under this model's key, when {@link GradumModel.bubbleChanges}
+           * is on.
+           * @param {DataKeyType} key - The key.
+           * @param {GradumModel} child - The nested model.
+           */
+          linkNested(key, child) {
+              const unlinks = [];
+              if (this.providedNestedModels.has(key)) {
+                  const followChild = () => {
+                      this.syncProvidedNested(key);
+                      if (!this.isDriving([key]))
+                          this.keyChanged([key]);
+                  };
+                  child.onDataChanged.add(followChild);
+                  unlinks.push(() => child.onDataChanged.remove(followChild));
+              }
+              else {
+                  const followParent = (value, changedKey, ...deeperKeys) => {
+                      //A change deeper down comes with the value that changed, not with this child's data.
+                      if (changedKey !== key || deeperKeys.length > 0)
+                          return;
+                      if (child.data !== value)
+                          this.drive([key], () => child.data = value);
+                  };
+                  this.onKeyChanged.add(followParent);
+                  unlinks.push(() => this.onKeyChanged.remove(followParent));
+              }
+              const listens = (containerPath) => this.enabledCallbacks && this.bubbleChanges
+                  && !this.hearsNestedChanges(child.get(...containerPath));
+              const relay = {
+                  keyChanged: (keys, value, deleted) => {
+                      const path = [key, ...keys];
+                      if (listens(keys.slice(0, -1)) && !this.isDriving(path))
+                          this.keyChanged(path, value, deleted);
+                  },
+                  shiftIndices: (basePath, fromIndex, offset) => {
+                      const path = [key, ...basePath];
+                      //The change being made is to an entry of the list, one level below the list that shifts.
+                      if (listens(basePath) && !this.isDriving(path, this.drivenPath?.slice(0, -1)))
+                          this.shiftIndices(path, fromIndex, offset);
+                  }
+              };
+              child.parentRelays.add(relay);
+              unlinks.push(() => child.parentRelays.delete(relay));
+              this.nestedLinks.set(key, () => unlinks.forEach(unlink => unlink()));
+          }
       };
   })();
   addRegistryCategory(GradumModel);
@@ -14418,19 +14968,18 @@
    */
   class MvcFunctionsUtils {
       dataMap = new WeakMap;
-      modelLookupMap = new WeakMap;
       peek(element) {
           if (element instanceof GradumSelector)
               element = element.element;
           if (element instanceof GradumModel)
-              element = this.modelLookupMap.get(element)?.values().next().value;
+              element = element.attachedElements[0];
           return element ? this.dataMap.get(element) : undefined;
       }
       data(element) {
           if (element instanceof GradumSelector)
               element = element.element;
           if (element instanceof GradumModel)
-              element = this.modelLookupMap.get(element)?.values().next().value;
+              element = element.attachedElements[0];
           if (!element)
               return;
           let entry = this.dataMap.get(element);
@@ -14448,12 +14997,7 @@
       attachModel(element, model, attach = true) {
           if (!element || !model)
               return;
-          if (attach && !this.modelLookupMap.has(model))
-              this.modelLookupMap.set(model, new Set());
-          if (attach)
-              this.modelLookupMap.get(model).add(element);
-          else
-              this.modelLookupMap.get(model).delete(element);
+          model.trackAttachment(element, attach);
       }
       updateModel(element, model, attach = true) {
           if (!element || !model)
@@ -14468,7 +15012,12 @@
           }
           else {
               model.onKeyChanged.remove(mvc.emitterKeyCallback);
-              model.fireCallbackHook = undefined;
+              //The hook holds one element's callback at a time. Detaching another element sharing the model must
+              //not cut off the one it points to; detaching the one it points to hands it to a remaining element.
+              if (model.fireCallbackHook === mvc.emitterCallback) {
+                  const remaining = model.attachedElements.find(other => other !== element);
+                  model.fireCallbackHook = remaining ? this.peek(remaining)?.emitterCallback : undefined;
+              }
           }
       }
       updateView(element, view, attach = true) {
@@ -14550,6 +15099,43 @@
           mvc.interactors.forEach(interactor => this.updateInteractor(element, interactor));
           mvc.tools.forEach(tool => this.updateTool(element, tool));
           mvc.constrainers.forEach(constrainer => this.updateConstrainer(element, constrainer));
+      }
+      /**
+       * @function unbindPieces
+       * @description Tear down whatever on an initialized element is bound to its current view and model, ahead of
+       * either one being replaced or removed: the view (or `view`, when given) and every operator and interactor are
+       * detached — their DOM, listeners, emitter subscriptions, effects and observers — and the effects of the element,
+       * its tools and its constrainers are disposed. {@link bindPieces} builds them again.
+       * @param {object} element - The element.
+       * @param {GradumView} [view] - The view to detach, when it is not (or no longer) the one on record.
+       */
+      unbindPieces(element, view = this.peek(element)?.view) {
+          const mvc = this.peek(element);
+          if (!mvc)
+              return;
+          view?.detach?.();
+          mvc.operators.forEach(operator => operator.detach());
+          mvc.interactors.forEach(interactor => interactor.detach());
+          [element, ...mvc.tools.values(), ...mvc.constrainers.values()].forEach(piece => disposeEffect(piece));
+      }
+      /**
+       * @function bindPieces
+       * @description Build again what {@link unbindPieces} tore down, against the element's current view and model:
+       * the UI phases run across the view, operators and interactors one phase at a time (as when the element
+       * initializes), then each of them initializes, and the effects of the element, its tools and its
+       * constrainers start again so they read the new pieces.
+       * @param {object} element - The element.
+       */
+      bindPieces(element) {
+          const mvc = this.peek(element);
+          if (!mvc)
+              return;
+          this.linkPieces(element);
+          const uiPieces = [mvc.view, ...mvc.operators.values(), ...mvc.interactors.values()];
+          uiPieces.forEach(piece => piece?.initializeUIElements?.());
+          uiPieces.forEach(piece => piece?.initializeUILayout?.());
+          uiPieces.forEach(piece => piece?.initialize?.());
+          [element, ...mvc.tools.values(), ...mvc.constrainers.values()].forEach(piece => initializeEffects(piece));
       }
       removeInstance(element, kind, keyOrInstance) {
           if (!element)
@@ -14688,13 +15274,31 @@
               if (!this.element)
                   return;
               const mvc = utils$8.data(this.element);
-              utils$8.attachModel(this.element, this.model, false);
-              utils$8.updateModel(this.element, mvc.model, false);
-              if (!value)
+              const previous = mvc.model;
+              const next = !value ? undefined
+                  : typeof value === "function" ? value.create() : value;
+              if (previous === next)
                   return;
-              mvc.model = typeof value === "function" ? value.create() : value;
-              utils$8.attachModel(this.element, mvc.model);
+              //Once initialized, the view and operators hold effects and observers bound to the previous model.
+              //They are torn down first and, if there is a new model, built again against it.
+              const live = !!mvc.initialized;
+              if (live && !mvc.unbound)
+                  utils$8.unbindPieces(this.element);
+              if (previous) {
+                  utils$8.updateModel(this.element, previous, false);
+                  utils$8.attachModel(this.element, previous, false);
+              }
+              mvc.model = next;
+              if (next)
+                  utils$8.attachModel(this.element, next);
               utils$8.linkPieces(this.element);
+              if (live && next) {
+                  next.initialize();
+                  utils$8.bindPieces(this.element);
+              }
+              //Left without a model, the element stays torn down until one is attached.
+              if (live)
+                  mvc.unbound = !next;
           },
           configurable: true, enumerable: true,
       });
@@ -14705,8 +15309,23 @@
           set(value) {
               if (!this.element)
                   return;
-              utils$8.data(this.element).view = utils$8.generateInstance(value, this.element);
+              const mvc = utils$8.data(this.element);
+              const previous = mvc.view;
+              const next = value ? utils$8.generateInstance(value, this.element) : undefined;
+              if (previous === next)
+                  return;
+              //Operators and interactors may have put their UI inside the previous view's elements, or read them in
+              //effects, so they are rebuilt along with the new view.
+              const live = !!mvc.initialized;
+              if (live && !mvc.unbound)
+                  utils$8.unbindPieces(this.element, previous);
+              if (previous)
+                  utils$8.updateView(this.element, previous, false);
+              mvc.view = next;
               utils$8.linkPieces(this.element);
+              //An element whose model was detached stays torn down; attaching a model builds everything.
+              if (live && !mvc.unbound)
+                  utils$8.bindPieces(this.element);
           },
           configurable: true, enumerable: true,
       });
@@ -14876,9 +15495,17 @@
       GradumSelector.prototype.initializeMvc = function () {
           if (!this.element)
               return this;
-          const mvc = utils$8.peek(this.element);
+          //Created if missing: an element without any piece yet still has to be known as initialized, or the
+          //pieces added to it later would never initialize themselves.
+          const mvc = utils$8.data(this.element);
           if (!mvc)
               return this;
+          //Each UI phase runs across the view and every operator before the next starts, so an operator's
+          //layout can use the elements the view (or another operator) created.
+          const uiPieces = [mvc.view, ...mvc.operators.values(), ...mvc.interactors.values(),
+              ...mvc.tools.values(), ...mvc.constrainers.values()];
+          uiPieces.forEach(piece => piece?.initializeUIElements?.());
+          uiPieces.forEach(piece => piece?.initializeUILayout?.());
           mvc.view?.initialize();
           mvc.operators.forEach(operator => operator.initialize());
           mvc.interactors.forEach(interactor => interactor.initialize());
@@ -14940,11 +15567,24 @@
       // -------------------------------------------------------------------------
       // Manipulations
       // -------------------------------------------------------------------------
+      GradumSelector.prototype.removeView = function () {
+          if (this.element)
+              this.view = undefined;
+          return this;
+      };
+      GradumSelector.prototype.removeModel = function () {
+          if (this.element)
+              this.model = undefined;
+          return this;
+      };
       GradumSelector.prototype.getOperator = function (key) {
           return utils$8.peek(this.element)?.operators.get(key);
       };
-      GradumSelector.prototype.addOperator = function (operator) {
+      GradumSelector.prototype.addOperator = function (piece) {
           if (!this.element)
+              return this;
+          const operator = utils$8.generateInstance(piece, this.element);
+          if (!operator)
               return this;
           if (!operator.keyName)
               operator.keyName =
@@ -14969,8 +15609,11 @@
       GradumSelector.prototype.getHandler = function (key) {
           return utils$8.peek(this.element)?.model?.handlers.get(key);
       };
-      GradumSelector.prototype.addHandler = function (handler) {
+      GradumSelector.prototype.addHandler = function (piece) {
           if (!this.element)
+              return this;
+          const handler = utils$8.generateInstance(piece);
+          if (!handler)
               return this;
           if (!handler.keyName)
               handler.keyName =
@@ -14995,8 +15638,11 @@
       GradumSelector.prototype.getInteractor = function (key) {
           return utils$8.peek(this.element)?.interactors.get(key);
       };
-      GradumSelector.prototype.addInteractor = function (interactor) {
+      GradumSelector.prototype.addInteractor = function (piece) {
           if (!this.element)
+              return this;
+          const interactor = utils$8.generateInstance(piece, this.element);
+          if (!interactor)
               return this;
           if (!interactor.keyName)
               interactor.keyName =
@@ -15021,8 +15667,11 @@
       GradumSelector.prototype.getTool = function (key) {
           return utils$8.peek(this.element)?.tools.get(key);
       };
-      GradumSelector.prototype.addTool = function (tool) {
+      GradumSelector.prototype.addTool = function (piece) {
           if (!this.element)
+              return this;
+          const tool = utils$8.generateInstance(piece, this.element);
+          if (!tool)
               return this;
           if (!tool.keyName)
               tool.keyName =
@@ -15047,8 +15696,11 @@
       GradumSelector.prototype.getConstrainer = function (key) {
           return utils$8.peek(this.element)?.constrainers.get(key);
       };
-      GradumSelector.prototype.addConstrainer = function (constrainer) {
+      GradumSelector.prototype.addConstrainer = function (piece) {
           if (!this.element)
+              return this;
+          const constrainer = utils$8.generateInstance(piece, this.element);
+          if (!constrainer)
               return this;
           if (!constrainer.keyName)
               constrainer.keyName =
@@ -15565,6 +16217,11 @@
            */
           eventName;
           /**
+           * @description The name of the input event behind this one. On an interact event, it names the event it
+           * accompanies, such as `gradum-drag`. On any other event, it equals {@link GradumEvent.eventName}.
+           */
+          inputEventName;
+          /**
            * @description The pointer button or input mode this event belongs to.
            */
           clickMode;
@@ -15631,6 +16288,7 @@
               //it fired — which anything reading it after the fact would get wrong.
               this.keys = [...(properties.keys ?? GradumEventManager.instance.currentKeys)];
               this.eventName = properties.eventName;
+              this.inputEventName = properties.inputEventName ?? properties.eventName;
               this.position = properties.position;
               this.toolName = properties.toolName;
           }
@@ -15781,6 +16439,31 @@
    * component. It has access to the element, the model to read and write data, the view to update the UI, and the
    * emitter to listen for changes in the model or any other internal events. It can only communicate with other
    * operators via the emitter (by firing or listening for changes on a certain key).
+   *
+   * An operator can bring its own UI, so a feature — its DOM and its logic — lives in one class that can be added
+   * to any element. It has the same four setup phases as a view: `setupUIElements`, `setupUILayout`,
+   * `setupUIListeners`, `setupChangedCallbacks`. When the element initializes, each phase runs across the view and
+   * all operators before the next one starts, so an operator's layout can use what the view built.
+   *
+   * Every node it adds with `gradum(...).addChild` during `setupUIElements` and `setupUILayout` is its own, and is
+   * removed from the DOM when it is {@link detach | detached}. Use {@link own} for nodes added later.
+   *
+   * @example
+   * ```ts
+   * class LockOperator extends GradumOperator {
+   *     protected button: HTMLElement;
+   *
+   *     protected setupUIElements() {
+   *         super.setupUIElements();
+   *         this.button = button({text: "Lock"});
+   *     }
+   *
+   *     protected setupUILayout() {
+   *         super.setupUILayout();
+   *         gradum(this).addChild(this.button); // added to the element; removed on detach
+   *     }
+   * }
+   * ```
    */
   class GradumOperator {
       /**
@@ -15830,20 +16513,76 @@
        */
       setup() { }
       /**
+       * @description The nodes this operator added to the DOM, removed when it is detached.
+       */
+      ownedNodes = new Set();
+      /**
+       * @readonly
+       * @description The observers this operator created while setting itself up, destroyed by {@link detach}.
+       */
+      ownedDisposables = new Set();
+      /**
+       * @description How many of the UI phases the element has run ahead of {@link initialize}: 0 (none),
+       * 1 (elements) or 2 (elements and layout). The element runs them across all its pieces first, then calls
+       * `initialize`, which skips what already ran and resets this.
+       */
+      uiStage = 0;
+      /**
+       * @function initializeUIElements
+       * @description Run {@link setupUIElements}, once. Called by the element for every piece before any layout
+       * runs; call {@link initialize} instead when initializing an operator yourself.
+       */
+      initializeUIElements() {
+          if (this.uiStage >= 1)
+              return;
+          this.uiStage = 1;
+          runWithOwner(this.ownedNodes, () => runWithDisposableOwner(this.ownedDisposables, () => this.setupUIElements()));
+      }
+      /**
+       * @function initializeUILayout
+       * @description Run {@link setupUILayout} (after {@link setupUIElements} if it hasn't run), once. Called by
+       * the element for every piece after all their elements exist; call {@link initialize} instead when
+       * initializing an operator yourself.
+       */
+      initializeUILayout() {
+          this.initializeUIElements();
+          if (this.uiStage >= 2)
+              return;
+          this.uiStage = 2;
+          runWithOwner(this.ownedNodes, () => runWithDisposableOwner(this.ownedDisposables, () => this.setupUILayout()));
+      }
+      /**
        * @function initialize
-       * @description Initializes the operator. Specifically, it will set up the change callbacks.
+       * @description Initializes the operator: runs whichever UI phases haven't run yet, then sets up its
+       * listeners and change callbacks.
        */
       initialize() {
-          const setup = () => {
+          this.initializeUILayout();
+          const setup = () => runWithDisposableOwner(this.ownedDisposables, () => {
               this.setupUIListeners();
               this.setupChangedCallbacks();
-          };
+          });
           //Run against the emitter on the record, so whatever this operator subscribes while setting itself
           //up is known to be its own and can be taken back when it is detached.
           if (this.emitter)
               this.emitter.attributeTo(this, setup);
           else
               setup();
+          this.uiStage = 0;
+      }
+      /**
+       * @function own
+       * @description Mark a node as this operator's, so it is removed from the DOM when the operator is
+       * detached. Nodes added with `gradum(...).addChild` during the UI phases are already owned; use this for
+       * nodes added later, or with native DOM methods.
+       * @template {Node} Type - The type of the node.
+       * @param {Type} node - The node to own.
+       * @returns {Type} The node, for chaining.
+       */
+      own(node) {
+          if (node)
+              this.ownedNodes.add(node);
+          return node;
       }
       /**
        * @function detach
@@ -15853,7 +16592,9 @@
        * its model, view and emitter are taken away — which is the point, since those are what its callbacks
        * would go on reading.
        *
-       * Initializing it again restores all three, so an operator may be removed and added back.
+       * The nodes it owns (see {@link own}) are removed from the DOM too.
+       *
+       * Initializing it again restores all of it, rebuilding its UI, so an operator may be removed and added back.
        *
        * *Note: a subscription made outside `initialize` — later, from a method of its own — is not on the
        * record, and is the operator's own to undo.*
@@ -15862,6 +16603,26 @@
           detachListenersAndBehaviors(this);
           this.emitter?.removeFor(this);
           disposeEffect(this);
+          this.ownedDisposables.forEach(disposable => disposable.destroy());
+          this.ownedDisposables.clear();
+          this.ownedNodes.forEach(node => node.parentNode?.removeChild(node));
+          this.ownedNodes.clear();
+      }
+      /**
+       * @function setupUIElements
+       * @description Setup method for creating the operator's DOM elements. Don't attach them here: the
+       * element's other pieces may not have built theirs yet. Use {@link setupUILayout} for that.
+       * @protected
+       */
+      setupUIElements() {
+      }
+      /**
+       * @function setupUILayout
+       * @description Setup method for placing the operator's elements, e.g. with `gradum(this).addChild(...)`.
+       * Runs after every piece's {@link setupUIElements}, so the view's elements exist.
+       * @protected
+       */
+      setupUILayout() {
       }
       /**
        * @function setupUIListeners
@@ -16124,8 +16885,15 @@
               : this.y > y2 ? y2
                   : this.y;
       }
-      bound(x1, x2, y1 = x1, y2 = x2) {
-          return new Point(this.boundX(x1, x2), this.boundY(y1, y2));
+      bound(x1, x2, y1, y2) {
+          if (typeof x1 === "object" && typeof x2 === "object")
+              return new Point(this.boundX(x1.x, x2.x), this.boundY(x1.y, x2.y));
+          return new Point(this.boundX(x1, x2), this.boundY(y1 ?? x1, y2 ?? x2));
+      }
+      round(step = 1) {
+          const stepX = typeof step === "number" ? step : step.x;
+          const stepY = typeof step === "number" ? step : step.y;
+          return new Point(Math.round(this.x / stepX) * stepX, Math.round(this.y / stepY) * stepY);
       }
       add(x, y) {
           if (typeof x == "number")
@@ -16860,6 +17628,9 @@
    * tool `@behavior` methods. Each pass stops early when a handler returns anything other than
    * `Propagation.propagate`.
    *
+   * Each event is preceded by an interact event carrying the same data. The two travel separately, so stopping
+   * one does not stop the other.
+   *
    * Dispatch hands the event back, so whoever fired it can read what handlers did with it — `defaultPrevented`
    * above all, which the operators that synthesize from native input carry back to the native event.
    *
@@ -16902,7 +17673,14 @@
           //Handed back so the caller can read the outcome — above all whether a handler called
           //`preventDefault()`, which is only a decision until it is carried to the native event.
           const event = new eventType(properties);
+          //Fired first, so that it still goes out when a handler of the event itself removes the target, and so
+          //that the constrainers solved for that event cover whatever an interact handler changed.
+          const interaction = new eventType({ ...properties,
+              eventName: GradumInteractEventName.interact, inputEventName: properties.eventName });
+          target.dispatchEvent(interaction);
           target.dispatchEvent(event);
+          if (interaction.defaultPrevented)
+              event.preventDefault();
           return event;
       };
       /**
@@ -16930,7 +17708,7 @@
           //resolver at the current pointer would hand the drag to whatever is underneath now. Move events are
           //deliberately excluded: hovering wants what is under the cursor, not what was grabbed.
           const sticky = event instanceof GradumDragEvent
-              && event.eventName !== GradumMoveEventName.move
+              && event.inputEventName !== GradumMoveEventName.move
               && this.model.lastOriginHits?.size > 0;
           for (let i = 0; i < path.length; i++) {
               const entry = path[i];
@@ -16965,14 +17743,14 @@
           // includes non-topmost components at the current cursor (e.g. Playback behind
           // ClipRenderer). Use the full z-stack at the cursor instead, dispatching topmost-first
           // and stopping at the first handler that returns non-propagate.
-          if (type === GradumMoveEventName.move && e instanceof GradumDragEvent && e.position) {
+          if (e instanceof GradumDragEvent && e.inputEventName === GradumMoveEventName.move && e.position) {
               const { x, y } = e.position;
               const stack = this.expandPath(document.elementsFromPoint?.(x, y) ?? [], e);
               this.recordHits(e, stack);
               for (const el of stack.path) {
                   if (!this.isDispatchable(el, stack))
                       continue;
-                  const propagate = gradum(el).executeAction(type, toolName, e, undefined, this.element);
+                  const propagate = gradum(el).executeAction(type, toolName, e, undefined, undefined, this.element);
                   if (propagate !== Propagation.propagate)
                       break;
               }
@@ -16987,7 +17765,7 @@
           for (let i = path.length - 1; i >= 0; i--) {
               if (!this.isDispatchable(path[i], expanded))
                   continue;
-              const propagate = gradum(path[i]).executeAction(type, toolName, e, { capture: true }, this.element);
+              const propagate = gradum(path[i]).executeAction(type, toolName, e, { capture: true }, undefined, this.element);
               if (propagate !== Propagation.propagate) {
                   e.stopPropagation();
                   return;
@@ -16997,7 +17775,7 @@
           for (let i = 0; i < path.length; i++) {
               if (!this.isDispatchable(path[i], expanded))
                   continue;
-              const propagate = gradum(path[i]).executeAction(type, toolName, e, undefined, this.element);
+              const propagate = gradum(path[i]).executeAction(type, toolName, e, undefined, undefined, this.element);
               if (propagate !== Propagation.propagate) {
                   e.stopPropagation();
                   break;
@@ -17321,7 +18099,8 @@
    * @param {any} host - The object to define the property on.
    * @param {string} key - The property key to forward.
    * @param {string} rootKey - Dot path to the inner instance to forward to, e.g. `"view.scrubber"`.
-   * @param {boolean} exposeSetter - Whether writes are forwarded. When `false` the property is read-only.
+   * @param {boolean} exposeSetter - Whether writes are forwarded. When `false` the property is read-only, and
+   * assigning to it logs a warning.
    */
   function applyExpose(host, key, rootKey, exposeSetter) {
       const nestedRoots = rootKey.split(".").filter(Boolean);
@@ -17331,11 +18110,15 @@
           configurable: true,
           enumerable: descriptor?.enumerable ?? true,
           get() { return getLowestRoot(this)?.[key]; },
-          set(value) { if (exposeSetter) {
+          set(value) {
+              if (!exposeSetter) {
+                  console.warn(`"${key}" is exposed read-only from "${rootKey}", so the value assigned to it was ignored.`);
+                  return;
+              }
               const r = getLowestRoot(this);
               if (r)
                   r[key] = value;
-          } },
+          },
       });
   }
   /**
@@ -17422,8 +18205,310 @@
   })();
   addRegistryCategory(GradumBaseElement);
 
+  /**
+   * @class GradumContextManager
+   * @group Event Handling
+   * @category GradumContextManager
+   *
+   * @description The objects the user is currently focused on — a selection, made into an object. Tools,
+   * operators and shortcuts can read it to know what to act on, and change it to move the focus.
+   *
+   * Every change takes an optional `updateSelected` flag, defaulting to {@link GradumContextManager.updateSelected}.
+   * When set, `gradum(object).selected` follows membership: `true` for objects added, `false` for objects removed.
+   *
+   * The context can hold a {@link GradumModel} instead of an element, meaning "this object, wherever it is shown".
+   * Its `selected` state then applies to every element the model is attached to (`model.attachedElements`, read
+   * at the time of the change), so all representations of one object are selected together.
+   *
+   * Removing a node also removes every node in the context that is inside it (unless
+   * {@link GradumContextManager.removeDescendants} or `remove`'s argument turns that off), so the context doesn't
+   * hold an object whose container has just left it.
+   *
+   * A node that leaves the document leaves the context too, unless {@link GradumContextManager.removeOnDetach} is
+   * turned off. Moving a node elsewhere in the document keeps it in focus.
+   *
+   * Each {@link GradumEventManager} has its own, at {@link GradumEventManager.contextManager}. Most applications
+   * need only the default one, reached through {@link GradumContextManager.instance}.
+   */
+  class GradumContextManager {
+      /**
+       * @protected
+       * @static
+       * @description Every manager that has been created, in creation order.
+       */
+      static managers = [];
+      /**
+       * @static
+       * @readonly
+       * @description The default manager: the {@link GradumEventManager.contextManager} of
+       * {@link GradumEventManager.instance}. Both are created on first access, so reading this is always safe.
+       */
+      static get instance() {
+          return GradumEventManager.instance.contextManager;
+      }
+      /**
+       * @static
+       * @description Every manager currently registered. Reading gives a copy, so mutating the result does
+       * not affect the registry; assign a new array to replace it.
+       */
+      static get allManagers() {
+          return [...this.managers];
+      }
+      static set allManagers(managers) {
+          this.managers = managers;
+      }
+      /**
+       * @protected
+       * @readonly
+       * @description The objects currently in focus.
+       */
+      context = new Set();
+      /**
+       * @description The default for every function's `updateSelected` argument: whether adding and removing
+       * objects also sets their `gradum(object).selected`. Defaults to `true`.
+       */
+      updateSelected = true;
+      /**
+       * @description The default for `remove`'s `removeDescendants` argument: whether removing a node also removes
+       * every object in the context that is inside it. Defaults to `true`.
+       */
+      removeDescendants = true;
+      /**
+       * @description Whether a node that leaves the document is also removed from the context, shortly after. A node
+       * added to the context before it enters the document stays until it has entered and left it. Models are not
+       * affected. Defaults to `true`.
+       */
+      removeOnDetach = true;
+      detachObserver = new MutationObserver(() => this.refreshConnected());
+      //The nodes in focus that have been in the document: only those can leave it.
+      connected = new WeakSet();
+      /**
+       * @constructor
+       * @description Create a context manager and register it in {@link GradumContextManager.allManagers}.
+       * To use it by default, assign it to {@link GradumEventManager.contextManager}.
+       */
+      constructor() {
+          GradumContextManager.managers.push(this);
+      }
+      /**
+       * @readonly
+       * @description The objects currently in focus, in the order they were added. A copy: mutating it does
+       * not change the context.
+       */
+      get objects() {
+          return Array.from(this.context);
+      }
+      /**
+       * @readonly
+       * @description How many objects are in focus.
+       */
+      get size() {
+          return this.context.size;
+      }
+      /**
+       * @function has
+       * @description Whether an object is in focus.
+       * @param {object} object - The object to check.
+       * @returns {boolean} `true` if it is in the context.
+       */
+      has(object) {
+          return this.context.has(object);
+      }
+      /**
+       * @function set
+       * @description Make one object the whole context: every other object is removed, then this one is added.
+       * @param {object} object - The object to focus on.
+       * @param {boolean} [updateSelected=this.updateSelected] - Also deselect the removed objects and select this one.
+       * @returns {this} The manager, for chaining.
+       */
+      set(object, updateSelected = this.updateSelected) {
+          //Every other object goes anyway, so there is nothing to cascade, and the one kept is never caught
+          //up in its ancestor's removal (which would deselect it only to select it again).
+          for (const entry of this.objects) {
+              if (entry !== object)
+                  this.delete(entry, updateSelected);
+          }
+          return this.add(object, updateSelected);
+      }
+      /**
+       * @function add
+       * @description Add an object to the context. Does nothing to the set if it is already there.
+       * @param {object} object - The object to add.
+       * @param {boolean} [updateSelected=this.updateSelected] - Also set `gradum(object).selected` to `true`.
+       * @returns {this} The manager, for chaining.
+       */
+      add(object, updateSelected = this.updateSelected) {
+          if (!object)
+              return this;
+          this.context.add(object);
+          if (object instanceof Node)
+              this.watch(object);
+          if (updateSelected)
+              this.markSelected(object, true);
+          return this;
+      }
+      /**
+       * @function remove
+       * @description Remove an object from the context and, if asked, every object in the context that is inside
+       * it (when it is a node). Does nothing if it isn't there.
+       * @param {object} object - The object to remove.
+       * @param {boolean} [updateSelected=this.updateSelected] - Also set `gradum(...).selected` to `false` on
+       * each object removed.
+       * @param {boolean} [removeDescendants=this.removeDescendants] - Also remove the objects in the context that
+       * are inside it.
+       * @returns {this} The manager, for chaining.
+       */
+      remove(object, updateSelected = this.updateSelected, removeDescendants = this.removeDescendants) {
+          if (!this.delete(object, updateSelected))
+              return this;
+          if (!removeDescendants || !(object instanceof Node))
+              return this;
+          for (const entry of this.objects) {
+              if (this.isInside(entry, object))
+                  this.delete(entry, updateSelected);
+          }
+          return this;
+      }
+      /**
+       * @function clear
+       * @description Remove every object from the context.
+       * @param {boolean} [updateSelected=this.updateSelected] - Also set `gradum(object).selected` to `false` on each.
+       * @returns {this} The manager, for chaining.
+       */
+      clear(updateSelected = this.updateSelected) {
+          for (const object of this.objects)
+              this.delete(object, updateSelected);
+          return this;
+      }
+      /**
+       * @function apply
+       * @description Run a callback on every object in focus, in the order they were added. Iterates over a copy,
+       * so the callback may change the context.
+       * @param {(object: object, index: number) => void} callback - Called with each object and its index.
+       * @returns {this} The manager, for chaining.
+       */
+      apply(callback) {
+          this.objects.forEach((object, index) => callback(object, index));
+          return this;
+      }
+      closest(type) {
+          for (const object of this.objects) {
+              const match = gradum(object).closest(type);
+              if (match)
+                  return match;
+          }
+          return null;
+      }
+      closestAll(type) {
+          const matches = new Set();
+          for (const object of this.objects) {
+              const match = gradum(object).closest(type);
+              if (match)
+                  matches.add(match);
+          }
+          return Array.from(matches);
+      }
+      /**
+       * @protected
+       * @function delete
+       * @description Remove one object from the set, without touching the objects inside it.
+       * @param {object} object - The object to remove.
+       * @param {boolean} updateSelected - Also set `gradum(object).selected` to `false`.
+       * @returns {boolean} Whether it was in the context.
+       */
+      delete(object, updateSelected) {
+          if (!this.context.delete(object))
+              return false;
+          if (object instanceof Node) {
+              this.connected.delete(object);
+              if (!this.objects.some(entry => entry instanceof Node))
+                  this.detachObserver.disconnect();
+          }
+          if (updateSelected)
+              this.markSelected(object, false);
+          return true;
+      }
+      /**
+       * @private
+       * @function watch
+       * @description Start noticing when a node leaves the document, including through a shadow root it is in.
+       * @param {Node} node - The node.
+       */
+      watch(node) {
+          this.detachObserver.observe(document, { childList: true, subtree: true });
+          if (!node.isConnected)
+              return;
+          this.connected.add(node);
+          for (let root = node.getRootNode(); root instanceof ShadowRoot; root = root.host.getRootNode())
+              this.detachObserver.observe(root, { childList: true, subtree: true });
+      }
+      /**
+       * @private
+       * @function refreshConnected
+       * @description Remove the nodes that have left the document. Runs once the changes are over, so a node that
+       * was only moved is already back.
+       */
+      refreshConnected() {
+          for (const object of this.objects) {
+              if (!(object instanceof Node))
+                  continue;
+              if (object.isConnected)
+                  this.watch(object);
+              else if (this.removeOnDetach && this.connected.has(object))
+                  this.remove(object);
+          }
+      }
+      /**
+       * @protected
+       * @function markSelected
+       * @description Set `gradum(...).selected` on an object, and, for a model, on every element attached to it.
+       * When deselecting, an element that is still in the context, directly or through its model, stays selected.
+       * @param {object} object - The object added or removed.
+       * @param {boolean} value - Whether it is now selected.
+       */
+      markSelected(object, value) {
+          gradum(object).selected = value || this.isSelectedThroughContext(object);
+          if (!(object instanceof GradumModel))
+              return;
+          for (const element of object.attachedElements) {
+              gradum(element).selected = value || this.isSelectedThroughContext(element);
+          }
+      }
+      /**
+       * @protected
+       * @function isSelectedThroughContext
+       * @description Whether an object is in the context, directly or through the model it is attached to.
+       * @param {object} object - The object.
+       * @returns {boolean} `true` if it should stay selected.
+       */
+      isSelectedThroughContext(object) {
+          if (this.context.has(object))
+              return true;
+          const model = gradum(object).model;
+          return !!model && this.context.has(model);
+      }
+      /**
+       * @protected
+       * @function isInside
+       * @description Whether an object is a node strictly inside another, crossing shadow roots on the way up.
+       * @param {object} object - The possible descendant.
+       * @param {Node} ancestor - The possible ancestor.
+       * @returns {boolean} `true` if `ancestor` contains `object` and is not `object` itself.
+       */
+      isInside(object, ancestor) {
+          if (!(object instanceof Node) || object === ancestor)
+              return false;
+          let node = object;
+          while (node) {
+              node = node.parentNode ?? (node instanceof ShadowRoot ? node.host : null);
+              if (node === ancestor)
+                  return true;
+          }
+          return false;
+      }
+  }
+
   //TODO Create merged events maybe --> fire event x when "mousedown" | "touchstart" | "mousemove" etc.
-  //ToDO Create "interaction" event --> when element interacted with
   /**
    * @class GradumEventManager
    * @group Event Handling
@@ -17435,7 +18520,8 @@
    * richer events — {@link GradumEvent}, {@link GradumDragEvent}, {@link GradumKeyEvent}, and
    * {@link GradumWheelEvent} — so a click, a long press, and a drag arrive as distinct, named events
    * rather than something each component has to derive itself. It also owns the current tool per
-   * {@link ClickMode}, and can map screen coordinates into document space for every event it fires.
+   * {@link ClickMode}, and can map screen coordinates into document space for every event it fires. Every input
+   * event comes with an interact event, for listeners that care about any input at all.
    *
    * Most applications need only one, reached through {@link GradumEventManager.instance}.
    */
@@ -17639,6 +18725,17 @@
            * Defaults to `500`.
            */
           longPressDuration = (__runInitializers$1(this, _moveThreshold_extraInitializers), __runInitializers$1(this, _longPressDuration_initializers, void 0));
+          _contextManager = __runInitializers$1(this, _longPressDuration_extraInitializers);
+          /**
+           * @description The context manager holding the objects in focus for this event manager. Each event manager
+           * creates its own. Assign another one to replace it, or to share one between event managers.
+           */
+          get contextManager() {
+              return this._contextManager ??= new GradumContextManager();
+          }
+          set contextManager(value) {
+              this._contextManager = value;
+          }
           /**
            * @constructor
            * @description Create an event manager and register it in {@link GradumEventManager.allManagers}.
@@ -17646,7 +18743,6 @@
            */
           constructor() {
               super();
-              __runInitializers$1(this, _longPressDuration_extraInitializers);
               GradumEventManager.managers.push(this);
           }
           /**
@@ -17656,6 +18752,8 @@
            */
           initialize() {
               super.initialize();
+              //Creates the context manager, unless one was given.
+              this.contextManager;
               this.unlock();
               document.addEventListener("pointerdown", this.pointerOperator.pointerDown, { passive: false });
               document.addEventListener("pointermove", this.pointerOperator.pointerMove, { passive: false });
@@ -18076,6 +19174,7 @@
               this.touchEventsEnabled = false;
               this.dragEventsEnabled = false;
               this.clickEventsEnabled = false;
+              this.dispatchOperator.removeCustomDispatcher(GradumInteractEventName.interact);
               this.onToolChange.clear();
               return this;
           }
@@ -18342,14 +19441,18 @@
               if (this[initializedKey])
                   return;
               this[initializedKey] = true;
-              this.setupUIElements?.();
-              this.setupUILayout?.();
-              this.setupUIListeners?.();
-              attachListenersAndBehaviors(this);
-              this.setupFields?.();
-              this.setupChangedCallbacks?.();
-              gradum(this).initializeMvc();
-              initializeEffects(this);
+              //An element's own nodes and observers belong to it, not to whichever view or operator is setting
+              //itself up while creating this element.
+              runWithOwner(undefined, () => runWithDisposableOwner(undefined, () => {
+                  this.setupUIElements?.();
+                  this.setupUILayout?.();
+                  this.setupUIListeners?.();
+                  attachListenersAndBehaviors(this);
+                  this.setupFields?.();
+                  this.setupChangedCallbacks?.();
+                  gradum(this).initializeMvc();
+                  initializeEffects(this);
+              }));
           },
           configurable: true,
           enumerable: false,
@@ -18463,127 +19566,6 @@
           configurable: true,
       });
   }
-
-  const VOID       = -1;
-  const PRIMITIVE  = 0;
-  const ARRAY      = 1;
-  const OBJECT     = 2;
-  const DATE       = 3;
-  const REGEXP     = 4;
-  const MAP        = 5;
-  const SET        = 6;
-  const ERROR      = 7;
-  const BIGINT     = 8;
-  // export const SYMBOL = 9;
-
-  const env = typeof self === 'object' ? self : globalThis;
-
-  const guard = (name, init) => {
-    switch (name) {
-      case 'Function':
-      case 'SharedWorker':
-      case 'Worker':
-      case 'eval':
-      case 'setInterval':
-      case 'setTimeout':
-        throw new TypeError('unable to deserialize ' + name);
-    }
-    return new env[name](init);
-  };
-
-  const deserializer = ($, _) => {
-    const as = (out, index) => {
-      $.set(index, out);
-      return out;
-    };
-
-    const unpair = index => {
-      if ($.has(index))
-        return $.get(index);
-
-      const [type, value] = _[index];
-      switch (type) {
-        case PRIMITIVE:
-        case VOID:
-          return as(value, index);
-        case ARRAY: {
-          const arr = as([], index);
-          for (const index of value)
-            arr.push(unpair(index));
-          return arr;
-        }
-        case OBJECT: {
-          const object = as({}, index);
-          for (const [key, index] of value)
-            object[unpair(key)] = unpair(index);
-          return object;
-        }
-        case DATE:
-          return as(new Date(value), index);
-        case REGEXP: {
-          const {source, flags} = value;
-          return as(new RegExp(source, flags), index);
-        }
-        case MAP: {
-          const map = as(new Map, index);
-          for (const [key, index] of value)
-            map.set(unpair(key), unpair(index));
-          return map;
-        }
-        case SET: {
-          const set = as(new Set, index);
-          for (const index of value)
-            set.add(unpair(index));
-          return set;
-        }
-        case ERROR: {
-          const {name, message} = value;
-          return as(
-            typeof env[name] === 'function' ?
-              guard(name, message) :
-              new Error(message),
-            index
-          );
-        }
-        case BIGINT:
-          return as(BigInt(value), index);
-        case 'BigInt':
-          return as(Object(BigInt(value)), index);
-        case 'ArrayBuffer':
-          return as(new Uint8Array(value).buffer, value);
-        case 'DataView': {
-          const { buffer } = new Uint8Array(value);
-          return as(new DataView(buffer), value);
-        }
-      }
-      return as(guard(type, value), index);
-    };
-
-    return unpair;
-  };
-
-  /**
-   * @typedef {Array<string,any>} Record a type representation
-   */
-
-  /**
-   * Returns a deserialized value from a serialized array of Records.
-   * @param {Record[]} serialized a previously serialized value.
-   * @returns {any}
-   */
-  const deserialize = serialized => deserializer(new Map, serialized)(0);
-
-  /*! (c) Andrea Giammarchi - ISC */
-
-
-  const {parse: $parse} = JSON;
-
-  /**
-   * Revive a previously stringified structured clone.
-   * @param {string} str previously stringified data as string.
-   * @returns {any} whatever was previously stringified as clone.
-   */
-  const parse = str => deserialize($parse(str));
 
   /**
    * @class GradumElement
@@ -19055,14 +20037,17 @@
           if (!element || (element && !setOnlyBaseProperties)) {
               if (model) {
                   this.model = model;
-                  if (data && this.model) {
-                      this.model.setDataWithoutInitializing(data);
-                      //Only assign when an id was actually supplied. Assigning unconditionally writes
-                      //`undefined` into the model's id, which on a model whose `id` is a @modelSignal lands
-                      //in the data itself and wipes the id that came in with `data`.
-                      if (!isUndefined(dataId))
-                          this.model.id = dataId;
-                  }
+                  mvcUpdated = true;
+              }
+              //Into whichever model the element has, not only one passed alongside: an element using
+              //`@dataSignal` without a model gets a default one as it is constructed, and `data` belongs there.
+              if (data && this.model) {
+                  this.model.setDataWithoutInitializing(data);
+                  //Only assign when an id was actually supplied. Assigning unconditionally writes
+                  //`undefined` into the model's id, which on a model whose `id` is a @dataSignal lands
+                  //in the data itself and wipes the id that came in with `data`.
+                  if (!isUndefined(dataId))
+                      this.model.id = dataId;
                   mvcUpdated = true;
               }
               const mvc = gradum(props, true).extract(MvcFields);
@@ -19153,8 +20138,11 @@
           if (parent)
               gradum(element).addToParent(parent);
           if (initialize === undefined || initialize) {
-              if ("initialize" in this.element && typeof this.element.initialize === "function")
-                  this.element.initialize();
+              if ("initialize" in this.element && typeof this.element.initialize === "function") {
+                  //Adding a custom element to the document, just above, may already have initialized it.
+                  if (!this.element["initialized"])
+                      this.element.initialize();
+              }
               else if (mvcUpdated)
                   this.initializeMvc();
           }
@@ -20053,18 +21041,24 @@
        * @param {Event} event - The event to pass as parameter to the listeners.
        * @param {ListenerOptions} [options] - Options object that specifies characteristics about the event
        * listeners to fire.
+       * @param {Node} [originalTarget] - The object the action was first performed on, when repeating it on this
+       * element.
        * @param {GradumEventManager} [manager] - The associated event manager. Defaults to the first created
        * manager, or a new instantiated one if none already exist.
        * @returns {Propagation} Whether the caller should keep walking the event path, stop the current loop,
        * or stop both loops.
        */
-      GradumSelector.prototype.executeAction = function _executeAction(type, toolName, event, options, manager = GradumEventManager.instance) {
+      GradumSelector.prototype.executeAction = function _executeAction(type, toolName, event, options, originalTarget, manager = GradumEventManager.instance) {
           if (!type)
               return Propagation.propagate;
           if (!options)
               options = {};
           gradum(options).applyDefaults({ checkConstrainers: true, solveConstrainers: true });
           const activeTool = toolName ?? manager.getCurrentToolName();
+          //An interact event accompanies another input event. Checkers are told which, and solving is left to that
+          //event, which follows right after: solving for both would apply its effects twice.
+          const isInteraction = type === GradumInteractEventName.interact;
+          const inputType = isInteraction && event instanceof GradumEvent ? event.inputEventName : type;
           const checkedConstrainersFor = new Set();
           const checkedObjectsToolMap = new Map();
           const firedListeners = new Set();
@@ -20105,7 +21099,7 @@
                       const check = this.checkConstrainersForEvent({
                           event, manager,
                           toolName: tool,
-                          eventType: type,
+                          eventType: inputType,
                           eventTarget: target,
                           eventOptions: options,
                       });
@@ -20156,7 +21150,7 @@
                   return;
               if (propagation === Propagation.stopImmediatePropagation)
                   return;
-              propagation = gradum(target).applyTool(tool, type, event, manager);
+              propagation = gradum(target).applyTool(tool, type, event, originalTarget, manager);
           };
           const main = () => {
               //Which element carries the tool in play. A tool the user is holding was picked up on one
@@ -20205,7 +21199,7 @@
               runListeners(this, undefined);
           };
           main();
-          if (options.solveConstrainers)
+          if (options.solveConstrainers && !isInteraction)
               checkedConstrainersFor.forEach(entry => gradum(this).solveConstrainersForEvent({
                   event,
                   toolName: checkedObjectsToolMap.get(entry),
@@ -20760,6 +21754,9 @@
               options.activationEvent ??= DefaultEventName.click;
               options.clickMode ??= ClickMode.left;
               this.on(options.activationEvent, () => {
+                  //An embedded tool acts on its target directly, so using it doesn't make it the current tool.
+                  if (this.isEmbeddedTool(options.manager))
+                      return Propagation.propagate;
                   options.manager.setTool(this.element, options.clickMode);
                   return Propagation.stopPropagation;
               }, undefined, options.manager);
@@ -20877,12 +21874,13 @@
        * Apply tool
        *
        */
-      GradumSelector.prototype.applyTool = function _applyTool(toolName, type, event, manager = GradumEventManager.instance) {
+      GradumSelector.prototype.applyTool = function _applyTool(toolName, type, event, originalTarget = this.element, manager = GradumEventManager.instance) {
           let propagation = Propagation.propagate;
           const behaviors = utils$3.getToolBehaviors(toolName, type, manager);
           const options = {};
           options.embeddedTarget = utils$3.getEmbeddedToolTarget(this.element, manager);
           options.isEmbedded = !!options.embeddedTarget;
+          options.originalTarget = originalTarget;
           for (const behavior of behaviors) {
               propagation = utils$3.processPropagation(behavior.executeOn(event, this.element, options), propagation, Propagation.propagate);
               if (propagation === Propagation.stopImmediatePropagation)
@@ -21737,6 +22735,17 @@
           });
       }
       /**
+       * @function detach
+       * @override
+       * @description Let go of everything the constrainer set up on its element. It is deactivated, which fires
+       * `onDeactivate` if it was active, and its solvers, checkers and mutators no longer run. Adding the
+       * constrainer again sets it up anew.
+       */
+      detach() {
+          detachConstrainer(this);
+          super.detach();
+      }
+      /**
        * @function getObjectPasses
        * @description Retrieve how many times the given object has been processed for the current resolving session
        * of the constrainer.
@@ -21965,10 +22974,29 @@
           const data = this.getConstrainerData(element, constrainer);
           if (!data)
               return;
-          if (typeof activate === "boolean")
-              data.active = activate;
-          else
-              data.active = !data.active;
+          const active = typeof activate === "boolean" ? activate : !data.active;
+          if (data.active === active)
+              return;
+          data.active = active;
+          (active ? data.onActivate : data.onDeactivate).fire();
+      }
+      /**
+       * @description Remove a constrainer from the element for good, along with its solvers, checkers and
+       * mutators. A solving session in progress ends after the callback being executed.
+       */
+      deleteConstrainer(element, constrainer) {
+          const data = this.getConstrainerData(element, constrainer);
+          if (!data)
+              return;
+          this.activate(element, constrainer, false);
+          if (data.bridgedObjectList && data.bridgeHandler)
+              data.bridgedObjectList.onChanged.remove(data.bridgeHandler);
+          data.solvers.clear();
+          data.sortedSolvers = [];
+          data.checkers.clear();
+          data.mutators.clear();
+          data.queue = new GradumQueue();
+          this.data(element).constrainers.delete(constrainer);
       }
       getConstrainerData(element, constrainer) {
           return this.data(element)?.constrainers?.get(constrainer);
@@ -22043,6 +23071,8 @@
       }
       setField(element, constrainer, field, value) {
           const data = this.getConstrainerData(element, constrainer);
+          if (!data)
+              return;
           if (data.attachedInstance && data.attachedInstance instanceof GradumConstrainer)
               data.attachedInstance[field] = value;
           else
@@ -22129,61 +23159,20 @@
       return low;
   }
 
-  /**
-   * @function randomId
-   * @group Utilities
-   * @category Random
-   *
-   * @description Generate a random identifier from the platform's cryptographic random source. Prefer it over
-   * {@link randomString} whenever the value has to be unpredictable, such as an element or record ID.
-   * @param {number} [length=8] - How many characters the ID should be.
-   * @returns {string} A random alphanumeric ID of the requested length.
-   */
-  function randomId(length = 8) {
-      const array = new Uint8Array(length);
-      crypto.getRandomValues(array);
-      return Array.from(array)
-          .map(b => b.toString(36).padStart(2, "0"))
-          .join("")
-          .slice(0, length);
-  }
-  /**
-   * @function randomFromRange
-   * @group Utilities
-   * @category Random
-   *
-   * @description Pick a random number between two bounds. The bounds may be given in either order, and
-   * non-numeric input yields `0` rather than `NaN`.
-   * @param {number} n1 - One end of the range.
-   * @param {number} n2 - The other end of the range.
-   * @returns {number} A number in `[min, max)`, or `0` if either bound was not a number.
-   */
-  function randomFromRange(n1, n2) {
-      if (typeof n1 != "number" || typeof n2 != "number")
-          return 0;
-      const min = Math.min(n1, n2);
-      const max = Math.max(n1, n2);
-      return (Math.random() * (max - min)) + min;
-  }
-  /**
-   * @function randomString
-   * @group Utilities
-   * @category Random
-   *
-   * @description Generate a random alphanumeric string from `Math.random`. Suitable for filler and test data;
-   * use {@link randomId} instead when the value must be unguessable.
-   * @param {number} [length=12] - How many characters the string should be.
-   * @returns {string} A random string of the requested length.
-   */
-  function randomString(length = 12) {
-      const chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-      let result = "";
-      for (let i = 0; i < length; i++)
-          result += chars.charAt(Math.floor(Math.random() * chars.length));
-      return result;
-  }
-
   const utils$2 = new ConstrainerFunctionsUtils();
+  /**
+   * @internal
+   * @function detachConstrainer
+   * @description Remove the constrainer the given instance set up on its element, so that nothing it declared
+   * runs anymore. Does nothing if another instance has since taken over the name.
+   * @param {GradumConstrainer} instance - The constrainer being detached.
+   */
+  function detachConstrainer(instance) {
+      const host = gradum(instance).element;
+      if (utils$2.getConstrainerData(host, instance.constrainerName)?.attachedInstance !== instance)
+          return;
+      utils$2.deleteConstrainer(host, instance.constrainerName);
+  }
   /**
    * @internal
    * @function setupConstrainerFunctions
@@ -22193,7 +23182,8 @@
    */
   function setupConstrainerFunctions() {
       GradumSelector.prototype.makeConstrainer = function _makeConstrainer(constrainer, options) {
-          if (!utils$2.getConstrainerData(this, constrainer))
+          const isNew = !utils$2.getConstrainerData(this, constrainer);
+          if (isNew)
               utils$2.createConstrainer(this, constrainer);
           if (options?.onActivate)
               this.onConstrainerActivate(constrainer).add(options.onActivate);
@@ -22206,8 +23196,13 @@
               // The instance may shadow the data's objectList — rewire the onObjectListChange bridge.
               utils$2.ensureObjectListBridge(this, constrainer);
           }
-          if (options?.active || options?.active === undefined)
-              utils$2.activate(this, constrainer, true);
+          if (options?.active || options?.active === undefined) {
+              //A new constrainer starts out active, rather than being turned on: only the latter is announced.
+              if (isNew)
+                  utils$2.getConstrainerData(this, constrainer).active = true;
+              else
+                  utils$2.activate(this, constrainer, true);
+          }
           return this;
       };
       Object.defineProperty(GradumSelector.prototype, "constrainersNames", {
@@ -22248,7 +23243,7 @@
       };
       GradumSelector.prototype.activateOnlyConstrainer = function _activateOnlyConstrainers(constrainer = utils$2.getDefaultConstrainer(this)) {
           if (constrainer)
-              utils$2.getConstrainers(this).forEach(enf => utils$2.activate(this, constrainer, constrainer === enf));
+              utils$2.getConstrainers(this).forEach(enf => utils$2.activate(this, enf, constrainer === enf));
           return this;
       };
       GradumSelector.prototype.activateAllConstrainers = function _activateAllConstrainers() {
@@ -22289,7 +23284,7 @@
       };
       //QUEUE
       GradumSelector.prototype.getConstrainerQueue = function _getConstrainerQueue(constrainer = utils$2.getDefaultConstrainer(this)) {
-          return utils$2.getConstrainerData(this, constrainer).queue;
+          return utils$2.getConstrainerData(this, constrainer)?.queue;
       };
       GradumSelector.prototype.getDefaultConstrainerQueue = function _getDefaultConstrainerQueue(constrainer = utils$2.getDefaultConstrainer(this)) {
           const queue = utils$2.getField(this, constrainer, "defaultQueue");
@@ -22312,7 +23307,7 @@
       GradumSelector.prototype.getObjectPassesForConstrainer = function _getObjectPassesForConstrainer(object, constrainer = utils$2.getDefaultConstrainer(this)) {
           if (!object)
               return 0;
-          const map = utils$2.getConstrainerData(this, constrainer).passes;
+          const map = utils$2.getConstrainerData(this, constrainer)?.passes;
           if (!map || !(map instanceof WeakMap))
               return 0;
           return map.get(object) ?? 0;
@@ -22331,7 +23326,7 @@
       GradumSelector.prototype.setObjectDataForConstrainer = function _setObjectDataForConstrainer(object, data, constrainer = utils$2.getDefaultConstrainer(this)) {
           if (!data || typeof data !== "object")
               data = {};
-          utils$2.getConstrainerData(this.element, constrainer).customData.set(object, data);
+          utils$2.getConstrainerData(this.element, constrainer)?.customData.set(object, data);
           return this;
       };
       //CHECKER
@@ -22339,15 +23334,15 @@
           if (!properties || !properties.name || !properties.callback)
               return this;
           const constrainer = properties.constrainer || utils$2.getDefaultConstrainer(this);
-          utils$2.getConstrainerData(this, constrainer).checkers?.set(properties.name, properties.callback);
+          utils$2.getConstrainerData(this, constrainer)?.checkers?.set(properties.name, properties.callback);
           return this;
       };
       GradumSelector.prototype.removeChecker = function _removeChecker(name, constrainer = utils$2.getDefaultConstrainer(this)) {
-          utils$2.getConstrainerData(this, constrainer).checkers?.delete(name);
+          utils$2.getConstrainerData(this, constrainer)?.checkers?.delete(name);
           return this;
       };
       GradumSelector.prototype.clearCheckers = function _clearCheckers(constrainer = utils$2.getDefaultConstrainer(this)) {
-          utils$2.getConstrainerData(this, constrainer).checkers?.clear();
+          utils$2.getConstrainerData(this, constrainer)?.checkers?.clear();
           return this;
       };
       GradumSelector.prototype.checkConstrainer = function _checkConstrainer(properties) {
@@ -22357,7 +23352,7 @@
           if (!properties.constrainer)
               return true;
           const constrainer = properties.constrainer || utils$2.getDefaultConstrainer(this);
-          for (const checker of utils$2.getConstrainerData(this, constrainer).checkers.values()) {
+          for (const checker of utils$2.getConstrainerData(this, constrainer)?.checkers.values() ?? []) {
               if (!checker(properties))
                   return false;
           }
@@ -22386,15 +23381,15 @@
           if (!properties || !properties.name || !properties.callback)
               return this;
           const constrainer = properties.constrainer || utils$2.getDefaultConstrainer(this);
-          utils$2.getConstrainerData(this, constrainer).mutators?.set(properties.name, properties.callback);
+          utils$2.getConstrainerData(this, constrainer)?.mutators?.set(properties.name, properties.callback);
           return this;
       };
       GradumSelector.prototype.removeMutator = function _removeMutator(name, constrainer = utils$2.getDefaultConstrainer(this)) {
-          utils$2.getConstrainerData(this, constrainer).mutators?.delete(name);
+          utils$2.getConstrainerData(this, constrainer)?.mutators?.delete(name);
           return this;
       };
       GradumSelector.prototype.clearMutators = function _clearMutators(constrainer = utils$2.getDefaultConstrainer(this)) {
-          utils$2.getConstrainerData(this, constrainer).mutators?.clear();
+          utils$2.getConstrainerData(this, constrainer)?.mutators?.clear();
           return this;
       };
       GradumSelector.prototype.mutate = function _mutate(properties) {
@@ -22403,7 +23398,7 @@
           utils$2.setupConstrainerCallbackProperties(this, properties);
           if (!properties.constrainer)
               return this;
-          const mutation = utils$2.getConstrainerData(this, properties.constrainer).mutators?.get(properties.mutation);
+          const mutation = utils$2.getConstrainerData(this, properties.constrainer)?.mutators?.get(properties.mutation);
           if (mutation)
               return mutation(properties);
       };
@@ -25022,6 +26017,18 @@
           get element() {
               return this._element;
           }
+          /**
+           * @function initialize
+           * @description Load the icon, now that every property it was created with is set. Loading waits for this
+           * because `create()` sets the given properties before the class defaults — loading as soon as `icon` was
+           * set would fetch it from before a default `directory` arrived, then fetch it again.
+           */
+          initialize() {
+              const first = !this.initialized;
+              super.initialize();
+              if (first && !this.element)
+                  this.generateIcon();
+          }
           //Utilities
           /**
            * @function loadSvg
@@ -25059,9 +26066,13 @@
            * @function generateIcon
            * @protected
            * @description Load the icon for the current name and type, and swap it in as this element's content.
-           * Reuses the existing element when only the source changed.
+           * Reuses the existing element when only the source changed. Does nothing while the icon is still being
+           * built — see {@link GradumIcon.initialize} — unless it is already on the page, as one written in markup
+           * is before it is ever initialized.
            */
           generateIcon() {
+              if (!this.initialized && !this.isConnected)
+                  return;
               const path = this.path;
               const type = getFileExtension(path)?.substring(1);
               if (this.element instanceof HTMLImageElement
@@ -25103,10 +26114,10 @@
                   return;
               if (element.parentElement)
                   element = element.cloneNode(true);
+              this.element = element;
               gradum(this).addChild(element);
               this.updateColor();
               this.onLoaded?.(element);
-              this.element = element;
           }
           clear() {
               gradum(this.element).destroy();
@@ -25413,12 +26424,13 @@
           }
           /**
            * @function initialize
-           * @description Set the icon up and apply its default state.
+           * @description Set the icon up in its default state.
            */
           initialize() {
-              super.initialize();
+              //The state comes first, since it may rename the icon, which is loaded as it is initialized.
               if (this.defaultState)
                   this.switchReifect?.apply(this.defaultState, this);
+              super.initialize();
           }
           constructor() {
               super(...arguments);
@@ -25851,7 +26863,8 @@
            * @template {{prototype: GradumElement}} This - The class `create` was called on. The constraint
            * matches the base signature; the return type still narrows to this class.
            * @template {"input" | "textarea"} InputTag - Inferred from `properties.inputTag`.
-           * @template ValueType - Inferred from the properties' value type.
+           * @template ValueType - Inferred from the properties' value type. Left `unknown` otherwise, so that the
+           * class `create` was called on decides, such as `number` for a {@link GradumNumericalInput}.
            * @param {GradumInputProperties} [properties] - Properties to set on the new input.
            * @returns {GradumInput} The created input, typed as the class this was called on.
            */
@@ -26930,9 +27943,6 @@
   let GradumSelectElement = (() => {
       let _classSuper = GradumElement;
       let _instanceExtraInitializers = [];
-      let _values_decorators;
-      let _values_initializers = [];
-      let _values_extraInitializers = [];
       let _selectedEntries_decorators;
       let _selectedEntries_initializers = [];
       let _selectedEntries_extraInitializers = [];
@@ -26991,7 +28001,6 @@
       return class GradumSelectElement extends _classSuper {
           static {
               const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
-              _values_decorators = [expose("select")];
               _selectedEntries_decorators = [expose("select")];
               _selectedEntry_decorators = [expose("select", false)];
               _selectedIndex_decorators = [expose("select")];
@@ -27036,7 +28045,6 @@
               __esDecorate$1(this, null, _selectedSecondaryValue_decorators, { kind: "accessor", name: "selectedSecondaryValue", static: false, private: false, access: { has: obj => "selectedSecondaryValue" in obj, get: obj => obj.selectedSecondaryValue, set: (obj, value) => { obj.selectedSecondaryValue = value; } }, metadata: _metadata }, _selectedSecondaryValue_initializers, _selectedSecondaryValue_extraInitializers);
               __esDecorate$1(this, null, _stringSelectedValue_decorators, { kind: "accessor", name: "stringSelectedValue", static: false, private: false, access: { has: obj => "stringSelectedValue" in obj, get: obj => obj.stringSelectedValue, set: (obj, value) => { obj.stringSelectedValue = value; } }, metadata: _metadata }, _stringSelectedValue_initializers, _stringSelectedValue_extraInitializers);
               __esDecorate$1(this, null, _set_transitionReifect_decorators, { kind: "setter", name: "transitionReifect", static: false, private: false, access: { has: obj => "transitionReifect" in obj, set: (obj, value) => { obj.transitionReifect = value; } }, metadata: _metadata }, null, _instanceExtraInitializers);
-              __esDecorate$1(null, null, _values_decorators, { kind: "field", name: "values", static: false, private: false, access: { has: obj => "values" in obj, get: obj => obj.values, set: (obj, value) => { obj.values = value; } }, metadata: _metadata }, _values_initializers, _values_extraInitializers);
               __esDecorate$1(null, null, _entriesClasses_decorators, { kind: "field", name: "entriesClasses", static: false, private: false, access: { has: obj => "entriesClasses" in obj, get: obj => obj.entriesClasses, set: (obj, value) => { obj.entriesClasses = value; } }, metadata: _metadata }, _entriesClasses_initializers, _entriesClasses_extraInitializers);
               __esDecorate$1(null, null, _selectedEntriesClasses_decorators, { kind: "field", name: "selectedEntriesClasses", static: false, private: false, access: { has: obj => "selectedEntriesClasses" in obj, get: obj => obj.selectedEntriesClasses, set: (obj, value) => { obj.selectedEntriesClasses = value; } }, metadata: _metadata }, _selectedEntriesClasses_initializers, _selectedEntriesClasses_extraInitializers);
               if (_metadata) Object.defineProperty(this, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
@@ -27073,8 +28081,24 @@
           set entries(value) {
               this.select.entries = value;
           }
-          values = __runInitializers$1(this, _values_initializers, void 0);
-          #selectedEntries_accessor_storage = (__runInitializers$1(this, _values_extraInitializers), __runInitializers$1(this, _selectedEntries_initializers, void 0));
+          /**
+           * @description The values of the element's entries. Assigning a new list rebuilds the entries from it.
+           */
+          get values() {
+              return this.select.values;
+          }
+          set values(value) {
+              this.givenValues = value;
+              this.select.values = value;
+          }
+          /**
+           * @private
+           * @description The values last assigned to {@link values}, so the entries can be rebuilt from them when
+           * {@link createEntry} arrives after them. Entries can't always be asked for their values: an entry that
+           * isn't on the page yet may not report its text.
+           */
+          givenValues;
+          #selectedEntries_accessor_storage = __runInitializers$1(this, _selectedEntries_initializers, void 0);
           get selectedEntries() { return this.#selectedEntries_accessor_storage; }
           set selectedEntries(value) { this.#selectedEntries_accessor_storage = value; }
           #selectedEntry_accessor_storage = (__runInitializers$1(this, _selectedEntries_extraInitializers), __runInitializers$1(this, _selectedEntry_initializers, void 0));
@@ -27124,6 +28148,91 @@
           #stringSelectedValue_accessor_storage = (__runInitializers$1(this, _selectedSecondaryValue_extraInitializers), __runInitializers$1(this, _stringSelectedValue_initializers, void 0));
           get stringSelectedValue() { return this.#stringSelectedValue_accessor_storage; }
           set stringSelectedValue(value) { this.#stringSelectedValue_accessor_storage = value; }
+          //The select's callbacks and entry functions, forwarded so they can be given to the element (at creation or
+          //later) like any other select property. Without these, `create({onSelect})` stored the callback on the
+          //element and the select never saw it.
+          /**
+           * @description Fired when an entry's selected state changes, with the new state, the entry and its index.
+           * Assigning a function adds it as a listener.
+           */
+          get onSelect() {
+              return this.select.onSelect;
+          }
+          set onSelect(value) {
+              this.select.onSelect = value;
+          }
+          /**
+           * @description Fired when an entry's enabled state changes, with the new state, the entry and its index.
+           * Assigning a function adds it as a listener.
+           */
+          get onEnabled() {
+              return this.select.onEnabled;
+          }
+          set onEnabled(value) {
+              this.select.onEnabled = value;
+          }
+          /**
+           * @description Fired when an entry is added, with the entry and its index. Assigning a function adds it as
+           * a listener.
+           */
+          get onEntryAdded() {
+              return this.select.onEntryAdded;
+          }
+          set onEntryAdded(value) {
+              this.select.onEntryAdded = value;
+          }
+          /**
+           * @description Fired when an entry is removed, with the entry. Assigning a function adds it as a listener.
+           */
+          get onEntryRemoved() {
+              return this.select.onEntryRemoved;
+          }
+          set onEntryRemoved(value) {
+              this.select.onEntryRemoved = value;
+          }
+          /**
+           * @description Fired when an entry is clicked, with the entry and the event. Assigning a function adds it
+           * as a listener.
+           */
+          get onEntryClicked() {
+              return this.select.onEntryClicked;
+          }
+          set onEntryClicked(value) {
+              this.select.onEntryClicked = value;
+          }
+          /**
+           * @description Reads the value carried by an entry.
+           */
+          get getValue() {
+              return this.select.getValue;
+          }
+          set getValue(value) {
+              this.select.getValue = value;
+          }
+          /**
+           * @description Reads the secondary value carried by an entry.
+           */
+          get getSecondaryValue() {
+              return this.select.getSecondaryValue;
+          }
+          set getSecondaryValue(value) {
+              this.select.getSecondaryValue = value;
+          }
+          /**
+           * @description Builds an entry for a value in `values`. Entries already built from values (when `values`
+           * was given first) are rebuilt with it, keeping the selection.
+           */
+          get createEntry() {
+              return this.select.createEntry;
+          }
+          set createEntry(value) {
+              this.select.createEntry = value;
+              if (!value || !this.givenValues || this.select.entries.length === 0)
+                  return;
+              const selected = this.select.selectedIndices;
+              this.select.values = this.givenValues;
+              this.select.selectedEntries = selected.map(index => this.select.entries[index]).filter(entry => !!entry);
+          }
           /**
            * @function initialize
            * @description Set the element up and select its initial entry.
@@ -28153,7 +29262,7 @@
    * or as a free {@link Point} in percentages from `-100` to `100`. The two forms are interchangeable —
    * assign whichever is convenient and read back whichever you need.
    */
-  (() => {
+  let AnchorPoint = (() => {
       let _instanceExtraInitializers = [];
       let _set_value_decorators;
       return class AnchorPoint {
@@ -28295,8 +29404,8 @@
       };
   })();
 
-  var css_248z$8 = "gradum-dropdown{display:inline-block;position:relative}gradum-dropdown>.gradum-popup{background-color:#fff;border:.1em solid #5e5e5e;border-radius:.4em;display:flex;flex-direction:column;overflow:hidden}gradum-dropdown>.gradum-popup>gradum-select-entry{padding:.5em}gradum-dropdown>.gradum-popup>gradum-select-entry:not(:last-child){border-bottom:.1em solid #bdbdbd}gradum-dropdown>gradum-select-entry{padding:.5em .7em;width:100%}gradum-dropdown>gradum-select-entry:hover{background-color:#d7d7d7}gradum-dropdown>gradum-select-entry:not(:last-child){border-bottom:.1em solid #bdbdbd}";
-  styleInject$1(css_248z$8);
+  var css_248z$9 = "gradum-dropdown{display:inline-block;position:relative}gradum-dropdown>.gradum-popup{background-color:#fff;border:.1em solid #5e5e5e;border-radius:.4em;display:flex;flex-direction:column;overflow:hidden}gradum-dropdown>.gradum-popup>gradum-select-entry{padding:.5em}gradum-dropdown>.gradum-popup>gradum-select-entry:not(:last-child){border-bottom:.1em solid #bdbdbd}gradum-dropdown>gradum-select-entry{padding:.5em .7em;width:100%}gradum-dropdown>gradum-select-entry:hover{background-color:#d7d7d7}gradum-dropdown>gradum-select-entry:not(:last-child){border-bottom:.1em solid #bdbdbd}";
+  styleInject$1(css_248z$9);
 
   /**
    * @class GradumDropdown
@@ -28459,53 +29568,262 @@
   define(GradumDropdown);
 
   /**
+   * @class GradumMarkingMenu
    * @group Components
    * @category Menus
+   *
+   * @extends GradumSelectElement
+   * @template ValueType - The type of the value held by each entry.
+   * @template SecondaryValueType - The type of each entry's secondary value.
+   * @template {HTMLElement} EntryType - The type of the entry elements.
+   * @template {GradumView} ViewType - The element's view type, if initializing MVC.
+   * @template {object} DataType - The element's data type, if initializing MVC.
+   * @template {GradumModel<DataType>} ModelType - The element's model type, if initializing MVC.
+   * @description A radial menu. Its entries sit on a ring around the point it is shown at, and can be picked by
+   * the direction the pointer moved in from there. It starts hidden, with nothing selected.
    */
   let GradumMarkingMenu = (() => {
-      let _classSuper = GradumElement;
+      let _classSuper = GradumSelectElement;
+      let _instanceExtraInitializers = [];
+      let _position_decorators;
+      let _position_initializers = [];
+      let _position_extraInitializers = [];
+      let _set_anchor_decorators;
+      let _semiMajor_decorators;
+      let _semiMajor_initializers = [];
+      let _semiMajor_extraInitializers = [];
+      let _semiMinor_decorators;
+      let _semiMinor_initializers = [];
+      let _semiMinor_extraInitializers = [];
       let _startAngle_decorators;
       let _startAngle_initializers = [];
       let _startAngle_extraInitializers = [];
       let _endAngle_decorators;
       let _endAngle_initializers = [];
       let _endAngle_extraInitializers = [];
+      let _angleSkew_decorators;
+      let _angleSkew_initializers = [];
+      let _angleSkew_extraInitializers = [];
+      let _set_transition_decorators;
+      let _updatePosition_decorators;
+      let _layoutEntries_decorators;
       return class GradumMarkingMenu extends _classSuper {
           static {
               const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
-              _startAngle_decorators = [auto({
-                      initialValue: 0,
-                      preprocessValue: (value) => value - Math.PI / 2
+              _position_decorators = [signal];
+              _set_anchor_decorators = [signal, auto({
+                      initialValue: Anchor.Center,
+                      preprocessValue: (value) => value instanceof AnchorPoint ? value : new AnchorPoint(value ?? Anchor.Center)
                   })];
-              _endAngle_decorators = [auto({
-                      initialValue: Math.PI * 2,
-                      preprocessValue: (value) => value - Math.PI / 2
+              _semiMajor_decorators = [signal];
+              _semiMinor_decorators = [signal];
+              _startAngle_decorators = [signal];
+              _endAngle_decorators = [signal];
+              _angleSkew_decorators = [signal];
+              _set_transition_decorators = [signal, auto({
+                      initialValue: {},
+                      //Left in place, the previous transition would go on adding its styles to the new one's.
+                      callBefore: function () {
+                          if (this.entries.length)
+                              this.transition?.unapply(this.entries).detach(...this.entries);
+                      },
+                      preprocessValue: function (value) {
+                          return value instanceof StatefulReifect ? value : this.createTransition(value);
+                      }
                   })];
+              _updatePosition_decorators = [effect];
+              _layoutEntries_decorators = [effect];
+              __esDecorate$1(this, null, _set_anchor_decorators, { kind: "setter", name: "anchor", static: false, private: false, access: { has: obj => "anchor" in obj, set: (obj, value) => { obj.anchor = value; } }, metadata: _metadata }, null, _instanceExtraInitializers);
+              __esDecorate$1(this, null, _set_transition_decorators, { kind: "setter", name: "transition", static: false, private: false, access: { has: obj => "transition" in obj, set: (obj, value) => { obj.transition = value; } }, metadata: _metadata }, null, _instanceExtraInitializers);
+              __esDecorate$1(this, null, _updatePosition_decorators, { kind: "method", name: "updatePosition", static: false, private: false, access: { has: obj => "updatePosition" in obj, get: obj => obj.updatePosition }, metadata: _metadata }, null, _instanceExtraInitializers);
+              __esDecorate$1(this, null, _layoutEntries_decorators, { kind: "method", name: "layoutEntries", static: false, private: false, access: { has: obj => "layoutEntries" in obj, get: obj => obj.layoutEntries }, metadata: _metadata }, null, _instanceExtraInitializers);
+              __esDecorate$1(null, null, _position_decorators, { kind: "field", name: "position", static: false, private: false, access: { has: obj => "position" in obj, get: obj => obj.position, set: (obj, value) => { obj.position = value; } }, metadata: _metadata }, _position_initializers, _position_extraInitializers);
+              __esDecorate$1(null, null, _semiMajor_decorators, { kind: "field", name: "semiMajor", static: false, private: false, access: { has: obj => "semiMajor" in obj, get: obj => obj.semiMajor, set: (obj, value) => { obj.semiMajor = value; } }, metadata: _metadata }, _semiMajor_initializers, _semiMajor_extraInitializers);
+              __esDecorate$1(null, null, _semiMinor_decorators, { kind: "field", name: "semiMinor", static: false, private: false, access: { has: obj => "semiMinor" in obj, get: obj => obj.semiMinor, set: (obj, value) => { obj.semiMinor = value; } }, metadata: _metadata }, _semiMinor_initializers, _semiMinor_extraInitializers);
               __esDecorate$1(null, null, _startAngle_decorators, { kind: "field", name: "startAngle", static: false, private: false, access: { has: obj => "startAngle" in obj, get: obj => obj.startAngle, set: (obj, value) => { obj.startAngle = value; } }, metadata: _metadata }, _startAngle_initializers, _startAngle_extraInitializers);
               __esDecorate$1(null, null, _endAngle_decorators, { kind: "field", name: "endAngle", static: false, private: false, access: { has: obj => "endAngle" in obj, get: obj => obj.endAngle, set: (obj, value) => { obj.endAngle = value; } }, metadata: _metadata }, _endAngle_initializers, _endAngle_extraInitializers);
+              __esDecorate$1(null, null, _angleSkew_decorators, { kind: "field", name: "angleSkew", static: false, private: false, access: { has: obj => "angleSkew" in obj, get: obj => obj.angleSkew, set: (obj, value) => { obj.angleSkew = value; } }, metadata: _metadata }, _angleSkew_initializers, _angleSkew_extraInitializers);
               if (_metadata) Object.defineProperty(this, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
           }
-          transition;
-          currentOrigin;
+          /**
+           * @description Where the menu's {@link anchor} is, in viewport coordinates. Assigning it moves the menu.
+           */
+          position = (__runInitializers$1(this, _instanceExtraInitializers), __runInitializers$1(this, _position_initializers, new Point()));
+          /**
+           * @description The point of the ellipse's bounding box that sits at {@link position}. Defaults to
+           * `Anchor.Center`. With `Anchor.TopLeft`, for instance, the ellipse extends down and to the right from there.
+           * Accepts a named {@link Anchor}, or a {@link Point} in percentages from `-100` to `100`. *Note: entries sit
+           * on the outside of the ellipse, so they can extend past its bounding box.*
+           */
+          set anchor(value) { }
+          get anchor() { return; }
           /**
            * @description How far the pointer must travel, in pixels, before a drag counts as choosing an entry
            * rather than a stray movement.
            */
-          minDragDistance = 20;
+          minDragDistance = (__runInitializers$1(this, _position_extraInitializers), 20);
           /**
            * @description The radius of the ring the entries are arranged on, along its wider axis, in pixels.
            */
-          semiMajor = 50;
+          semiMajor = __runInitializers$1(this, _semiMajor_initializers, 50);
           /**
            * @description The radius of the ring the entries are arranged on, along its narrower axis, in pixels.
            * Set it differently from the wider radius to lay the entries out on an ellipse.
            */
-          semiMinor = 45;
-          startAngle = __runInitializers$1(this, _startAngle_initializers, void 0);
-          endAngle = (__runInitializers$1(this, _startAngle_extraInitializers), __runInitializers$1(this, _endAngle_initializers, void 0));
+          semiMinor = (__runInitializers$1(this, _semiMajor_extraInitializers), __runInitializers$1(this, _semiMinor_initializers, 45));
+          /**
+           * @description The angle of the first entry, in radians. 0 is the top, and angles grow clockwise.
+           */
+          startAngle = (__runInitializers$1(this, _semiMinor_extraInitializers), __runInitializers$1(this, _startAngle_initializers, 0));
+          /**
+           * @description The angle the entries end at, in radians. See {@link startAngle}.
+           */
+          endAngle = (__runInitializers$1(this, _startAngle_extraInitializers), __runInitializers$1(this, _endAngle_initializers, Math.PI * 2));
+          /**
+           * @description How much entries are pushed away from the diagonals, in radians, which leaves wide entries
+           * more room. Set it to 0 to space entries evenly.
+           */
+          angleSkew = (__runInitializers$1(this, _endAngle_extraInitializers), __runInitializers$1(this, _angleSkew_initializers, 0.2));
+          /**
+           * @description How long the menu stays visible once hidden, in seconds, which gives its entries time to leave.
+           * Make it at least as long as the `out` part of {@link transition}, delays included.
+           */
+          hideDelay = (__runInitializers$1(this, _angleSkew_extraInitializers), 0.15);
+          /**
+           * @description The transition that moves entries between the center and their place on the ring. Accepts a
+           * reifect, or properties to merge with the default one. *Note: giving `styles` replaces the default ones, which
+           * place the entries. Read them from the current transition's `styles` to build on them.*
+           */
+          set transition(value) { }
+          get transition() { return; }
           constructor() {
-              super(...arguments);
-              __runInitializers$1(this, _endAngle_extraInitializers);
+              super();
+              //Here rather than in `initialize`, since entries given at creation arrive before that.
+              this.forceSelection = false;
+          }
+          /**
+           * @readonly
+           * @description The center of the ellipse, in viewport coordinates. Follows from {@link position} and
+           * {@link anchor}.
+           */
+          get center() {
+              return this.position.sub(this.anchor.offsetIn({ x: this.semiMajor * 2, y: this.semiMinor * 2 }));
+          }
+          /**
+           * @description The angle the entries are spread over, in radians.
+           */
+          get totalAngle() {
+              let totalAngle = this.endAngle - this.startAngle;
+              while (totalAngle > Math.PI * 2)
+                  totalAngle -= Math.PI * 2;
+              return totalAngle;
+          }
+          initialize() {
+              gradum(this).setStyles({ position: "fixed", top: 0, left: 0 });
+              //Neither the shown state nor the list of entries is a signal, so the layout has to be told of changes.
+              const refresh = () => queueMicrotask(() => this.layoutEntries());
+              gradum(this).showTransition = new StatefulReifect({
+                  states: Shown,
+                  styles: (state) => ({
+                      visibility: state,
+                      transition: `visibility ${this.hideDelay}s`,
+                      //So that an entry can't be picked on its way out.
+                      pointerEvents: state === Shown.hidden ? "none" : ""
+                  })
+              });
+              gradum(this).showTransition.attach(this, refresh)
+                  .initialize(Shown.hidden, this, { applyStylesInstantly: true });
+              this.onEntryAdded.add(refresh);
+              this.onEntryRemoved.add(refresh);
+              this.onEnabled.add(refresh);
+              super.initialize();
+          }
+          /**
+           * @description Show or hide the menu.
+           * @param {boolean} [b] - Whether to show it. Toggles it when omitted.
+           * @param {Point} [position] - Where to put its {@link anchor}, in viewport coordinates. Stays in place when omitted.
+           * @returns {this} Itself, allowing for method chaining.
+           */
+          show(b = !gradum(this).isShown, position) {
+              if (position)
+                  this.position = position;
+              gradum(this).show(b);
+              return this;
+          }
+          /**
+           * @description The enabled entry lying in the direction of a point, seen from the {@link center} of the menu.
+           * @param {Point} position - The point, in viewport coordinates.
+           * @returns {EntryType | null} The entry, or `null` if the point is closer than
+           * {@link minDragDistance} to the menu's {@link position}.
+           */
+          getEntryInDirection(position) {
+              if (!position || Point.dist(position, this.position) < this.minDragDistance)
+                  return null;
+              const { x, y } = position.sub(this.center);
+              const angle = Math.atan2(y, x);
+              const entries = this.enabledEntries;
+              //The cosine of the angle between two directions is highest when they are the closest.
+              const closeness = entries.map((_, index) => Math.cos(this.computeAngle(index, entries.length) - angle));
+              return entries[closeness.indexOf(Math.max(...closeness))] ?? null;
+          }
+          /**
+           * @description Select the entry lying in the direction of a point, if any. See {@link getEntryInDirection}.
+           * @param {Point} position - The point, in viewport coordinates.
+           */
+          selectEntryInDirection(position) {
+              this.select.select(this.getEntryInDirection(position));
+          }
+          /**
+           * @protected
+           * @description Put the menu's anchor at its position, with its box around the center.
+           */
+          updatePosition() {
+              const { x, y } = this.center;
+              gradum(this).setStyle("transform", `translate3d(calc(${x}px - 50%), calc(${y}px - 50%), 0)`, true);
+          }
+          /**
+           * @protected
+           * @description Place the enabled entries on the ring if the menu is shown, and at its center otherwise.
+           */
+          layoutEntries() {
+              const state = gradum(this).isShown ? InOut.in : InOut.out;
+              const entries = this.enabledEntries;
+              if (entries.length)
+                  this.transition.apply(state, entries);
+          }
+          /**
+           * @protected
+           * @description The angle an entry sits at, in radians, where 0 points right and angles grow clockwise.
+           * @param {number} index - The entry's position among the enabled entries.
+           * @param {number} totalCount - How many entries are enabled.
+           * @returns {number} The angle.
+           */
+          computeAngle(index, totalCount) {
+              //A full circle has no last entry to put at its end: that is where the first one is.
+              const gaps = this.totalAngle < Math.PI * 2 ? Math.max(totalCount - 1, 1) : totalCount;
+              const angle = this.startAngle + this.totalAngle * index / gaps;
+              return angle + Math.sin(angle * 2) * this.angleSkew - Math.PI / 2;
+          }
+          createTransition(properties) {
+              return new StatefulReifect({
+                  states: InOut,
+                  styles: (state, index, totalCount) => {
+                      const isIn = state === InOut.in;
+                      const angle = this.computeAngle(index, totalCount);
+                      const [x, y] = isIn ? [Math.cos(angle), Math.sin(angle)] : [0, 0];
+                      return {
+                          position: "absolute",
+                          opacity: isIn ? 1 : 0,
+                          left: `calc(50% + ${this.semiMajor * x}px)`,
+                          top: `calc(50% + ${this.semiMinor * y}px)`,
+                          //Shifted by its own size, so that an entry touches the ring with the side facing the center.
+                          transform: `translate3d(${ -50 * (1 - x)}%, ${ -50 * (1 - y)}%, 0)`,
+                          transition: `0.1s ${isIn ? "ease-out" : "ease-in"}`,
+                          transitionProperty: "opacity, left, top, transform"
+                      };
+                  },
+                  ...properties
+              });
           }
       };
   })();
@@ -29261,6 +30579,12 @@
           /**
            * @inheritDoc
            */
+          isListAction(data) {
+              return data instanceof YArray || super.isListAction(data);
+          }
+          /**
+           * @inheritDoc
+           */
           addAction(model, data, value, key) {
               if (data instanceof YArray) {
                   let index = key;
@@ -29459,25 +30783,16 @@
                       this.detachNestedObservers(value[i]);
               }
           }
-          shiftIndices(basePath, fromIndex, offset) {
-              const depth = basePath.length;
-              Array.from(this.changeObservers).forEach(entry => {
-                  const observer = entry.observer;
-                  const pathsToShift = observer.paths.filter(path => path.length > depth &&
-                      basePath.every((k, i) => path[i] == k) &&
-                      Number(path[depth]) >= fromIndex);
-                  const itemsToShift = pathsToShift
-                      .map(path => [Number(path[depth]), path, observer.get(...path)]);
-                  itemsToShift.sort((a, b) => offset < 0 ? a[0] - b[0] : b[0] - a[0]);
-                  pathsToShift.forEach(path => observer.detach(...path));
-                  for (const [oldIndex, path, instance] of itemsToShift) {
-                      const newIndex = oldIndex + offset;
-                      if (typeof instance === "object" && "dataId" in instance)
-                          instance.dataId = String(newIndex);
-                      const newPath = [...basePath, newIndex, ...path.slice(depth + 1)];
-                      observer.set(instance, ...newPath);
-                  }
-              });
+          /**
+           * @protected
+           * @function hearsNestedChanges
+           * @override
+           * @description Whether this model observes the given Y.js container itself.
+           * @param {any} container - The container holding the changed entry.
+           * @returns {boolean} `true` if its changes already reach this model through Y.js.
+           */
+          hearsNestedChanges(container) {
+              return container instanceof AbstractType && this.observedYTypes.has(container);
           }
           getPathToTarget(target) {
               const search = (current, path) => {
@@ -29507,9 +30822,10 @@
    * @template {GradumModel} ModelType - The element's model type, if any.
    * @template {GradumEmitter} EmitterType - The element's emitter type, if any.
    * @description A named mode that changes what interacting with an element does. Its `@behavior` methods run
-   * during the capture phase of the event loop, before any interactor sees the event, so a tool can claim an
-   * interaction and stop it reaching the element underneath. Only the active tool for a given click mode
-   * receives events.
+   * during the bubble pass of the event loop, from the event's target upwards. On each element they come before
+   * the listeners that are not tied to a tool, so a tool can claim an interaction and stop it reaching those
+   * listeners and the element's ancestors. Only the active tool for a given click mode receives events, along
+   * with any tool embedded in the element.
    */
   class GradumTool extends GradumOperator {
       /**
@@ -29528,7 +30844,8 @@
       manager;
       /**
        * @readonly
-       * @description Custom activation event to listen to. Defaults to the default click event name.
+       * @description Custom activation event to listen to. Defaults to the default click event name. Ignored while the
+       * tool is embedded.
        */
       activationEvent = DefaultEventName.click;
       /**
@@ -29670,17 +30987,108 @@
        */
       setup() { }
       /**
+       * @description How many of the UI phases the element has run ahead of {@link initialize}: 0 (none),
+       * 1 (elements) or 2 (elements and layout). The element runs them across all its pieces first, then calls
+       * `initialize`, which skips what already ran and resets this, so calling `initialize` again re-runs every
+       * phase.
+       */
+      uiStage = 0;
+      /**
+       * @function initializeUIElements
+       * @description Run {@link setupUIElements}, once. Called by the element for every piece (the view and its
+       * operators) before any layout runs.
+       */
+      initializeUIElements() {
+          if (this.uiStage >= 1)
+              return;
+          this.uiStage = 1;
+          //The view's nodes are its own, not those of an operator that happens to be creating this element.
+          this.runOwned(() => this.setupUIElements());
+      }
+      /**
+       * @function initializeUILayout
+       * @description Run {@link setupUILayout} (after {@link setupUIElements} if it hasn't run), once. Called by
+       * the element for every piece after all their elements exist.
+       */
+      initializeUILayout() {
+          this.initializeUIElements();
+          if (this.uiStage >= 2)
+              return;
+          this.uiStage = 2;
+          this.runOwned(() => this.setupUILayout());
+      }
+      /**
        * @function initialize
-       * @description Initializes the view by setting up change callbacks, UI elements, layout, and event listeners.
+       * @description Initializes the view: runs whichever UI phases (elements, layout) haven't run yet, then sets
+       * up its event listeners and change callbacks.
        */
       initialize() {
-          this.setupUIElements();
-          this.setupUILayout();
-          this.setupUIListeners();
-          //Attached here rather than inside `setupUIListeners` so that a view overriding that method cannot
-          //drop its own declared listeners by forgetting to call `super`.
-          attachListenersAndBehaviors(this);
-          this.setupChangedCallbacks();
+          this.initializeUILayout();
+          //Only observers are recorded here, like on an operator: nodes count as the view's own when added during
+          //its UI phases, or through `own()`.
+          const setup = () => runWithDisposableOwner(this.ownedDisposables, () => {
+              this.setupUIListeners();
+              //Attached here rather than inside `setupUIListeners` so that a view overriding that method cannot
+              //drop its own declared listeners by forgetting to call `super`.
+              attachListenersAndBehaviors(this);
+              this.setupChangedCallbacks();
+          });
+          //Run against the emitter on the record, so whatever the view subscribes while setting itself up can be
+          //taken back when it is detached.
+          if (this.emitter)
+              this.emitter.attributeTo(this, setup);
+          else
+              setup();
+          this.uiStage = 0;
+      }
+      /**
+       * @readonly
+       * @description The nodes this view added to the DOM during its UI phases, removed by {@link detach}.
+       */
+      ownedNodes = new Set();
+      /**
+       * @readonly
+       * @description The observers this view created while setting itself up, destroyed by {@link detach}.
+       */
+      ownedDisposables = new Set();
+      /**
+       * @private
+       * @function runOwned
+       * @description Run part of the view's setup so that the nodes it adds and the observers it creates are
+       * recorded as the view's own.
+       */
+      runOwned(work) {
+          runWithOwner(this.ownedNodes, () => runWithDisposableOwner(this.ownedDisposables, work));
+      }
+      /**
+       * @function own
+       * @description Mark a node as belonging to this view, so {@link detach} removes it. Only needed for nodes added
+       * outside the UI phases: everything added through `gradum(...).addChild` while they run is recorded already.
+       * @template {Node} Type - The node's type.
+       * @param {Type} node - The node.
+       * @returns {Type} The same node, for chaining.
+       */
+      own(node) {
+          if (node)
+              this.ownedNodes.add(node);
+          return node;
+      }
+      /**
+       * @function detach
+       * @description Take the view off its element: stop its listeners, emitter subscriptions and effects, destroy
+       * the observers it created, and remove the nodes it added. Called when the element's view is replaced or
+       * its model is detached; calling {@link initialize} afterwards builds it again from scratch. Styles its
+       * effects set on the element itself stay until something else sets them.
+       */
+      detach() {
+          detachListenersAndBehaviors(this);
+          this.emitter?.removeFor(this);
+          disposeEffect(this);
+          this.ownedDisposables.forEach(disposable => disposable.destroy());
+          this.ownedDisposables.clear();
+          this.ownedNodes.forEach(node => node.parentNode?.removeChild(node));
+          this.ownedNodes.clear();
+          this.uiStage = 0;
       }
       /**
        * @function setupChangedCallbacks
@@ -29798,8 +31206,8 @@
     }
   }
 
-  var css_248z$7 = "demo-box{background:linear-gradient(180deg,var(--panel) 0,var(--panel-2) 100%);border:1px solid var(--edge);border-radius:var(--radius);box-shadow:var(--shadow);display:grid;gap:.75rem;padding:calc(var(--pad)*.9)}demo-box>:first-child{color:var(--text);font-weight:700;letter-spacing:.2px;margin:0;padding:.25rem 0 .1rem}demo-box>:last-child{align-items:flex-start;background:var(--card);border:1px solid var(--edge);border-radius:var(--radius-sm);box-shadow:inset 0 1px 0 hsla(0,0%,100%,.03);display:flex;flex-direction:row;flex-wrap:wrap;gap:var(--gap);padding:calc(var(--pad)*.9);position:relative;z-index:0}demo-box .case-entry{align-items:start;background:linear-gradient(180deg,hsla(0,0%,100%,.02),hsla(0,0%,100%,0));border:1px solid var(--border);border-radius:var(--radius-sm);display:grid;gap:.6rem;min-width:12rem;padding:.75rem;position:relative;transition:transform var(--trans),border-color var(--trans),box-shadow var(--trans);z-index:0}demo-box .case-entry>:nth-child(2){align-items:flex-start;display:flex;flex-direction:row;gap:.4rem;justify-content:flex-start;position:relative}demo-box .case-entry:hover{border-color:color-mix(in oklab,var(--border) 70%,var(--ring));box-shadow:0 10px 24px rgba(0,0,0,.25);transform:translateY(-2px)}demo-box>:last-child>:not(.gradum-popup):hover{transform:translateY(-1px);transition:transform var(--trans)}";
-  styleInject(css_248z$7);
+  var css_248z$8 = "demo-box{background:linear-gradient(180deg,var(--panel) 0,var(--panel-2) 100%);border:1px solid var(--edge);border-radius:var(--radius);box-shadow:var(--shadow);display:grid;gap:.75rem;padding:calc(var(--pad)*.9)}demo-box>:first-child{color:var(--text);font-weight:700;letter-spacing:.2px;margin:0;padding:.25rem 0 .1rem}demo-box>:last-child{align-items:flex-start;background:var(--card);border:1px solid var(--edge);border-radius:var(--radius-sm);box-shadow:inset 0 1px 0 hsla(0,0%,100%,.03);display:flex;flex-direction:row;flex-wrap:wrap;gap:var(--gap);padding:calc(var(--pad)*.9);position:relative;z-index:0}demo-box .case-entry{align-items:start;background:linear-gradient(180deg,hsla(0,0%,100%,.02),hsla(0,0%,100%,0));border:1px solid var(--border);border-radius:var(--radius-sm);display:grid;gap:.6rem;min-width:12rem;padding:.75rem;position:relative;transition:transform var(--trans),border-color var(--trans),box-shadow var(--trans);z-index:0}demo-box .case-entry>:nth-child(2){align-items:flex-start;display:flex;flex-direction:row;gap:.4rem;justify-content:flex-start;position:relative}demo-box .case-entry:hover{border-color:color-mix(in oklab,var(--border) 70%,var(--ring));box-shadow:0 10px 24px rgba(0,0,0,.25);transform:translateY(-2px)}demo-box>:last-child>:not(.gradum-popup):hover{transform:translateY(-1px);transition:transform var(--trans)}";
+  styleInject(css_248z$8);
 
   let DemoBox = (() => {
       let _classDecorators = [define("demo-box")];
@@ -29885,8 +31293,8 @@
       return DemoBox.create({ parent: document.body, label, content: content });
   }
 
-  var css_248z$6 = ".row{align-items:center;display:flex;gap:12px;margin:6px 0}.tag{font:12px/1.2 monospace;opacity:.7}.gradum-icon{align-items:center;display:block;height:16px;justify-content:center;width:16px}.gradum-icon>img,.gradum-icon>svg{aspect-ratio:1;fill:#fff;height:100%;width:100%}";
-  styleInject(css_248z$6);
+  var css_248z$7 = ".row{align-items:center;display:flex;gap:12px;margin:6px 0}.tag{font:12px/1.2 monospace;opacity:.7}.gradum-icon{align-items:center;display:block;height:16px;justify-content:center;width:16px}.gradum-icon>img,.gradum-icon>svg{aspect-ratio:1;fill:#fff;height:100%;width:100%}";
+  styleInject(css_248z$7);
 
   const onLoadedLog = (prefix) => (el) => console.log(`[${prefix}] loaded`, el);
   function iconTest1() {
@@ -29939,14 +31347,13 @@
       }));
   }
   function iconTest5() {
-      const badType = GradumIcon.create({ icon: "share", type: "tiff" });
       box("GradumIcon — errors")
           .addSubBox("missing svg (expect console error)", GradumIcon.create({ icon: "i-do-not-exist", type: "svg" }))
           .addContent(GradumButton.create({
           text: "Create bad type",
           onClick: () => {
               try {
-                  badType.type = "tiff";
+                  GradumIcon.create({ icon: "share", type: "tiff" });
               }
               catch (e) {
                   console.warn("[bad type] caught expected error:", e);
@@ -29996,8 +31403,8 @@
       iconTest8();
   }
 
-  var css_248z$5 = ".gradum-rich-element{--tre-bg:color-mix(in oklab,#fff 6%,transparent);--tre-border:color-mix(in oklab,#8aa4ff 25%,#e6ebf5);--tre-border-hover:color-mix(in oklab,#8aa4ff 45%,#d9e2f5);--tre-ring:#8fd3ff;align-items:center;border:1px solid var(--tre-border);border-radius:12px;display:inline-flex;flex-direction:row;gap:.55rem;padding:.55rem .7rem;transition:transform .2s cubic-bezier(.2,.8,.2,1),box-shadow .2s cubic-bezier(.2,.8,.2,1),border-color .2s cubic-bezier(.2,.8,.2,1),background .2s cubic-bezier(.2,.8,.2,1)}.gradum-rich-element:hover{border-color:var(--tre-border-hover);box-shadow:0 12px 26px rgba(16,19,26,.12),inset 0 1px 0 #fff;transform:translateY(-1px)}.gradum-rich-element:active{filter:saturate(1.03);transform:translateY(0)}.gradum-rich-element:focus-visible{box-shadow:0 0 0 3px color-mix(in oklab,var(--tre-ring) 60%,transparent),0 12px 26px rgba(16,19,26,.12),0 1px 0 #fff inset;outline:none}.pill{--pill-bg:color-mix(in oklab,#7dd3fc 24%,#fff);--pill-text:#0f141c;--pill-border:color-mix(in oklab,#7c8cf8 35%,#e6ebf5);align-items:center;background:linear-gradient(180deg,var(--pill-bg),#fff);border:1px solid var(--pill-border);border-radius:999px;box-shadow:0 4px 12px rgba(16,19,26,.06),inset 0 1px 0 hsla(0,0%,100%,.9);color:var(--pill-text);display:inline-flex;font:12px/1.6 ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;gap:.4rem;padding:.2rem .6rem;transition:transform .16s cubic-bezier(.2,.8,.2,1),box-shadow .16s cubic-bezier(.2,.8,.2,1);white-space:nowrap}.pill:hover{box-shadow:0 8px 16px rgba(16,19,26,.08),inset 0 1px 0 #fff;transform:translateY(-1px)}";
-  styleInject(css_248z$5);
+  var css_248z$6 = ".gradum-rich-element{--tre-bg:color-mix(in oklab,#fff 6%,transparent);--tre-border:color-mix(in oklab,#8aa4ff 25%,#e6ebf5);--tre-border-hover:color-mix(in oklab,#8aa4ff 45%,#d9e2f5);--tre-ring:#8fd3ff;align-items:center;border:1px solid var(--tre-border);border-radius:12px;display:inline-flex;flex-direction:row;gap:.55rem;padding:.55rem .7rem;transition:transform .2s cubic-bezier(.2,.8,.2,1),box-shadow .2s cubic-bezier(.2,.8,.2,1),border-color .2s cubic-bezier(.2,.8,.2,1),background .2s cubic-bezier(.2,.8,.2,1)}.gradum-rich-element:hover{border-color:var(--tre-border-hover);box-shadow:0 12px 26px rgba(16,19,26,.12),inset 0 1px 0 #fff;transform:translateY(-1px)}.gradum-rich-element:active{filter:saturate(1.03);transform:translateY(0)}.gradum-rich-element:focus-visible{box-shadow:0 0 0 3px color-mix(in oklab,var(--tre-ring) 60%,transparent),0 12px 26px rgba(16,19,26,.12),0 1px 0 #fff inset;outline:none}.pill{--pill-bg:color-mix(in oklab,#7dd3fc 24%,#fff);--pill-text:#0f141c;--pill-border:color-mix(in oklab,#7c8cf8 35%,#e6ebf5);align-items:center;background:linear-gradient(180deg,var(--pill-bg),#fff);border:1px solid var(--pill-border);border-radius:999px;box-shadow:0 4px 12px rgba(16,19,26,.06),inset 0 1px 0 hsla(0,0%,100%,.9);color:var(--pill-text);display:inline-flex;font:12px/1.6 ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;gap:.4rem;padding:.2rem .6rem;transition:transform .16s cubic-bezier(.2,.8,.2,1),box-shadow .16s cubic-bezier(.2,.8,.2,1);white-space:nowrap}.pill:hover{box-shadow:0 8px 16px rgba(16,19,26,.08),inset 0 1px 0 #fff;transform:translateY(-1px)}";
+  styleInject(css_248z$6);
 
   function richTest1() {
       // Basics: element as text, left/right icons, prefix/suffix strings
@@ -30221,8 +31628,8 @@
       richTest8();
   }
 
-  var css_248z$4 = ".gradum-input{color:var(--text);display:grid;gap:.5rem}.gradum-input>label{color:color-mix(in oklab,var(--text) 82%,#9ba7b6);font:600 12.5px/1.2 ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Inter,Arial,sans-serif;letter-spacing:.2px}.gradum-input>div{align-items:center;background:linear-gradient(180deg,#101624,#0c111a);border:1px solid color-mix(in oklab,var(--border) 70%,#2b3a55);border-radius:12px;box-shadow:0 8px 18px rgba(0,0,0,.35),inset 0 1px 0 hsla(0,0%,100%,.04);display:grid;padding:.55rem .7rem;transition:border-color .2s cubic-bezier(.2,.8,.2,1),box-shadow .2s cubic-bezier(.2,.8,.2,1),background .2s cubic-bezier(.2,.8,.2,1),transform .2s cubic-bezier(.2,.8,.2,1)}.gradum-input>div:hover{border-color:color-mix(in oklab,var(--ring) 36%,#2b3a55);box-shadow:0 12px 26px rgba(0,0,0,.42),inset 0 1px 0 hsla(0,0%,100%,.05);transform:translateY(-1px)}.gradum-input input,.gradum-input textarea{background:transparent;border:0;caret-color:var(--ring);color:var(--text);font:14.5px/1.5 ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Inter,Arial,sans-serif;outline:none;padding:0;width:100%}.gradum-input textarea{resize:none}.gradum-input input::-moz-placeholder,.gradum-input textarea::-moz-placeholder{color:color-mix(in oklab,var(--text) 45%,#7d8898);opacity:.7}.gradum-input input::placeholder,.gradum-input textarea::placeholder{color:color-mix(in oklab,var(--text) 45%,#7d8898);opacity:.7}.gradum-input:has(input:focus-visible),.gradum-input:has(textarea:focus-visible){outline:none}.gradum-input:has(input:focus-visible)>div,.gradum-input:has(textarea:focus-visible)>div{border-color:color-mix(in oklab,var(--ring) 60%,#2b3a55);box-shadow:0 0 0 3px color-mix(in oklab,var(--ring) 35%,transparent),0 12px 26px rgba(0,0,0,.42),inset 0 1px 0 hsla(0,0%,100%,.05)}.gradum-input:has(input[disabled]),.gradum-input:has(input[readonly]),.gradum-input:has(textarea[disabled]),.gradum-input:has(textarea[readonly]){opacity:.7}.gradum-input:has(input[disabled])>div,.gradum-input:has(textarea[disabled])>div{cursor:not-allowed;filter:grayscale(.1)}.gradum-input.is-invalid>div,.gradum-input[aria-invalid=true]>div{border-color:color-mix(in oklab,#fb7185 60%,#2b3a55);box-shadow:0 0 0 3px color-mix(in oklab,#fb7185 25%,transparent),0 10px 22px rgba(0,0,0,.4),inset 0 1px 0 hsla(0,0%,100%,.05)}.gradum-input.ti-compact>div{padding:.4rem .6rem}.gradum-input.ti-compact>label{font-size:11.5px}.gradum-input input[type=number]{-moz-appearance:textfield}.gradum-input input[type=number]::-webkit-inner-spin-button,.gradum-input input[type=number]::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}@media (prefers-reduced-motion:reduce){.gradum-input>div{transition:none!important}}.input-readout{background:hsla(0,0%,100%,.06);border-radius:4px;font-family:ui-monospace,monospace;font-size:.85rem;margin-top:.5rem;padding:.4rem .6rem}";
-  styleInject(css_248z$4);
+  var css_248z$5 = ".gradum-input{color:var(--text);display:grid;gap:.5rem}.gradum-input>label{color:color-mix(in oklab,var(--text) 82%,#9ba7b6);font:600 12.5px/1.2 ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Inter,Arial,sans-serif;letter-spacing:.2px}.gradum-input>div{align-items:center;background:linear-gradient(180deg,#101624,#0c111a);border:1px solid color-mix(in oklab,var(--border) 70%,#2b3a55);border-radius:12px;box-shadow:0 8px 18px rgba(0,0,0,.35),inset 0 1px 0 hsla(0,0%,100%,.04);display:grid;padding:.55rem .7rem;transition:border-color .2s cubic-bezier(.2,.8,.2,1),box-shadow .2s cubic-bezier(.2,.8,.2,1),background .2s cubic-bezier(.2,.8,.2,1),transform .2s cubic-bezier(.2,.8,.2,1)}.gradum-input>div:hover{border-color:color-mix(in oklab,var(--ring) 36%,#2b3a55);box-shadow:0 12px 26px rgba(0,0,0,.42),inset 0 1px 0 hsla(0,0%,100%,.05);transform:translateY(-1px)}.gradum-input input,.gradum-input textarea{background:transparent;border:0;caret-color:var(--ring);color:var(--text);font:14.5px/1.5 ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Inter,Arial,sans-serif;outline:none;padding:0;width:100%}.gradum-input textarea{resize:none}.gradum-input input::-moz-placeholder,.gradum-input textarea::-moz-placeholder{color:color-mix(in oklab,var(--text) 45%,#7d8898);opacity:.7}.gradum-input input::placeholder,.gradum-input textarea::placeholder{color:color-mix(in oklab,var(--text) 45%,#7d8898);opacity:.7}.gradum-input:has(input:focus-visible),.gradum-input:has(textarea:focus-visible){outline:none}.gradum-input:has(input:focus-visible)>div,.gradum-input:has(textarea:focus-visible)>div{border-color:color-mix(in oklab,var(--ring) 60%,#2b3a55);box-shadow:0 0 0 3px color-mix(in oklab,var(--ring) 35%,transparent),0 12px 26px rgba(0,0,0,.42),inset 0 1px 0 hsla(0,0%,100%,.05)}.gradum-input:has(input[disabled]),.gradum-input:has(input[readonly]),.gradum-input:has(textarea[disabled]),.gradum-input:has(textarea[readonly]){opacity:.7}.gradum-input:has(input[disabled])>div,.gradum-input:has(textarea[disabled])>div{cursor:not-allowed;filter:grayscale(.1)}.gradum-input.is-invalid>div,.gradum-input[aria-invalid=true]>div{border-color:color-mix(in oklab,#fb7185 60%,#2b3a55);box-shadow:0 0 0 3px color-mix(in oklab,#fb7185 25%,transparent),0 10px 22px rgba(0,0,0,.4),inset 0 1px 0 hsla(0,0%,100%,.05)}.gradum-input.ti-compact>div{padding:.4rem .6rem}.gradum-input.ti-compact>label{font-size:11.5px}.gradum-input input[type=number]{-moz-appearance:textfield}.gradum-input input[type=number]::-webkit-inner-spin-button,.gradum-input input[type=number]::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}@media (prefers-reduced-motion:reduce){.gradum-input>div{transition:none!important}}.input-readout{background:hsla(0,0%,100%,.06);border-radius:4px;font-family:ui-monospace,monospace;font-size:.85rem;margin-top:.5rem;padding:.4rem .6rem}";
+  styleInject(css_248z$5);
 
   const valueProbe = (label, el) => {
       const wrap = div({ class: "case-entry" });
@@ -30525,8 +31932,8 @@
       numTest3();
   }
 
-  var css_248z$3 = ".select-parent{display:flex;gap:.5rem;padding:.25rem}.select-parent>*{border:1px solid color-mix(in oklab,var(--border,#2a2a2a),#000 20%);border-radius:8px;cursor:pointer;padding:.4rem .7rem;transition:background .15s ease,transform .08s ease,border-color .2s ease;-webkit-user-select:none;-moz-user-select:none;user-select:none}.select-parent>.selected{background-color:color-mix(in oklab,var(--brand,#6aa9ff),#000 50%);border-color:color-mix(in oklab,var(--brand,#6aa9ff),#000 50%)}.tabs-bar{border-bottom:1px solid color-mix(in oklab,var(--border,#2a2a2a),#000 20%)}.tabs-panels{background:color-mix(in oklab,var(--bg,#131313),#000 10%);border:1px solid color-mix(in oklab,var(--border,#2a2a2a),#000 20%);border-radius:10px;padding:.75rem}.tabs-panels>.is-active{animation:panelIn .18s ease both}@keyframes panelIn{0%{opacity:0;translate:0 4px}to{opacity:1;translate:0 0}}";
-  styleInject(css_248z$3);
+  var css_248z$4 = ".select-parent{display:flex;gap:.5rem;padding:.25rem}.select-parent>*{border:1px solid color-mix(in oklab,var(--border,#2a2a2a),#000 20%);border-radius:8px;cursor:pointer;padding:.4rem .7rem;transition:background .15s ease,transform .08s ease,border-color .2s ease;-webkit-user-select:none;-moz-user-select:none;user-select:none}.select-parent>.selected{background-color:color-mix(in oklab,var(--brand,#6aa9ff),#000 50%);border-color:color-mix(in oklab,var(--brand,#6aa9ff),#000 50%)}.tabs-bar{border-bottom:1px solid color-mix(in oklab,var(--border,#2a2a2a),#000 20%)}.tabs-panels{background:color-mix(in oklab,var(--bg,#131313),#000 10%);border:1px solid color-mix(in oklab,var(--border,#2a2a2a),#000 20%);border-radius:10px;padding:.75rem}.tabs-panels>.is-active{animation:panelIn .18s ease both}@keyframes panelIn{0%{opacity:0;translate:0 4px}to{opacity:1;translate:0 0}}";
+  styleInject(css_248z$4);
 
   // Small helper to print the selection nicely
   const logSelection = (label, sel) => {
@@ -30779,8 +32186,8 @@
       selectTestTabs();
   }
 
-  var css_248z$2 = ".gradum-drawer{align-items:stretch;color:var(--text);display:inline-flex;font:14px/1.4 system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;gap:0;position:relative;-webkit-tap-highlight-color:transparent}.gradum-drawer>.gradum-drawer-thumb:first-child{align-items:center;background:var(--panel-2);border:1px solid var(--border);border-radius:var(--radius-sm);box-shadow:var(--shadow);color:var(--text);cursor:pointer;display:flex;height:32px;justify-content:center;min-height:32px;min-width:32px;transition:background-color var(--trans),border-color var(--trans),transform .12s ease;-webkit-user-select:none;-moz-user-select:none;user-select:none;width:32px}.gradum-drawer-thumb:hover{background:color-mix(in hsl,var(--panel-2),#fff 4%)}.gradum-drawer-thumb:active{transform:scale(.98)}.gradum-drawer-thumb:focus-visible{outline:2px solid var(--ring);outline-offset:2px}.gradum-drawer-thumb svg [fill]{fill:currentColor!important}.gradum-drawer-thumb svg [stroke]{stroke:currentColor!important}.gradum-drawer-thumb svg{background:transparent!important}.gradum-drawer-thumb>.gradum-icon{height:18px;width:18px}.gradum-drawer-panel-container{border-radius:var(--radius);overflow:hidden;position:relative}.gradum-drawer-panel{background-color:transparent;background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);box-shadow:var(--shadow);color:var(--text);min-height:84px;min-width:220px;padding:.85rem;position:relative}.gradum-drawer-panel:after{border-radius:inherit;box-shadow:inset 0 0 0 1px var(--edge);content:\"\";inset:0;pointer-events:none;position:absolute}.gradum-drawer.is-compact .gradum-drawer-thumb{border-radius:var(--radius-xs);height:28px;min-height:28px;min-width:28px;width:28px}.gradum-drawer.is-compact .gradum-drawer-panel{min-width:200px;padding:.7rem}.top-drawer .gradum-drawer-thumb{margin-bottom:6px}.bottom-drawer .gradum-drawer-thumb{margin-top:6px}.left-drawer .gradum-drawer-thumb{margin-right:6px}.right-drawer .gradum-drawer-thumb{margin-left:6px}\n\n/*!* nicer content defaults inside the panel (fixes white form controls) *!*/\n\n/*!* reduce motion *!*/.drawer-readout{color:var(--muted);font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre}";
-  styleInject(css_248z$2);
+  var css_248z$3 = ".gradum-drawer{align-items:stretch;color:var(--text);display:inline-flex;font:14px/1.4 system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;gap:0;position:relative;-webkit-tap-highlight-color:transparent}.gradum-drawer>.gradum-drawer-thumb:first-child{align-items:center;background:var(--panel-2);border:1px solid var(--border);border-radius:var(--radius-sm);box-shadow:var(--shadow);color:var(--text);cursor:pointer;display:flex;height:32px;justify-content:center;min-height:32px;min-width:32px;transition:background-color var(--trans),border-color var(--trans),transform .12s ease;-webkit-user-select:none;-moz-user-select:none;user-select:none;width:32px}.gradum-drawer-thumb:hover{background:color-mix(in hsl,var(--panel-2),#fff 4%)}.gradum-drawer-thumb:active{transform:scale(.98)}.gradum-drawer-thumb:focus-visible{outline:2px solid var(--ring);outline-offset:2px}.gradum-drawer-thumb svg [fill]{fill:currentColor!important}.gradum-drawer-thumb svg [stroke]{stroke:currentColor!important}.gradum-drawer-thumb svg{background:transparent!important}.gradum-drawer-thumb>.gradum-icon{height:18px;width:18px}.gradum-drawer-panel-container{border-radius:var(--radius);overflow:hidden;position:relative}.gradum-drawer-panel{background-color:transparent;background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);box-shadow:var(--shadow);color:var(--text);min-height:84px;min-width:220px;padding:.85rem;position:relative}.gradum-drawer-panel:after{border-radius:inherit;box-shadow:inset 0 0 0 1px var(--edge);content:\"\";inset:0;pointer-events:none;position:absolute}.gradum-drawer.is-compact .gradum-drawer-thumb{border-radius:var(--radius-xs);height:28px;min-height:28px;min-width:28px;width:28px}.gradum-drawer.is-compact .gradum-drawer-panel{min-width:200px;padding:.7rem}.top-drawer .gradum-drawer-thumb{margin-bottom:6px}.bottom-drawer .gradum-drawer-thumb{margin-top:6px}.left-drawer .gradum-drawer-thumb{margin-right:6px}.right-drawer .gradum-drawer-thumb{margin-left:6px}\n\n/*!* nicer content defaults inside the panel (fixes white form controls) *!*/\n\n/*!* reduce motion *!*/.drawer-readout{color:var(--muted);font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre}";
+  styleInject(css_248z$3);
 
   function drawerTest1_Basics() {
       const dLeft = drawer({
@@ -31012,8 +32419,8 @@
       drawerTest9_ClosedOnArrival();
   }
 
-  var css_248z$1 = ":root{--panel-2:#1a1f2b;--text:#e7ecf3;--edge:hsla(0,0%,100%,.06);--shadow:0 10px 30px rgba(0,0,0,.35),0 1px 0 hsla(0,0%,100%,.04) inset}.popup-test-trigger{align-items:center;display:inline-flex;gap:.5rem;justify-content:center;min-width:120px;padding:.25rem;position:relative}.gradum-popup{background:var(--panel-2);border:1px solid var(--edge);border-radius:12px;box-shadow:var(--shadow);color:var(--text);min-width:150px;padding:12px 14px}.popup-body{max-width:min(360px,80vw);overflow:auto}.popup-body.wide{max-width:86vw;width:min(520px,86vw)}.popup-readout{background:hsla(0,0%,100%,.06);border-radius:4px;font-family:ui-monospace,monospace;font-size:.85rem;margin-top:.5rem;padding:.4rem .6rem}";
-  styleInject(css_248z$1);
+  var css_248z$2 = ":root{--panel-2:#1a1f2b;--text:#e7ecf3;--edge:hsla(0,0%,100%,.06);--shadow:0 10px 30px rgba(0,0,0,.35),0 1px 0 hsla(0,0%,100%,.04) inset}.popup-test-trigger{align-items:center;display:inline-flex;gap:.5rem;justify-content:center;min-width:120px;padding:.25rem;position:relative}.gradum-popup{background:var(--panel-2);border:1px solid var(--edge);border-radius:12px;box-shadow:var(--shadow);color:var(--text);min-width:150px;padding:12px 14px}.popup-body{max-width:min(360px,80vw);overflow:auto}.popup-body.wide{max-width:86vw;width:min(520px,86vw)}.popup-readout{background:hsla(0,0%,100%,.06);border-radius:4px;font-family:ui-monospace,monospace;font-size:.85rem;margin-top:.5rem;padding:.4rem .6rem}";
+  styleInject(css_248z$2);
 
   function makeTrigger(label = "Trigger", popupProperties = {}) {
       const trg = GradumButton.create({ text: label });
@@ -31453,8 +32860,8 @@
       ddTestTabs();
   }
 
-  var css_248z = "gradum-select-wheel{display:block;height:var(2rem);position:relative}gradum-select-wheel>*{left:50%;position:absolute;top:50%;transform:translate(-50%,-50%);-webkit-user-select:none;-moz-user-select:none;user-select:none;white-space:nowrap}";
-  styleInject(css_248z);
+  var css_248z$1 = "gradum-select-wheel{display:block;height:var(2rem);position:relative}gradum-select-wheel>*{left:50%;position:absolute;top:50%;transform:translate(-50%,-50%);-webkit-user-select:none;-moz-user-select:none;user-select:none;white-space:nowrap}";
+  styleInject(css_248z$1);
 
   function selectWheelTest1() {
       const wheel = GradumSelectWheel.create({});
@@ -31594,6 +33001,131 @@
       selectWheelTest3();
       selectWheelTest4();
       selectWheelTest5();
+  }
+
+  var css_248z = "gradum-marking-menu{-webkit-user-select:none;-moz-user-select:none;user-select:none;z-index:10}gradum-marking-menu>*{background:var(--panel-2);border:1px solid var(--border);border-radius:999px;box-shadow:var(--shadow);color:var(--text);cursor:pointer;padding:4px 10px;white-space:nowrap}gradum-marking-menu>.targeted,gradum-marking-menu>:hover{background:color-mix(in oklab,var(--brand) 25%,var(--panel-2));border-color:var(--ring)}.marking-menu-pad{align-items:center;border:1px dashed var(--border);border-radius:var(--radius-sm);color:var(--muted);display:flex;height:240px;justify-content:center;position:relative;touch-action:none;-webkit-user-select:none;-moz-user-select:none;user-select:none;width:100%}.marking-menu-pad.with-center:after{background:var(--warn);border-radius:50%;content:\"\";height:8px;left:50%;position:absolute;top:50%;transform:translate(-50%,-50%);width:8px}";
+  styleInject(css_248z);
+
+  //On the body, as the menu is placed in viewport coordinates: inside a box that moves on hover, it would follow it.
+  function makeMenu(properties = {}) {
+      const menu = GradumMarkingMenu.create({
+          values: ["Copy", "Paste", "Cut", "Undo", "Redo", "Delete"],
+          parent: document.body,
+          ...properties
+      });
+      document.addEventListener("scroll", () => menu.show(false), { passive: true });
+      return menu;
+  }
+  //An area to open the menu from: drag towards an entry and release to pick it, or click to leave the menu open.
+  function makePad(menu) {
+      const pad = div({ classes: "marking-menu-pad", text: "Drag towards an entry, or click" });
+      const highlight = (target) => menu.entries.forEach(entry => gradum(entry).toggleClass("targeted", entry === target));
+      const open = (position) => {
+          menu.select.deselectAll();
+          menu.show(true, position);
+      };
+      gradum(pad).on(DefaultEventName.click, (e) => {
+          open(e.position);
+          return Propagation.stopPropagation;
+      }).on(DefaultEventName.dragStart, (e) => {
+          open(e.origins.first);
+          return Propagation.stopPropagation;
+      }).on(DefaultEventName.drag, (e) => {
+          highlight(menu.getEntryInDirection(e.position));
+          return Propagation.stopPropagation;
+      }).on(DefaultEventName.dragEnd, (e) => {
+          highlight();
+          menu.selectEntryInDirection(e.position);
+          menu.show(false);
+          return Propagation.stopPropagation;
+      });
+      menu.onSelect.add((selected, entry) => {
+          if (!selected)
+              return;
+          pad.textContent = `Picked: ${entry.textContent}`;
+          menu.show(false);
+      });
+      return pad;
+  }
+  //Opens the menu in the middle of its pad and leaves it there, to see what the other buttons change.
+  function toggleButton(menu, pad) {
+      return GradumButton.create({
+          text: "Toggle menu",
+          onClick: () => {
+              const { left, top, width, height } = pad.getBoundingClientRect();
+              menu.show(undefined, new Point(left + width / 2, top + height / 2));
+          }
+      });
+  }
+  function button(text, onClick) {
+      return GradumButton.create({ text, onClick });
+  }
+  function markingMenuTest1() {
+      box("GradumMarkingMenu — Basics").addContent(makePad(makeMenu()));
+  }
+  function markingMenuTest2() {
+      const menu = makeMenu({ angleSkew: 0 });
+      const pad = makePad(menu);
+      box("GradumMarkingMenu — Layout (updates while open)")
+          .addContent(pad, toggleButton(menu, pad))
+          .addContent(button("Circle", () => { menu.semiMajor = 60; menu.semiMinor = 60; }), button("Wide ellipse", () => { menu.semiMajor = 100; menu.semiMinor = 50; }), button("Right half", () => { menu.startAngle = 0; menu.endAngle = Math.PI; }), button("Full turn", () => { menu.startAngle = 0; menu.endAngle = Math.PI * 2; }), button("angleSkew = 0", () => menu.angleSkew = 0), button("angleSkew = 0.2", () => menu.angleSkew = 0.2));
+  }
+  function markingMenuTest3() {
+      const menu = makeMenu({ values: ["One", "Two", "Three"] });
+      const pad = makePad(menu);
+      box("GradumMarkingMenu — Adding, removing and disabling entries")
+          .addContent(pad, toggleButton(menu, pad))
+          .addContent(button("Add entry", () => menu.select.addEntry(menu.createEntry(`Entry ${menu.entries.length + 1}`))), button("Remove last", () => menu.select.removeEntry(menu.entries[menu.entries.length - 1])), button("Disable first", () => menu.select.enable(false, menu.entries[0])), button("Enable all", () => menu.select.enable(true)));
+  }
+  function markingMenuTest4() {
+      const menu = makeMenu();
+      const pad = makePad(menu);
+      gradum(pad).addClass("with-center"); //Marks where the toggle button opens the menu
+      box("GradumMarkingMenu — Anchor (the point of the ellipse that sits at the cursor)")
+          .addContent(pad, toggleButton(menu, pad))
+          .addContent(button("Center", () => menu.anchor = Anchor.Center), button("Top left", () => menu.anchor = Anchor.TopLeft), button("Bottom right", () => menu.anchor = Anchor.BottomRight), button("Top middle", () => menu.anchor = Anchor.TopMiddle));
+  }
+  function markingMenuTest5() {
+      const menu = makeMenu();
+      const pad = makePad(menu);
+      //The default styles place the entries on the ring, so the custom ones start from them.
+      const { in: shown, out: hidden } = menu.transition.styles;
+      const custom = {
+          styles: {
+              in: (index, total, entry) => ({
+                  ...shown(index, total, entry),
+                  scale: 1,
+                  rotate: "0deg",
+                  transition: "0.4s cubic-bezier(0.3, 1.8, 0.5, 1)",
+                  transitionDelay: `${index * 0.05}s`,
+                  transitionProperty: "opacity, left, top, transform, scale, rotate"
+              }),
+              out: (index, total, entry) => ({
+                  ...hidden(index, total, entry),
+                  scale: 0.2,
+                  rotate: "-90deg",
+                  transition: "0.25s ease-in",
+                  transitionDelay: `${(total - 1 - index) * 0.05}s`,
+                  transitionProperty: "opacity, left, top, transform, scale, rotate"
+              })
+          }
+      };
+      const setTransition = (transition, hideDelay) => {
+          menu.transition = transition;
+          menu.hideDelay = hideDelay;
+      };
+      //The last of the 6 entries is gone after 5 delays of 0.05s and its own 0.25s.
+      setTransition(custom, 0.5);
+      box("GradumMarkingMenu — Custom transition (entries pop in and out one by one)")
+          .addContent(pad, toggleButton(menu, pad))
+          .addContent(button("Custom", () => setTransition(custom, 0.5)), button("Default", () => setTransition({}, 0.15)));
+  }
+  function setupMarkingMenuTests() {
+      markingMenuTest1();
+      markingMenuTest2();
+      markingMenuTest3();
+      markingMenuTest4();
+      markingMenuTest5();
   }
 
   const palette = ["#4a90d9", "#6bc76f", "#e07b4a", "#9b59b6", "#e74c3c", "#1abc9c"];
@@ -31740,6 +33272,8 @@
   setupDropdownTests();
   h1({ text: "GradumSelectWheel", parent: document.body });
   setupSelectWheelTests();
+  h1({ text: "GradumMarkingMenu", parent: document.body });
+  setupMarkingMenuTests();
   h1({ text: "GradumContentSwitch", parent: document.body });
   setupContentSwitchTests();
 

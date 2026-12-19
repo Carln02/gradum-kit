@@ -7,6 +7,7 @@ import {setupDrawerTests} from "./cases/drawer/drawer";
 import {setupPopupTests} from "./cases/popup/popup";
 import {setupDropdownTests} from "./cases/dropdown/dropdown";
 import {setupSelectWheelTests} from "./cases/selectWheel/selectWheel";
+import {setupMarkingMenuTests} from "./cases/markingMenu/markingMenu";
 import {setupContentSwitchTests} from "./cases/contentSwitch/contentSwitch";
 
 gradum(GradumIcon.defaultProperties).applyDefaults({directory: "assets", defaultClasses: "icon"});
@@ -28,5 +29,7 @@ h1({text: "GradumDropdown", parent: document.body});
 setupDropdownTests();
 h1({text: "GradumSelectWheel", parent: document.body});
 setupSelectWheelTests();
+h1({text: "GradumMarkingMenu", parent: document.body});
+setupMarkingMenuTests();
 h1({text: "GradumContentSwitch", parent: document.body});
 setupContentSwitchTests();

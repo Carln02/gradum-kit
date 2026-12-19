@@ -1,0 +1,48 @@
+gradum-marking-menu {
+    z-index: 10;
+    user-select: none;
+}
+
+gradum-marking-menu > * {
+    padding: 4px 10px;
+    white-space: nowrap;
+    cursor: pointer;
+
+    color: var(--text);
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    box-shadow: var(--shadow);
+}
+
+gradum-marking-menu > *:hover, gradum-marking-menu > .targeted {
+    border-color: var(--ring);
+    background: color-mix(in oklab, var(--brand) 25%, var(--panel-2));
+}
+
+.marking-menu-pad {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 240px;
+
+    color: var(--muted);
+    border: 1px dashed var(--border);
+    border-radius: var(--radius-sm);
+    user-select: none;
+    touch-action: none;
+}
+
+.marking-menu-pad.with-center::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 8px;
+    height: 8px;
+    transform: translate(-50%, -50%);
+    border-radius: 50%;
+    background: var(--warn);
+}

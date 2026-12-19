@@ -40,6 +40,7 @@ type ElementData = {
  * @description The behaviors registered for one named tool on one event manager, and which of the elements
  * carrying that tool is currently being used through.
  * @property {ListenerSet<Node, ToolBehaviorCallback>} behaviors - The tool's behaviors.
+ * @property {string[]} [variationOf] - Names of the tools it is a variation of, whose ignore rules it follows.
  * @property {WeakRef<Node>} [engagedHost] - The element the tool is currently being used through. Held
  * weakly: being engaged never keeps an element alive.
  * @property {WeakRef<Node>} [engagedTarget] - What that element's tool was acting on, kept so it can be
@@ -47,6 +48,7 @@ type ElementData = {
  */
 type ToolData = {
     behaviors: ListenerSet<Node, ToolBehaviorCallback>,
+    variationOf?: string[],
     engagedHost?: WeakRef<Node>,
     engagedTarget?: WeakRef<Node>
 };
@@ -246,11 +248,18 @@ export class ToolFunctionsUtils {
         }
     }
 
+    public setVariationOf(toolName: string, originals: string[], manager: GradumEventManager): void {
+        this.getToolsData(manager, toolName).variationOf = originals;
+    }
+
     public isToolIgnored(element: Node, toolName: string, type: string, manager: GradumEventManager): boolean {
-        const ignoredTool = this.getElementData(element, manager).ignoredTools?.get(toolName);
-        if (!ignoredTool) return false;
-        if (ignoredTool === "all" || !type) return true;
-        return ignoredTool.has(type);
+        const ignoredTools = this.getElementData(element, manager).ignoredTools;
+        if (!ignoredTools.size) return false;
+        return [toolName, ...(this.getToolsData(manager, toolName).variationOf ?? [])].some(name => {
+            const ignoredTool = ignoredTools.get(name);
+            if (!ignoredTool) return false;
+            return ignoredTool === "all" || !type || ignoredTool.has(type);
+        });
     }
 
     public processPropagation(

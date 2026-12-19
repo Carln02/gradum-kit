@@ -41,14 +41,15 @@ class GradumInput<
      * @template {{prototype: GradumElement}} This - The class `create` was called on. The constraint
      * matches the base signature; the return type still narrows to this class.
      * @template {"input" | "textarea"} InputTag - Inferred from `properties.inputTag`.
-     * @template ValueType - Inferred from the properties' value type.
+     * @template ValueType - Inferred from the properties' value type. Left `unknown` otherwise, so that the
+     * class `create` was called on decides, such as `number` for a {@link GradumNumericalInput}.
      * @param {GradumInputProperties} [properties] - Properties to set on the new input.
      * @returns {GradumInput} The created input, typed as the class this was called on.
      */
     public static create<
         This extends {prototype: GradumElement},
         InputTag extends "input" | "textarea" = "input",
-        ValueType = string,
+        ValueType = unknown,
         ViewType extends GradumView = GradumView<any, any>,
         DataType extends object = object,
         ModelType extends GradumModel = GradumModel,

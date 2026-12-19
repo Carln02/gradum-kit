@@ -1,0 +1,54 @@
+demo-toolglass {
+    z-index: 10;
+    user-select: none;
+}
+
+.toolglass-slot {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    width: 56px;
+    height: 56px;
+
+    background-color: rgb(255 255 255 / 70%);
+    border: 1px solid var(--line);
+    border-radius: 50%;
+    box-shadow: 0 4px 12px rgb(0 0 0 / 8%);
+}
+
+.toolglass-slot:empty {
+    border-style: dashed;
+    border-color: var(--muted);
+}
+
+.toolglass-slot.targeted, .toolglass-slot:hover {
+    background-color: var(--hover);
+}
+
+.toolglass-slot.selected {
+    background-color: var(--active);
+}
+
+.toolglass-handle {
+    display: none;
+    position: absolute;
+    box-sizing: border-box;
+    width: 32px;
+    height: 32px;
+    transform: translate(-50%, -50%);
+
+    background-color: var(--surface);
+    border: 1px solid var(--muted);
+    border-radius: 50%;
+    box-shadow: 0 2px 6px rgb(0 0 0 / 12%);
+    cursor: grab;
+}
+
+.pinned > .toolglass-handle {
+    display: block;
+}
+
+.toolglass-handle:active {
+    cursor: grabbing;
+}

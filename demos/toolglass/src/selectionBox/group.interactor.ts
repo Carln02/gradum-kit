@@ -1,4 +1,4 @@
-import {GradumInteractor, GradumEvent, GradumEventName, gradum, listener, GradumContextManager} from "../../../../../build/gradum-kit.esm";
+import {GradumInteractor, GradumEvent, GradumEventName, gradum, listener, GradumContextManager} from "../../../../build/gradum-kit.esm";
 
 //Repeats what the user does to one selected object on the others.
 export class GroupInteractor extends GradumInteractor {

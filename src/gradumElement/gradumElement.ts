@@ -11,7 +11,7 @@ import {gradum} from "../gradumFunctions/gradumFunctions";
 import {getPrototypeChain} from "../utils/dataManipulation/prototype";
 import {isUndefined} from "../utils/dataManipulation/misc";
 import {kebabToCamelCase} from "../utils/conversions/string";
-import {parse} from "@ungap/structured-clone/json";
+import {parse} from "../utils/dataManipulation/string";
 import {addRegistryCategory} from "../decorators/define/define";
 
 /**
