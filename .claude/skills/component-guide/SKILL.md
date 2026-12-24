@@ -321,15 +321,16 @@ code. Other classes in the examples are application code. Imports are omitted fo
 HTMLElement
 └── GradumElement                     GradumModel
                                       └── GradumYModel
-GradumView
-└── GradumOperator
-    ├── GradumInteractor              GradumHandler
-    ├── GradumTool
-    └── GradumConstrainer             GradumEmitter
+GradumView                            GradumHandler
+GradumOperator
+├── GradumInteractor                  GradumEmitter
+├── GradumTool
+└── GradumConstrainer
 ```
 
-Because operators, interactors, tools and constrainers are all descended from `GradumView`, they
-share its lifecycle (§11) and can all own DOM.
+`GradumOperator` doesn't extend `GradumView`, but it has the same lifecycle: the same `setup*` phases,
+`initialize()`, `detach()`, effects and ownership (§11). So operators, interactors, tools and constrainers
+can all own DOM, as a view does. Code that must accept either kind of piece checks for both classes.
 
 Other element bases:
 
@@ -517,8 +518,6 @@ updated synchronously after an assignment**.
 - `untrack(() => ...)` reads without subscribing.
 - Never call one `@effect` method from another. The caller also subscribes to everything the callee
   reads. Move shared code to a plain method.
-- Starting another effect inside an effect, for example by creating a component, ends tracking for the
-  rest of that run. Read the signals first.
 - `@effect` is started on elements, views, operators, interactors, tools, constrainers and
   handlers. It is **not** started on models.
 - `effect(fn)` is the standalone form. It returns a function that disposes it.
@@ -586,6 +585,7 @@ Creating the model through its element is more common: `Note.create({data})`. St
 | `@dataSignal(...keys)` | the model's data | reactive and part of the data. Key defaults to the field name |
 | `@nestedModelSignal(...keys)` | a nested model | reads return a model for that sub-data. Assign data, or a model to share |
 | `@isolatedModelSignal(...keys)` | a nested model | the same, without writing into the parent's data |
+| `@toolSignal(toolName?)` | the tool | one value per tool name, whichever element uses the tool (§16.7) |
 
 - A `@dataSignal` initializer is a **default**, written only when the key is undefined.
 - Signals compare by assignment. Mutating an object in place (`list.push(x)`) notifies nobody. Assign a
@@ -764,6 +764,7 @@ Note.create({operators: [LockOperator, TagOperator]});       // merged with the 
 
 gradum(note).operators = TagOperator;                        // adds, doesn't replace
 gradum(note).addOperator(TagOperator);                       // the same, one at a time
+gradum(note).replaceOperator(OtherTagOperator);              // takes the place of whatever holds its key
 gradum(note).getOperator("tag");
 gradum(note).removeOperator("tag");                          // its UI and listeners go with it
 ```
@@ -772,10 +773,19 @@ gradum(note).removeOperator("tag");                          // its UI and liste
 `new TagOperator({element: note})`. `addInteractor`, `addTool`, `addConstrainer` and `addHandler` do too. A
 handler's constructor receives its model directly: `new NotesHandler(model)`.
 
+Pieces can go on any element, plain ones included: `gradum(div).addOperator(BadgeOperator)` works on a `div`
+made without `create()`. A Gradum element initializes its pieces with itself; a plain element has no such
+step, so a piece added to it initializes as it is added.
+
 **Keys.** A piece's key is its class name without the role suffix, and without the element's class name if
-that is its prefix: `LockOperator` → `lock`, and `NoteLockOperator` on `Note` → `lock`. Set
-`public keyName = "..."` to choose it. Two pieces of one role can't share a key on an element. The
-second is skipped with a warning.
+that is its prefix: `LockOperator` → `lock`, and `NoteLockOperator` on `Note` → `lock`. A piece named
+after its element alone keeps that name: `NoteConstrainer` on `Note` → `note`. Set
+`public keyName = "..."` to choose it. Two pieces of one role can't share a key on an element.
+
+`add*` tells you what it did. It returns `true` when the element has the piece afterwards: it was added, or
+one of its class was already at that key and is kept. It returns `false`, with a warning, when the key holds
+a piece of another class. So `add*` is safe to call whenever a piece is wanted, for instance on every
+selection. To swap pieces, `replace*` detaches whatever holds the key and puts the new piece there.
 
 ### 13.3 The emitter
 
@@ -893,8 +903,13 @@ Programmatic activation: `GradumEventManager.instance.setTool(carrier, ClickMode
 
 > **Behaviours are registered once per tool name.** The first instance runs them for every carrier. If
 > carriers have different settings, copy them onto the shared instance when one is engaged:
-> `onEngage(target, shared) { shared.axis = this.axis; }`. A variant that should exist beside the
-> original needs its own `toolName`.
+> `onEngage(target, shared) { shared.axis = this.axis; }`. A setting that is the same everywhere belongs
+> in a `@toolSignal` (§16.7). A variant that should exist beside the original needs its own `toolName`,
+> which `curry()` gives it (§16.8).
+
+`gradum(carrier).removeTool(toolOrKey)` takes a tool off its carrier: the element stops activating it,
+and if it was the current tool, there is none anymore. The tool's behaviours keep working for its other
+carriers. `gradum(el).unmakeTool(toolName?)` does the same for a tool made with `makeTool`.
 
 ### 16.3 Embedded tools
 
@@ -904,7 +919,18 @@ An embedded tool acts on a fixed target whenever its carrier is used, with no ac
 gradum(handle).embedTool(target);   // the handle must already carry a tool
 ```
 
-If another tool is active, it is offered the event first, with the handle as its target.
+Using the carrier never makes its tool the current one, so a handle needs no `customActivation`. If
+another tool is active, it is offered the event first, with the handle as its target.
+
+The embedded tool is applied as an active tool would be: to the target first, then to the target's
+parents in turn, until a behaviour returns `Propagation.stopPropagation`. So a handle can be given
+whatever was pressed, such as a label inside an object, and the object still gets its turn. If none
+handles the event, it continues from the carrier. An object that ignores the tool, or is inside one that
+does (§16.5), is skipped.
+
+The target can change at any time. To act on whatever is under the pointer, set it as each press
+begins, from a capturing listener on `interact`. `embedTool(undefined)` leaves the carrier with no
+target, and so acting on nothing.
 
 ### 16.4 Propagation
 
@@ -948,14 +974,65 @@ Assign another one there to replace or share it.
 | Member | Purpose |
 |---|---|
 | `set(obj)`, `add(obj)`, `remove(obj)`, `clear()` | change the context |
-| `has(obj)`, `objects`, `size`, `apply(fn)` | read it |
+| `has(obj)`, `objects`, `size`, `apply(fn)` | read it. `has`, `objects` and `size` are reactive |
+| `onChange` | fired with `(object, inContext)` for each object that enters or leaves |
 | `closest(type)`, `closestAll(type)` | ancestors of the context's objects |
 | `updateSelected` | whether to update `gradum(obj).selected` (default true) |
 | `removeDescendants` | whether removing an object also removes those inside it |
 | `removeOnDetach` | whether a node leaving the document also leaves the context (default true) |
 
-Pieces react through `gradum(el).onSelected`, or the `selected` class. A **model** can be added as
+Pieces react through `gradum(el).onSelected`, or the `selected` class. To follow the selection as a whole,
+subscribe to `onChange`, or read `objects` in an `@effect`. A **model** can be added as
 well. All its attached elements are then marked selected, which suits an object shown in several places.
+
+### 16.7 Values that belong to a tool
+
+`@toolSignal()` makes a member a signal whose value belongs to a tool, not to one instance of it. Every
+carrier of the tool, and anything else that declares it for that tool, reads and writes the same value,
+under the same event manager:
+
+```typescript
+export class BucketTool extends GradumTool {
+  public toolName = "bucket";
+  @toolSignal() public color: Color = Color.from("#3b82f6");
+
+  @effect protected updateBorder() {           // runs on every carrier
+    gradum(this).setStyle("borderColor", this.color.toString());
+  }
+}
+
+export class ColorPreview extends GradumElement {
+  @toolSignal("bucket") public color: Color;   // follows the bucket's color, and can change it
+}
+```
+
+- On a tool, it belongs to that tool. Elsewhere, to the tool named, or else to the first tool of the
+  element.
+- The first starting value is kept. Declare the member without one outside the tool, to leave it to the
+  tool.
+- `tool.toolSignals` gives their current values, by name.
+
+### 16.8 Variations of a tool
+
+`curry(properties)` makes a variation of a tool class, with some of its properties set in advance. The
+variation is a tool of its own: it has its own name, its own `@toolSignal` values, can sit beside the
+original in a toolbar, and can be curried again.
+
+```typescript
+const GreenPaintTool = BucketTool.curry({toolName: "greenPaint", color: Color.from("#2e9e4f")});
+GradumButton.create({text: "Green", tools: GreenPaintTool, parent: toolbar});
+
+// The tool as the user has set it up, kept as a variation
+const Kept = BucketTool.curry(bucket.toolSignals);
+```
+
+- Only the tool's own properties are accepted, with their types. Without a `toolName`, one is generated
+  from the original's.
+- A variation is ignored wherever the original is (§16.5), unless curried with `inheritIgnore: false`.
+- `tool.curryOf` is the name of the tool it was curried from, and `undefined` for one that wasn't.
+  `gradum(el).toolIsCurryOf(toolName?)` gives the same for a tool of an element, its first by default.
+- A setting the variation fixes is best left without a control: a green paint has no color to pick.
+  Let the tool read its own value, and show the control only when it is meant to change.
 
 ## 17. Constrainers
 
@@ -1040,11 +1117,17 @@ view, operator or other piece it targets the **element**, so `gradum(this)` work
 | Selection | `selected`, `onSelected`, `defaultSelectedClasses` |
 | Events | `on`, `onTool`, `removeListener`, `removeAllListeners`, `hasListener`, `executeAction`, `preventDefaults`, `bypassManagerOn`, `hitResolver` |
 | Element | `setProperties`, `setAttribute`, `removeAttribute`, `focus`, `blur`, `clone`, `destroy`, `feedforward` |
-| Pieces | `model`, `view`, `emitter`, `metadata`, `data`, `dataId`, `dataIndex`, and `add*` / `get*` / `remove*` per role |
-| Tools | `makeTool`, `isTool`, `applyTool`, `embedTool`, `getToolNames`, `ignoreTool`, `ignoreAllTools`, `isToolIgnored`, `addToolBehavior`, `onToolActivate`, `onToolEngage` |
+| Pieces | `model`, `view`, `emitter`, `metadata`, `data`, `dataId`, `dataIndex`, and `add*` / `replace*` / `get*` / `remove*` per role |
+| Tools | `makeTool`, `unmakeTool`, `isTool`, `applyTool`, `embedTool`, `getToolNames`, `toolIsCurryOf`, `ignoreTool`, `ignoreAllTools`, `isToolIgnored`, `addToolBehavior`, `onToolActivate`, `onToolEngage` |
 | Constrainers | `makeConstrainer`, `addSolver`, `addChecker`, `addMutator`, `solveConstrainer`, `checkConstrainer`, `mutate`, `activateConstrainer`, `getConstrainerObjectList` |
 | Transitions | `show(bool)`, `isShown`, `showTransition`, `applyReifect`, `toggleReifect` |
 | Objects | `apply`, `applyDefaults`, `extract`, `getDifference`, `getIntersection` |
+
+`closest` also takes the class of a piece, and returns the nearest element holding one:
+`gradum(card).closest(SubstrateConstrainer)`. `closestPiece` runs the same search and returns the piece itself.
+Both match by class, whatever key the piece is under, and climb out of painted objects through their hit
+parent. `GradumEvent` and the context manager have both too, and the context manager's `closestAll` takes a
+piece class as well.
 
 `childHandler` redirects children to an inner node, so `addChild` on a component can fill its content
 area. Use `show()` in preference to toggling `display`, so transitions apply.
@@ -1109,6 +1192,19 @@ Components: `GradumButton`, `GradumIcon`, `GradumIconSwitch`, `GradumIconToggle`
 `StatefulReifect` describe transitions between states.
 
 Plain elements have creation functions: `div({classes: "label"})`, `span`, `input`, and so on.
+Any other tag goes through `element({tag: "section"})`.
+
+**SVG elements need a namespace.** `element({tag: "svg"})` or `element({tag: "path"})` on its own
+creates an HTML element with that name, which the browser does not draw: no error, just nothing on
+screen. Pass the SVG namespace, for the `<svg>` root and for every shape inside it:
+
+```typescript
+const svg = element({tag: "svg", namespace: SvgNamespace, parent: this});
+element({tag: "line", namespace: SvgNamespace, parent: svg});
+```
+
+`namespace: "svg"` does the same. `blindElement({tag: "path"})` works the namespace out from the tag,
+for when the tag is only known at runtime.
 
 ---
 
@@ -1698,8 +1794,8 @@ export class HorizontalMoveTool extends MoveTool {
 }
 ```
 
-If the variation is only a value, use a field on the tool. Remember that carriers share one instance
-(§16.2).
+If the variation is only a value, curry the tool instead of subclassing it, as a green paint is a bucket
+with its color set (§16.8).
 
 **Another approach fits when** the interaction only makes sense on one component and has no notion of a
 current tool. A slider that follows the pointer is an interactor, or a listener.
@@ -1720,8 +1816,6 @@ current tool. A slider that follows the pointer is an interactor, or a listener.
 // tools/resize.tool.ts
 export class ResizeTool extends GradumTool {
   public toolName = "resize";
-
-  public customActivation() {}   // clicking the handle must not make "resize" the current tool
 
   @behavior() public drag(e: GradumDragEvent, target: any) {
     if (typeof target.resize === "function") target.resize(e.scaledDeltaPosition);
@@ -1757,8 +1851,8 @@ export class ResizeInteractor extends GradumInteractor<Node> {
 
 The handle is positioned in CSS, for instance `position: absolute; right: 0; bottom: 0`.
 
-**Reasoning.** Embedding the tool makes the handle work whatever tool is active, and `ResizeTool`
-remains usable from a toolbar if its default activation is kept. A locked object's handle is disabled as
+**Reasoning.** Embedding the tool makes the handle work whatever tool is active, without making resizing
+the current tool, and `ResizeTool` remains usable from a toolbar. A locked object's handle is disabled as
 well, because it is inside the object. Nothing here names `WorkspaceObject`: anything with a `size`
 or a `resize()` can have the handle.
 
@@ -1883,6 +1977,7 @@ starts to pay when someone needs to override or navigate it.
 | Concerns the component, for the moment | `@signal` on the element | being edited |
 | Concerns one representation | `@signal` on the view | an open section |
 | Concerns one feature | `@signal` on the operator | locked |
+| Concerns a tool, wherever it is used from | `@toolSignal` on the tool | the bucket's color |
 | Concerns the user's activity | the context or event manager | selection, current tool |
 | Concerns several components | a shared model, or their container | the objects |
 | Derived from other state | computed when needed | a bounding area |

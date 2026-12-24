@@ -295,6 +295,16 @@ declare module "../gradumSelector" {
         // -------------------------------------------------------------------------
 
         /**
+         * @internal
+         * @function findPiece
+         * @description The first piece attached to the element (its view, an operator, interactor, tool,
+         * constrainer, or a handler of its model) that is an instance of the given class.
+         * @param {new (...args: any[]) => Type} type - The class to match.
+         * @returns {Type} The piece, or `undefined` if the element holds none of that class.
+         */
+        findPiece<Type extends object>(type: new (...args: any[]) => Type): Type;
+
+        /**
          * @function getOperator
          * @category MVC
          * @description Retrieves the attached MVC operator with the given key.
@@ -306,11 +316,32 @@ declare module "../gradumSelector" {
         /**
          * @function addOperator
          * @category MVC
-         * @description Adds the given operator to the element's MVC structure.
+         * @description Add a operator to the element's MVC structure, under its `keyName` (or the key derived from its class). Safe to call
+         * whenever the operator is wanted: if one of its class is already there, that one is kept.
+         * - Free key: the operator is added, and initialized if the element already is. Returns `true`.
+         * - Key holding this operator, or another of its class: nothing changes. Returns `true`.
+         * - Key holding a operator of another class: nothing changes, and a warning is logged. Returns `false`; use
+         * {@link replaceOperator} to swap them.
          * @param {MvcInstanceOrConstructor<GradumOperator>} operator - The operator to add, or a class to create it from.
-         * @returns {this} Itself, allowing for method chaining.
+         * @returns {boolean} Whether the element now has this operator, or one of its class, at that key.
+         *
+         * @example
+         * ```ts
+         * gradum(element).addOperator(SelectionOperator);   // attach it if it isn't there yet
+         * ```
          */
-        addOperator(operator: MvcInstanceOrConstructor<GradumOperator>): this;
+        addOperator(operator: MvcInstanceOrConstructor<GradumOperator>): boolean;
+
+        /**
+         * @function replaceOperator
+         * @category MVC
+         * @description Put a operator on the element's MVC structure under its `keyName` (or the key derived from its class), detaching
+         * whatever operator held that key. Adds it if the key is free. A class is created anew even when an instance
+         * of it is already there.
+         * @param {MvcInstanceOrConstructor<GradumOperator>} operator - The operator to put in place, or a class to create it from.
+         * @returns {boolean} Whether the operator is now at that key.
+         */
+        replaceOperator(operator: MvcInstanceOrConstructor<GradumOperator>): boolean;
 
         /**
          * @function removeOperator
@@ -338,12 +369,34 @@ declare module "../gradumSelector" {
         /**
          * @function addHandler
          * @category MVC
-         * @description Adds the given handler to the element's model.
-         * If no model is set, this operation is a no-op.
+         * @description Add a handler to the element's model, under its `keyName` (or the key derived from its class). Safe to call
+         * whenever the handler is wanted: if one of its class is already there, that one is kept.
+         * - Free key: the handler is added, and initialized if the element already is. Returns `true`.
+         * - Key holding this handler, or another of its class: nothing changes. Returns `true`.
+         * - Key holding a handler of another class: nothing changes, and a warning is logged. Returns `false`; use
+         * {@link replaceHandler} to swap them.
+         * Without a model, nothing is added and it returns `false`.
          * @param {MvcInstanceOrConstructor<GradumHandler>} handler - The handler to add, or a class to create it from.
-         * @returns {this} Itself, allowing for method chaining.
+         * @returns {boolean} Whether the element now has this handler, or one of its class, at that key.
+         *
+         * @example
+         * ```ts
+         * gradum(element).addHandler(SelectionHandler);   // attach it if it isn't there yet
+         * ```
          */
-        addHandler(handler: MvcInstanceOrConstructor<GradumHandler>): this;
+        addHandler(handler: MvcInstanceOrConstructor<GradumHandler>): boolean;
+
+        /**
+         * @function replaceHandler
+         * @category MVC
+         * @description Put a handler on the element's model under its `keyName` (or the key derived from its class), detaching
+         * whatever handler held that key. Adds it if the key is free. A class is created anew even when an instance
+         * of it is already there.
+         * Without a model, nothing is added and it returns `false`.
+         * @param {MvcInstanceOrConstructor<GradumHandler>} handler - The handler to put in place, or a class to create it from.
+         * @returns {boolean} Whether the handler is now at that key.
+         */
+        replaceHandler(handler: MvcInstanceOrConstructor<GradumHandler>): boolean;
 
         /**
          * @function removeHandler
@@ -371,11 +424,32 @@ declare module "../gradumSelector" {
         /**
          * @function addInteractor
          * @category MVC
-         * @description Adds the given interactor to the element's MVC structure.
+         * @description Add a interactor to the element's MVC structure, under its `keyName` (or the key derived from its class). Safe to call
+         * whenever the interactor is wanted: if one of its class is already there, that one is kept.
+         * - Free key: the interactor is added, and initialized if the element already is. Returns `true`.
+         * - Key holding this interactor, or another of its class: nothing changes. Returns `true`.
+         * - Key holding a interactor of another class: nothing changes, and a warning is logged. Returns `false`; use
+         * {@link replaceInteractor} to swap them.
          * @param {MvcInstanceOrConstructor<GradumInteractor>} interactor - The interactor to add, or a class to create it from.
-         * @returns {this} Itself, allowing for method chaining.
+         * @returns {boolean} Whether the element now has this interactor, or one of its class, at that key.
+         *
+         * @example
+         * ```ts
+         * gradum(element).addInteractor(SelectionInteractor);   // attach it if it isn't there yet
+         * ```
          */
-        addInteractor(interactor: MvcInstanceOrConstructor<GradumInteractor>): this;
+        addInteractor(interactor: MvcInstanceOrConstructor<GradumInteractor>): boolean;
+
+        /**
+         * @function replaceInteractor
+         * @category MVC
+         * @description Put a interactor on the element's MVC structure under its `keyName` (or the key derived from its class), detaching
+         * whatever interactor held that key. Adds it if the key is free. A class is created anew even when an instance
+         * of it is already there.
+         * @param {MvcInstanceOrConstructor<GradumInteractor>} interactor - The interactor to put in place, or a class to create it from.
+         * @returns {boolean} Whether the interactor is now at that key.
+         */
+        replaceInteractor(interactor: MvcInstanceOrConstructor<GradumInteractor>): boolean;
 
         /**
          * @function removeInteractor
@@ -402,11 +476,32 @@ declare module "../gradumSelector" {
         /**
          * @function addTool
          * @category MVC
-         * @description Adds the given tool to the element's MVC structure.
+         * @description Add a tool to the element's MVC structure, under its `keyName` (or the key derived from its class). Safe to call
+         * whenever the tool is wanted: if one of its class is already there, that one is kept.
+         * - Free key: the tool is added, and initialized if the element already is. Returns `true`.
+         * - Key holding this tool, or another of its class: nothing changes. Returns `true`.
+         * - Key holding a tool of another class: nothing changes, and a warning is logged. Returns `false`; use
+         * {@link replaceTool} to swap them.
          * @param {MvcInstanceOrConstructor<GradumTool>} tool - The tool to add, or a class to create it from.
-         * @returns {this} Itself, allowing for method chaining.
+         * @returns {boolean} Whether the element now has this tool, or one of its class, at that key.
+         *
+         * @example
+         * ```ts
+         * gradum(element).addTool(SelectionTool);   // attach it if it isn't there yet
+         * ```
          */
-        addTool(tool: MvcInstanceOrConstructor<GradumTool>): this;
+        addTool(tool: MvcInstanceOrConstructor<GradumTool>): boolean;
+
+        /**
+         * @function replaceTool
+         * @category MVC
+         * @description Put a tool on the element's MVC structure under its `keyName` (or the key derived from its class), detaching
+         * whatever tool held that key. Adds it if the key is free. A class is created anew even when an instance
+         * of it is already there.
+         * @param {MvcInstanceOrConstructor<GradumTool>} tool - The tool to put in place, or a class to create it from.
+         * @returns {boolean} Whether the tool is now at that key.
+         */
+        replaceTool(tool: MvcInstanceOrConstructor<GradumTool>): boolean;
 
         /**
          * @function removeTool
@@ -434,11 +529,32 @@ declare module "../gradumSelector" {
         /**
          * @function addConstrainer
          * @category MVC
-         * @description Adds the given constrainer to the element's MVC structure.
+         * @description Add a constrainer to the element's MVC structure, under its `keyName` (or the key derived from its class). Safe to call
+         * whenever the constrainer is wanted: if one of its class is already there, that one is kept.
+         * - Free key: the constrainer is added, and initialized if the element already is. Returns `true`.
+         * - Key holding this constrainer, or another of its class: nothing changes. Returns `true`.
+         * - Key holding a constrainer of another class: nothing changes, and a warning is logged. Returns `false`; use
+         * {@link replaceConstrainer} to swap them.
          * @param {MvcInstanceOrConstructor<GradumConstrainer>} constrainer - The constrainer to add, or a class to create it from.
-         * @returns {this} Itself, allowing for method chaining.
+         * @returns {boolean} Whether the element now has this constrainer, or one of its class, at that key.
+         *
+         * @example
+         * ```ts
+         * gradum(element).addConstrainer(SelectionConstrainer);   // attach it if it isn't there yet
+         * ```
          */
-        addConstrainer(constrainer: MvcInstanceOrConstructor<GradumConstrainer>): this;
+        addConstrainer(constrainer: MvcInstanceOrConstructor<GradumConstrainer>): boolean;
+
+        /**
+         * @function replaceConstrainer
+         * @category MVC
+         * @description Put a constrainer on the element's MVC structure under its `keyName` (or the key derived from its class), detaching
+         * whatever constrainer held that key. Adds it if the key is free. A class is created anew even when an instance
+         * of it is already there.
+         * @param {MvcInstanceOrConstructor<GradumConstrainer>} constrainer - The constrainer to put in place, or a class to create it from.
+         * @returns {boolean} Whether the constrainer is now at that key.
+         */
+        replaceConstrainer(constrainer: MvcInstanceOrConstructor<GradumConstrainer>): boolean;
 
         /**
          * @function removeConstrainer

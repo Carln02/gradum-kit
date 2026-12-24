@@ -231,29 +231,6 @@ export class MvcFunctionsUtils {
         map.delete(key);
     }
 
-    /**
-     * @function keyIsTaken
-     * @description Whether the key an MVC piece derived is already spoken for, and say so out loud when it is
-     * spoken for by something else. Two classes whose essence names come out the same — a hazard of deriving
-     * keys from class names — would otherwise have the second one quietly discarded, leaving nothing to
-     * explain why its listeners never fire.
-     * @param {Map<string, any>} map - The map the piece would be registered in.
-     * @param {string} key - The key it derived or was given.
-     * @param {object} instance - The piece being registered.
-     * @param {string} kind - What kind of piece it is, for the warning.
-     * @returns {boolean} Whether registration should be skipped.
-     */
-    public keyIsTaken(map: Map<string, any>, key: string, instance: object, kind: string): boolean {
-        if (!map) return false;
-        const existing = map.get(key);
-        if (existing === undefined) return false;
-        //Re-adding the same piece is the idempotent case this check exists for, and stays quiet.
-        if (existing !== instance) console.warn(
-            `Gradum: ${instance?.constructor?.name} was not added — the ${kind} key "${key}" on this element `
-            + `already belongs to ${existing?.constructor?.name}. Give one of them a distinct keyName.`);
-        return true;
-    }
-
     public generateInstance<Type>(data: MvcManyInstancesOrConstructors<Type>, element?: object): Type {
         if (!data) return undefined;
         // If element is a raw DOM node backing a GradumProxiedElement, pass the wrapper instead so
@@ -278,29 +255,35 @@ export class MvcFunctionsUtils {
     /**
      * @protected
      * @function extractClassEssenceName
-     * @description Utility that derives a shorter "essence" key name for an MVC piece from its constructor name.
-     * It strips the element/class name prefix (if any) and the type suffix (e.g., "Operator", "Tool") to
-     * produce a key that reads well in camelCase (e.g., `MyElementSnapOperator` -> `snap`).
-     * @param {object} element - The element the piece is attached to, whose name is stripped from the prefix.
-     * @param {new (...args: any[]) => any} constructor - The constructor to derive the name from.
-     * @param {string} type - The type suffix to strip (e.g., "Operator", "Handler", "Tool", "Constrainer").
-     * @returns {string} A lower-cased, camel-style key name derived from the constructor.
+     * @description Derive the key of an MVC piece from its class name: the name without its role suffix
+     * ("Operator", "Tool"...), and without the name of the element's class (or of one of its ancestors) when it
+     * starts with it — `MyElementSnapOperator` on `MyElement` gives `snap`. When nothing would be left between the
+     * two, as with `StickyLineConstrainer` on `StickyLine`, the element's name is kept: `stickyLine`. Warns if the
+     * class has no name to derive a key from.
+     * @param {object} element - The element the piece is attached to.
+     * @param {new (...args: any[]) => any} constructor - The class of the piece.
+     * @param {string} type - The role suffix to strip (e.g., "Operator", "Handler", "Tool", "Constrainer").
+     * @returns {string} The key, in camelCase.
      */
     public extractClassEssenceName(element: object, constructor: new (...args: any[]) => any, type: string): string {
-        let className = constructor.name;
+        const camel = (name: string) => name.charAt(0).toLowerCase() + name.slice(1);
+        const stripSuffix = (name: string) => name.endsWith(type) ? name.slice(0, -type.length) : name;
+        //A leading underscore is added by some compilers to decorated classes, and is no part of the name.
+        const className = constructor.name.replace(/^_+/, "");
         const target = element[proxyWrapperSymbol] ?? element;
-        let prototype = Object.getPrototypeOf(target);
 
-        while (prototype && prototype.constructor !== Object) {
+        for (let prototype = Object.getPrototypeOf(target); prototype && prototype.constructor !== Object;
+             prototype = Object.getPrototypeOf(prototype)) {
             const name = prototype.constructor.name.replaceAll("_", "");
-            if (className.startsWith(name)) {
-                className = className.slice(name.length);
-                break;
-            }
-            prototype = Object.getPrototypeOf(prototype);
+            if (!name || !className.startsWith(name)) continue;
+            //Only a prefix that leaves something behind names the piece; otherwise an ancestor's might.
+            const essence = stripSuffix(className.slice(name.length));
+            if (essence) return camel(essence);
         }
 
-        if (className.endsWith(type)) className = className.slice(0, -(type.length));
-        return className.charAt(0).toLowerCase() + className.slice(1);
+        const key = camel(stripSuffix(className));
+        if (!key) console.warn(`Gradum: a ${type.toLowerCase()} on ${target?.constructor?.name} has no class name `
+            + `to derive its key from. Give it a keyName.`);
+        return key;
     }
 }

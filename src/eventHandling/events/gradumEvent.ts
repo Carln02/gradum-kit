@@ -6,6 +6,9 @@ import {Point} from "../../gradumComponents/datatypes/point/point";
 import {GradumMap} from "../../gradumComponents/datatypes/map/map";
 import {GradumEventNameEntry} from "../../types/eventNaming.types";
 import {gradum} from "../../gradumFunctions/gradumFunctions";
+import type {GradumView} from "../../mvc/view/view";
+import type {GradumHandler} from "../../mvc/handler/handler";
+import type {GradumOperator} from "../../mvc/operator/operator";
 
 /**
  * @class GradumEvent
@@ -163,20 +166,34 @@ class GradumEvent extends Event {
      * @returns {Element | null} The nearest matching element, or `null` if there is none.
      */
     public closest(type: string, strict?: Element | boolean, from?: ClosestOrigin): Element | null;
+
+    /**
+     * @function closest
+     * @description Find the nearest element holding a piece of the given class — view, operator, interactor, tool,
+     * constrainer, or handler — starting from the event target or the event position and walking up, through hit
+     * parents too. For the piece itself, use {@link closestPiece}.
+     * @param {new (...args: any[]) => GradumView | GradumOperator | GradumHandler} type - The piece class to match.
+     * @param {Element | boolean} [strict=true] - When `true`, the element holding the piece must also contain the
+     * event position. Pass an `Element` to test against that element's bounds instead, or `false` to skip it.
+     * @param {ClosestOrigin} [from=ClosestOrigin.target] - Where to start searching from.
+     * @returns {Element | null} The element holding the nearest matching piece, or `null` if there is none.
+     */
+    public closest(type: new (...args: any[]) => GradumView | GradumOperator | GradumHandler,
+                   strict?: Element | boolean, from?: ClosestOrigin): Element | null;
     @cache()
-    public closest<T extends Element>(
-        type: string | (new (...args: any[]) => T),
+    public closest(
+        type: string | (new (...args: any[]) => any),
         strict: Element | boolean = true,
         from: ClosestOrigin = ClosestOrigin.target
-    ): T | Element | null {
-        //Starts from hitTarget rather than target, so a match painted inside an element is found before the
-        //element itself. Falls back to target when nothing was hit, which is the common case.
-        const elements: any[] = from === ClosestOrigin.target ? [this.hitTarget]
-            : [...this.hits, ...(this.position
-                ? document.elementsFromPoint(this.position.x, this.position.y) : [])];
+    ): any {
+        const elements = this.closestOrigins(from);
 
         const strictElement = strict instanceof Element ? strict : null;
         const isStrict = strict === true || strictElement !== null;
+
+        //Any other class may be a piece's. If no piece of it is found, the class is matched against the objects.
+        const holder = typeof type === "function" ? this.findClosestPiece(type, strict, from)?.[0] : undefined;
+        if (holder) return holder;
 
         const ctor: (new (...args: any[]) => Element) | undefined =
             typeof type === "string" ? customElements.get(type) : type;
@@ -195,9 +212,70 @@ class GradumEvent extends Event {
             while (element && !((element instanceof ctor)
                 && (!isStrict || this.isPositionInsideElement(this.position, strictElement ?? element))
             )) element = gradum(element, true).getParent();
-            if (element) return element as T;
+            if (element) return element;
         }
         return null;
+    }
+
+    /**
+     * @function closestPiece
+     * @template {GradumView | GradumOperator | GradumHandler} T - The kind of piece to look for.
+     * @description Find the nearest piece of the given class — view, operator, interactor, tool, constrainer, or
+     * handler. The same search as {@link closest} with a piece class, returning the piece rather than the element
+     * holding it.
+     * @param {new (...args: any[]) => T} type - The piece class to match.
+     * @param {Element | boolean} [strict=true] - When `true`, the element holding the piece must also contain the
+     * event position. Pass an `Element` to test against that element's bounds instead, or `false` to skip it.
+     * @param {ClosestOrigin} [from=ClosestOrigin.target] - Where to start searching from.
+     * @returns {T | null} The nearest matching piece, or `null` if there is none.
+     */
+    @cache()
+    public closestPiece<T extends GradumView | GradumOperator | GradumHandler>(
+        type: new (...args: any[]) => T,
+        strict: Element | boolean = true,
+        from: ClosestOrigin = ClosestOrigin.target
+    ): T | null {
+        return (this.findClosestPiece(type, strict, from)?.[1] as T) ?? null;
+    }
+
+    /**
+     * @private
+     * @function findClosestPiece
+     * @description The nearest object holding a piece of the given class, with that piece. Shared by
+     * {@link closest} and {@link closestPiece}. Climbs with getParent, so a hit target reaches the element that drew
+     * it and carries on up.
+     * @param {new (...args: any[]) => object} type - The piece class to match.
+     * @param {Element | boolean} strict - Whether, or against what, to test the event position.
+     * @param {ClosestOrigin} from - Where to start searching from.
+     * @returns {[object, object] | undefined} The holder and its piece, or `undefined` if there is none.
+     */
+    private findClosestPiece(type: new (...args: any[]) => object, strict: Element | boolean = true,
+                             from: ClosestOrigin = ClosestOrigin.target): [object, object] | undefined {
+        if (typeof type !== "function" || type === Element || type.prototype instanceof Element) return undefined;
+        const strictElement = strict instanceof Element ? strict : null;
+        const isStrict = strict === true || strictElement !== null;
+
+        for (let element of this.closestOrigins(from)) {
+            for (; element; element = gradum(element, true).getParent()) {
+                const piece = gradum(element, true).findPiece(type);
+                if (piece && (!isStrict || this.isPositionInsideElement(this.position, strictElement ?? element)))
+                    return [element, piece];
+            }
+        }
+        return undefined;
+    }
+
+    /**
+     * @private
+     * @function closestOrigins
+     * @description The objects a `closest` search starts from. Starts from hitTarget rather than target, so a match
+     * painted inside an element is found before the element itself; falls back to target when nothing was hit.
+     * @param {ClosestOrigin} from - Where to start searching from.
+     * @returns {any[]} The starting objects, in order.
+     */
+    private closestOrigins(from: ClosestOrigin): any[] {
+        return from === ClosestOrigin.target ? [this.hitTarget]
+            : [...this.hits, ...(this.position ? document.elementsFromPoint(this.position.x, this.position.y) : [])];
     }
 
     /**

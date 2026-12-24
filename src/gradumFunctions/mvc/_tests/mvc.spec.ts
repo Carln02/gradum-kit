@@ -485,11 +485,11 @@ describe("GradumSelector MVC functions", () => {
             expect(s.getOperator("rmByRef")).toBeUndefined();
         });
 
-        it("addOperator returns itself for method chaining", () => {
+        it("addOperator says it added the piece", () => {
             const s = sel();
             const ctrl = new MyOperator({element: s.element} as any);
             ctrl.keyName = "chain";
-            expect(s.addOperator(ctrl)).toBe(s);
+            expect(s.addOperator(ctrl)).toBe(true);
         });
     });
 
@@ -540,12 +540,12 @@ describe("GradumSelector MVC functions", () => {
             expect(sel().getHandler("nope")).toBeUndefined();
         });
 
-        it("addHandler returns itself for method chaining", () => {
+        it("addHandler says it added the piece", () => {
             const s = sel();
             s.model = new MyModel({data: {}});
             const h = new MyHandler();
             h.keyName = "chain";
-            expect(s.addHandler(h)).toBe(s);
+            expect(s.addHandler(h)).toBe(true);
         });
     });
 
@@ -580,11 +580,11 @@ describe("GradumSelector MVC functions", () => {
             expect(s.getInteractor("rmIRef")).toBeUndefined();
         });
 
-        it("addInteractor returns itself for method chaining", () => {
+        it("addInteractor says it added the piece", () => {
             const s = sel();
             const itc = new MyInteractor({element: s.element} as any);
             itc.keyName = "chain";
-            expect(s.addInteractor(itc)).toBe(s);
+            expect(s.addInteractor(itc)).toBe(true);
         });
     });
 
@@ -619,11 +619,11 @@ describe("GradumSelector MVC functions", () => {
             expect(s.getTool("rmTRef")).toBeUndefined();
         });
 
-        it("addTool returns itself for method chaining", () => {
+        it("addTool says it added the piece", () => {
             const s = sel();
             const tool = new MyTool({element: s.element} as any);
             tool.keyName = "chain";
-            expect(s.addTool(tool)).toBe(s);
+            expect(s.addTool(tool)).toBe(true);
         });
     });
 
@@ -658,11 +658,11 @@ describe("GradumSelector MVC functions", () => {
             expect(s.getConstrainer("rmSRef")).toBeUndefined();
         });
 
-        it("addConstrainer returns itself for method chaining", () => {
+        it("addConstrainer says it added the piece", () => {
             const s = sel();
             const sub = new MyConstrainer({element: s.element} as any);
             sub.keyName = "chain";
-            expect(s.addConstrainer(sub)).toBe(s);
+            expect(s.addConstrainer(sub)).toBe(true);
         });
     });
 

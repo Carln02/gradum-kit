@@ -11416,7 +11416,7 @@
      * @param {string} str - The string to convert back.
      * @returns {any} The recovered value, or the original string if it matched no known form.
      */
-    function parse$1(str) {
+    function parse(str) {
         if (isUndefined(str))
             return undefined;
         switch (str) {
@@ -12042,7 +12042,15 @@
         }
     }
 
+    /**
+     * @internal
+     * @description The reactivity state, shared with the signal decorators defined in other files.
+     */
     const utils$a = new ReactivityUtils();
+    /**
+     * @internal
+     * @description What the signal decorators are made with, including those defined in other files.
+     */
     const signalUtils = new SignalUtils(utils$a);
     const effectUtils = new EffectUtils(utils$a);
     function signal(...args) {
@@ -12153,6 +12161,37 @@
         };
         for (const [, entry] of utils$a.data(target).propertyKeyMap)
                 dispose(entry);
+    }
+    /**
+     * @function untrack
+     * @group Decorators
+     * @category Effect
+     *
+     * @template T - The type returned by the callback.
+     * @description Read signals without subscribing to them. Signals read inside the callback are not recorded
+     * as dependencies of the surrounding `@effect`, so changing them later will not re-run it. Use it when an
+     * effect needs a value to compute with but should not fire when that value changes — reading a current
+     * index or a configuration flag, say, while only tracking the data being rendered.
+     * @param {() => T} fn - The callback to run outside the tracking context.
+     * @returns {T} Whatever the callback returns.
+     *
+     * @example
+     * ```ts
+     * @effect private render() {
+     *    // re-runs when `items` changes, but not when `verbose` does
+     *    this.draw(this.model.items, untrack(() => this.model.verbose));
+     * }
+     * ```
+     */
+    function untrack(fn) {
+        const prev = utils$a.activeEffect;
+        utils$a.activeEffect = null;
+        try {
+            return fn();
+        }
+        finally {
+            utils$a.activeEffect = prev;
+        }
     }
 
     /**
@@ -13124,7 +13163,7 @@
                     return;
                 try {
                     utils$9.data(this).attributeBridgePass = true;
-                    this[property] = newValue === null ? undefined : parse$1(newValue);
+                    this[property] = newValue === null ? undefined : parse(newValue);
                 }
                 finally {
                     utils$9.data(this).attributeBridgePass = false;
@@ -17811,7 +17850,7 @@
             for (let i = 0; i < path.length; i++) {
                 if (!this.isDispatchable(path[i], expanded))
                     continue;
-                const propagate = gradum(path[i]).executeAction(type, toolName, e, undefined, undefined, this.element);
+                const propagate = gradum(path[i]).executeAction(type, toolName, e, { capture: false }, undefined, this.element);
                 if (propagate !== Propagation.propagate) {
                     e.stopPropagation();
                     break;
@@ -19105,6 +19144,31 @@
                     this.model.mappedKeysToTool.set(key, toolName);
             }
             /**
+             * @function removeTool
+             * @description Undo {@link GradumEventManager.addTool}: the instance is no longer found under that name, and
+             * stops being the current tool if it was. The name's keyboard key is freed once no instance is left.
+             * @param {ToolType} toolName - The name the instance was registered under.
+             * @param {Node} tool - The tool instance.
+             */
+            removeTool(toolName, tool) {
+                const tools = this.model.tools.get(toolName);
+                if (!tools?.has(tool))
+                    return;
+                if (this.getToolName(tool) === toolName)
+                    for (const [mode, current] of [...this.model.currentTools]) {
+                        if (current === tool)
+                            this.setTool(undefined, mode, { setAsNoAction: false });
+                    }
+                tools.delete(tool);
+                if (tools.size > 0)
+                    return;
+                this.model.tools.delete(toolName);
+                for (const [key, name] of [...this.model.mappedKeysToTool]) {
+                    if (name === toolName)
+                        this.model.mappedKeysToTool.delete(key);
+                }
+            }
+            /**
              * @function setTool
              * @description Make a tool the current one for a click mode, so interactions in that mode are
              * attributed to it. The previously held tool is deselected and deactivated first, and
@@ -19636,127 +19700,6 @@
             configurable: true,
         });
     }
-
-    const VOID       = -1;
-    const PRIMITIVE  = 0;
-    const ARRAY      = 1;
-    const OBJECT     = 2;
-    const DATE       = 3;
-    const REGEXP     = 4;
-    const MAP        = 5;
-    const SET        = 6;
-    const ERROR      = 7;
-    const BIGINT     = 8;
-    // export const SYMBOL = 9;
-
-    const env = typeof self === 'object' ? self : globalThis;
-
-    const guard = (name, init) => {
-      switch (name) {
-        case 'Function':
-        case 'SharedWorker':
-        case 'Worker':
-        case 'eval':
-        case 'setInterval':
-        case 'setTimeout':
-          throw new TypeError('unable to deserialize ' + name);
-      }
-      return new env[name](init);
-    };
-
-    const deserializer = ($, _) => {
-      const as = (out, index) => {
-        $.set(index, out);
-        return out;
-      };
-
-      const unpair = index => {
-        if ($.has(index))
-          return $.get(index);
-
-        const [type, value] = _[index];
-        switch (type) {
-          case PRIMITIVE:
-          case VOID:
-            return as(value, index);
-          case ARRAY: {
-            const arr = as([], index);
-            for (const index of value)
-              arr.push(unpair(index));
-            return arr;
-          }
-          case OBJECT: {
-            const object = as({}, index);
-            for (const [key, index] of value)
-              object[unpair(key)] = unpair(index);
-            return object;
-          }
-          case DATE:
-            return as(new Date(value), index);
-          case REGEXP: {
-            const {source, flags} = value;
-            return as(new RegExp(source, flags), index);
-          }
-          case MAP: {
-            const map = as(new Map, index);
-            for (const [key, index] of value)
-              map.set(unpair(key), unpair(index));
-            return map;
-          }
-          case SET: {
-            const set = as(new Set, index);
-            for (const index of value)
-              set.add(unpair(index));
-            return set;
-          }
-          case ERROR: {
-            const {name, message} = value;
-            return as(
-              typeof env[name] === 'function' ?
-                guard(name, message) :
-                new Error(message),
-              index
-            );
-          }
-          case BIGINT:
-            return as(BigInt(value), index);
-          case 'BigInt':
-            return as(Object(BigInt(value)), index);
-          case 'ArrayBuffer':
-            return as(new Uint8Array(value).buffer, value);
-          case 'DataView': {
-            const { buffer } = new Uint8Array(value);
-            return as(new DataView(buffer), value);
-          }
-        }
-        return as(guard(type, value), index);
-      };
-
-      return unpair;
-    };
-
-    /**
-     * @typedef {Array<string,any>} Record a type representation
-     */
-
-    /**
-     * Returns a deserialized value from a serialized array of Records.
-     * @param {Record[]} serialized a previously serialized value.
-     * @returns {any}
-     */
-    const deserialize = serialized => deserializer(new Map, serialized)(0);
-
-    /*! (c) Andrea Giammarchi - ISC */
-
-
-    const {parse: $parse} = JSON;
-
-    /**
-     * Revive a previously stringified structured clone.
-     * @param {string} str previously stringified data as string.
-     * @returns {any} whatever was previously stringified as clone.
-     */
-    const parse = str => deserialize($parse(str));
 
     /**
      * @class GradumElement
@@ -20329,8 +20272,11 @@
             if (parent)
                 gradum(element).addToParent(parent);
             if (initialize === undefined || initialize) {
-                if ("initialize" in this.element && typeof this.element.initialize === "function")
-                    this.element.initialize();
+                if ("initialize" in this.element && typeof this.element.initialize === "function") {
+                    //Adding a custom element to the document, just above, may already have initialized it.
+                    if (!this.element["initialized"])
+                        this.element.initialize();
+                }
                 else if (mvcUpdated)
                     this.initializeMvc();
             }
@@ -20457,6 +20403,9 @@
                 Object.assign(properties, gradum(originElement).getMvcDifference());
             }
             catch { }
+            for (const key of exclude)
+                if (!force.has(key))
+                    delete properties[key];
             let clone;
             if (typeof constructor.create === "function") {
                 try {
@@ -21253,24 +21202,24 @@
             let propagation = Propagation.propagate;
             if (this.bypassManagerOn)
                 utils$5.bypassManager(this, manager, this.bypassManagerOn(event));
-            //Whether the event started inside a subtree that opted out of the given tool. Walks up from the
-            //event's target, crossing shadow boundaries, so ignoring a tool on a component also covers the inner
-            //nodes a click actually lands on. Memoized: executeAction is called once per element of the path.
+            //Whether a node is inside a subtree that opted out of the given tool. Walks up from it, crossing shadow
+            //boundaries, so ignoring a tool on a component also covers the inner nodes a click actually lands on.
+            const isInsideIgnoring = (node, tool) => {
+                while (node) {
+                    if (gradum(node).isToolIgnored(tool, type, manager))
+                        return true;
+                    node = node.parentNode ?? node.host;
+                }
+                return false;
+            };
+            //The same, for where the event started. Memoized: it is asked about for each target of the action.
             const originIgnoresCache = new Map();
             const originIgnoresTool = (tool) => {
                 if (!tool)
                     return false;
                 if (originIgnoresCache.has(tool))
                     return originIgnoresCache.get(tool);
-                let ignored = false;
-                let node = (event?.target ?? undefined);
-                while (node) {
-                    if (gradum(node).isToolIgnored(tool, type, manager)) {
-                        ignored = true;
-                        break;
-                    }
-                    node = node.parentNode ?? node.host;
-                }
+                const ignored = isInsideIgnoring((event?.target ?? undefined), tool);
                 originIgnoresCache.set(tool, ignored);
                 return ignored;
             };
@@ -21304,7 +21253,11 @@
                     return;
                 const ts = target instanceof GradumSelector ? target : gradum(target);
                 const boundSet = utils$5.getBoundListenersSet(target);
-                const entries = utils$5.getBoundListeners({ target, type, toolName: tool, options, manager });
+                //An explicit `capture: false` is the way up of a dispatch, whose way down already ran the capturing ones.
+                const entries = options.capture !== false
+                    ? utils$5.getBoundListeners({ target, type, toolName: tool, options, manager })
+                    : utils$5.getBoundListeners({ target, type, toolName: tool, options: { ...options, capture: undefined }, manager })
+                        .filter(entry => !entry.options?.capture);
                 checkConstrainers(target, tool);
                 if (entries.length === 0)
                     return;
@@ -21368,21 +21321,36 @@
                     //rather than by being held.
                     for (const toolName of objectTools)
                         this.engageTool(toolName, embeddedTarget, manager);
-                    for (const toolName of objectTools) {
-                        runListeners(embeddedTarget, toolName);
-                        if (propagation === Propagation.stopImmediatePropagation)
-                            return;
-                    }
-                    if (propagation !== Propagation.propagate)
-                        return;
-                    if (!options.capture)
-                        for (const toolName of objectTools) {
-                            applyTool(embeddedTarget, toolName);
+                    //From there it travels like any event does: up from the target until something handles it, or
+                    //down to it when capturing.
+                    const tools = objectTools.filter(toolName => !isInsideIgnoring(embeddedTarget, toolName));
+                    const path = [];
+                    for (let node = embeddedTarget; node; node = utils$5.parentOf(node))
+                        path.push(node);
+                    if (options.capture)
+                        path.reverse();
+                    for (const node of path) {
+                        //The active tool reaches what is above this element on its own, so it is not applied there twice.
+                        const nodeTools = tools.filter(toolName => toolName !== activeTool || node === embeddedTarget
+                            || !(event instanceof GradumEvent && event.dispatchPath?.includes(node)));
+                        for (const toolName of nodeTools) {
+                            runListeners(node, toolName);
                             if (propagation === Propagation.stopImmediatePropagation)
                                 return;
                         }
-                    if (propagation !== Propagation.propagate)
-                        return;
+                        if (propagation !== Propagation.propagate)
+                            return;
+                        let applied = Propagation.propagate;
+                        for (const toolName of nodeTools) {
+                            applyTool(node, toolName);
+                            if (propagation === Propagation.stopImmediatePropagation)
+                                return;
+                            applied = utils$5.processPropagation(propagation, applied, Propagation.propagate);
+                        }
+                        propagation = applied;
+                        if (propagation !== Propagation.propagate)
+                            return;
+                    }
                 }
                 runListeners(this, undefined);
             };
@@ -21526,6 +21494,8 @@
         }
         setStyle(selector, attribute, value, instant = false, apply = true) {
             if (instant) {
+                //An older value still waiting for the next frame would otherwise replace this one.
+                delete this.data(selector.element)["pendingStyles"]?.[attribute];
                 selector.element.style[attribute] = value.toString();
                 return;
             }
@@ -21731,6 +21701,7 @@
                 deactivationDelegates: new Map(),
                 engagementDelegates: new Map(),
                 disengagementDelegates: new Map(),
+                undo: new Map(),
             }));
         }
         getToolsData(manager, toolName) {
@@ -21825,6 +21796,42 @@
                 return;
             this.getElementData(element, manager).tools.add(toolName);
         }
+        /**
+         * @function onForget
+         * @description Note how to take back something set up for a named tool, for {@link forgetTool} to do.
+         * @param {Node} element - The element that is the tool.
+         * @param {string} toolName - The name of the tool.
+         * @param {GradumEventManager} manager - The associated event manager.
+         * @param {() => void} undo - Takes it back.
+         */
+        onForget(element, toolName, manager, undo) {
+            this.getOrCreate(this.getElementData(element, manager).undo, toolName, () => []).push(undo);
+        }
+        /**
+         * @function forgetTool
+         * @description Undo {@link saveTool} and everything noted with {@link onForget}. An element left without any
+         * tool has no embedded target either.
+         * @param {Node} element - The element that is the tool.
+         * @param {string} toolName - The name of the tool.
+         * @param {GradumEventManager} manager - The associated event manager.
+         */
+        forgetTool(element, toolName, manager) {
+            if (element instanceof GradumSelector)
+                element = element.element;
+            if (!element)
+                return;
+            const data = this.getElementData(element, manager);
+            if (!data.tools.has(toolName))
+                return;
+            if (this.getEngagedTool(toolName, manager) === element)
+                this.engageTool(undefined, toolName, undefined, manager);
+            manager.removeTool(toolName, element);
+            data.undo.get(toolName)?.forEach(undo => undo());
+            data.undo.delete(toolName);
+            data.tools.delete(toolName);
+            if (!data.tools.size)
+                data.embeddedTarget = undefined;
+        }
         getToolNames(element, manager) {
             if (element instanceof GradumSelector)
                 element = element.element;
@@ -21835,13 +21842,11 @@
         setEmbeddedToolTarget(element, target, manager) {
             if (target instanceof GradumSelector)
                 target = target.element;
-            if (!target)
-                return;
             if (element instanceof GradumSelector)
                 element = element.element;
             if (!element)
                 return;
-            this.getElementData(element, manager).embeddedTarget = target;
+            this.getElementData(element, manager).embeddedTarget = target ?? undefined;
         }
         getEmbeddedToolTarget(element, manager) {
             if (element instanceof GradumSelector)
@@ -21893,13 +21898,25 @@
                 ignoredTools.get(toolName).add(type);
             }
         }
+        setVariationOf(toolName, originals, manager) {
+            this.getToolsData(manager, toolName).variationOf = originals;
+        }
+        setCurryOf(toolName, original, manager) {
+            this.getToolsData(manager, toolName).curryOf = original;
+        }
+        getCurryOf(toolName, manager) {
+            return this.getToolsData(manager, toolName).curryOf;
+        }
         isToolIgnored(element, toolName, type, manager) {
-            const ignoredTool = this.getElementData(element, manager).ignoredTools?.get(toolName);
-            if (!ignoredTool)
+            const ignoredTools = this.getElementData(element, manager).ignoredTools;
+            if (!ignoredTools.size)
                 return false;
-            if (ignoredTool === "all" || !type)
-                return true;
-            return ignoredTool.has(type);
+            return [toolName, ...(this.getToolsData(manager, toolName).variationOf ?? [])].some(name => {
+                const ignoredTool = ignoredTools.get(name);
+                if (!ignoredTool)
+                    return false;
+                return ignoredTool === "all" || !type || ignoredTool.has(type);
+            });
         }
         processPropagation(currentPropagation, storedPropagation = Propagation.propagate, defaultPropagation = Propagation.stopPropagation) {
             const orderedValues = [
@@ -21934,34 +21951,54 @@
                 options = {};
             if (!options.manager)
                 options.manager = GradumEventManager.instance;
-            options.manager.addTool(toolName, this.element, options.key);
+            const manager = options.manager;
+            const onForget = (undo) => utils$3.onForget(this, toolName, manager, undo);
+            const addTo = (delegate, callback) => {
+                delegate.add(callback);
+                onForget(() => delegate.remove(callback));
+            };
+            manager.addTool(toolName, this.element, options.key);
             if (options.customActivation && typeof options.customActivation === "function") {
-                options.customActivation(this, options.manager);
+                options.customActivation(this, manager);
             }
             else {
                 options.activationEvent ??= DefaultEventName.click;
                 options.clickMode ??= ClickMode.left;
-                this.on(options.activationEvent, () => {
-                    options.manager.setTool(this.element, options.clickMode);
+                const activate = () => {
+                    //An embedded tool acts on its target directly, so using it doesn't make it the current tool.
+                    if (this.isEmbeddedTool(manager))
+                        return Propagation.propagate;
+                    manager.setTool(this.element, options.clickMode);
                     return Propagation.stopPropagation;
-                }, undefined, options.manager);
+                };
+                this.on(options.activationEvent, activate, undefined, manager);
+                onForget(() => this.removeListener(options.activationEvent, activate, manager));
             }
-            utils$3.saveTool(this, toolName, options.manager);
+            utils$3.saveTool(this, toolName, manager);
+            if (options.variationOf)
+                utils$3.setVariationOf(toolName, options.variationOf, manager);
+            if (options.curryOf)
+                utils$3.setCurryOf(toolName, options.curryOf, manager);
+            const onActivate = utils$3.getActivationDelegate(this, toolName, manager);
+            const onDeactivate = utils$3.getDeactivationDelegate(this, toolName, manager);
             if (options.activeClasses) {
                 const target = options.activeClassesTarget ?? document.body;
-                utils$3.getActivationDelegate(this, toolName, options.manager)
-                    .add(() => gradum(target).addClass(options.activeClasses));
-                utils$3.getDeactivationDelegate(this, toolName, options.manager)
-                    .add(() => gradum(target).removeClass(options.activeClasses));
+                addTo(onActivate, () => gradum(target).addClass(options.activeClasses));
+                addTo(onDeactivate, () => gradum(target).removeClass(options.activeClasses));
             }
             if (options.onActivate)
-                utils$3.getActivationDelegate(this, toolName, options.manager).add(options.onActivate);
+                addTo(onActivate, options.onActivate);
             if (options.onDeactivate)
-                utils$3.getDeactivationDelegate(this, toolName, options.manager).add(options.onDeactivate);
+                addTo(onDeactivate, options.onDeactivate);
             if (options.onEngage)
-                utils$3.getEngagementDelegate(this, toolName, options.manager).add(options.onEngage);
+                addTo(utils$3.getEngagementDelegate(this, toolName, manager), options.onEngage);
             if (options.onDisengage)
-                utils$3.getDisengagementDelegate(this, toolName, options.manager).add(options.onDisengage);
+                addTo(utils$3.getDisengagementDelegate(this, toolName, manager), options.onDisengage);
+            return this;
+        };
+        GradumSelector.prototype.unmakeTool = function _unmakeTool(toolName = this.getToolName(), manager = GradumEventManager.instance) {
+            if (toolName)
+                utils$3.forgetTool(this, toolName, manager);
             return this;
         };
         GradumSelector.prototype.isTool = function _isTool(manager = GradumEventManager.instance) {
@@ -21974,6 +22011,12 @@
             const toolNames = utils$3.getToolNames(this.element, manager);
             if (toolNames.length > 0)
                 return toolNames[0];
+        };
+        GradumSelector.prototype.toolIsCurryOf = function _toolIsCurryOf(curriedToolName, manager = GradumEventManager.instance) {
+            const toolNames = utils$3.getToolNames(this.element, manager);
+            const toolName = curriedToolName ?? toolNames[0];
+            if (toolNames.includes(toolName))
+                return utils$3.getCurryOf(toolName, manager);
         };
         /*
          *
@@ -25555,6 +25598,125 @@
         });
     }
 
+    const members = new WeakMap();
+    const sharedSignals = new WeakMap();
+    //Tool instances, and whether their name is settled.
+    const tools = new WeakMap();
+    //Instances that follow the tool of an element that has none yet.
+    const waiting = new WeakMap();
+    /**
+     * @internal
+     * @function holdToolSignals
+     * @description Have a tool instance keep its {@link toolSignal}s to itself until {@link shareToolSignals} is called.
+     * While it is being built, it may not have its final name yet.
+     * @param {ToolInstance} tool - The tool instance.
+     */
+    function holdToolSignals(tool) {
+        tools.set(tool, false);
+    }
+    /**
+     * @internal
+     * @function shareToolSignals
+     * @description Connect the {@link toolSignal}s of a tool instance, and of whatever was waiting for its element to have
+     * a tool.
+     * @param {ToolInstance} tool - The tool instance, once it has its final name.
+     */
+    function shareToolSignals(tool) {
+        if (tools.get(tool))
+            return;
+        tools.set(tool, true);
+        connectAll(tool);
+        const followers = waiting.get(tool.element);
+        waiting.delete(tool.element);
+        followers?.forEach(follower => connectAll(follower));
+    }
+    /**
+     * @internal
+     * @function getToolSignals
+     * @description The current values of the {@link toolSignal}s that belong to a tool.
+     * @param {ToolInstance} tool - The tool instance.
+     * @returns {Record<string, any>} The values, by member name.
+     */
+    function getToolSignals(tool) {
+        const values = {};
+        //One declared with a tool name of its own is about another tool.
+        members.get(tool)?.forEach((member, key) => {
+            if (!member.toolName)
+                values[key] = getEntry(tool, key).get();
+        });
+        return values;
+    }
+    function getMember(target, key, toolName) {
+        if (!members.has(target))
+            members.set(target, new Map());
+        const byKey = members.get(target);
+        if (!byKey.has(key))
+            byKey.set(key, { entry: utils$a.createSignalEntry(), toolName, connected: false });
+        return byKey.get(key);
+    }
+    function getEntry(target, key, toolName) {
+        const member = getMember(target, key, toolName);
+        connect(target, key, member);
+        return member.entry;
+    }
+    function connectAll(target) {
+        members.get(target)?.forEach((member, key) => connect(target, key, member));
+    }
+    function connect(target, key, member) {
+        if (member.connected || tools.get(target) === false)
+            return;
+        untrack(() => {
+            const { toolName, manager } = findTool(target, member.toolName);
+            if (!toolName)
+                return;
+            member.connected = true;
+            const own = member.entry;
+            //An accessor keeps its starting value to itself until it is written.
+            const value = own.get() ?? target[key];
+            const shared = getShared(manager, toolName, key);
+            member.entry = shared.entry;
+            if (!shared.hasValue && value !== undefined) {
+                if (shared.entry.get() === undefined)
+                    shared.entry.set(value);
+                shared.hasValue = true;
+            }
+            own.emit(); //Whatever read the instance's own value has to read the tool's instead.
+        });
+    }
+    function getShared(manager, toolName, key) {
+        if (!sharedSignals.has(manager))
+            sharedSignals.set(manager, new Map());
+        const byTool = sharedSignals.get(manager);
+        if (!byTool.has(toolName))
+            byTool.set(toolName, new Map());
+        const byKey = byTool.get(toolName);
+        if (!byKey.has(key))
+            byKey.set(key, { entry: utils$a.createSignalEntry(), hasValue: false });
+        return byKey.get(key);
+    }
+    function findTool(target, toolName) {
+        const given = target.manager;
+        const manager = given instanceof GradumEventManager ? given : GradumEventManager.instance;
+        if (tools.has(target))
+            return { toolName: toolName ?? target.toolName, manager };
+        if (toolName)
+            return { toolName, manager };
+        const element = gradum(target).element;
+        const tool = gradum(element).tools[0];
+        if (tool) {
+            //Connected first, so that its starting value is there to be read.
+            shareToolSignals(tool);
+            return { toolName: tool.toolName, manager: tool.manager };
+        }
+        toolName = gradum(element).getToolName(manager);
+        if (!toolName) {
+            if (!waiting.has(element))
+                waiting.set(element, new Set());
+            waiting.get(element).add(target);
+        }
+        return { toolName, manager };
+    }
+
     function styleInject$1(css, ref) {
       if ( ref === void 0 ) ref = {};
       var insertAt = ref.insertAt;
@@ -26199,6 +26361,11 @@
              */
             onLoaded;
             /**
+             * @description Called when the icon could not be loaded, for instance because there is no such file. Use it to
+             * show something else instead.
+             */
+            onFailed;
+            /**
              * @description The type of the icon.
              */
             type = __runInitializers(this, _type_initializers, void 0);
@@ -26313,6 +26480,8 @@
                     return;
                 const token = ++this._loadToken;
                 const element = this.getLoader(type)(path);
+                if (element instanceof HTMLImageElement)
+                    element.addEventListener("error", e => this.onFailed?.(e));
                 if (element instanceof Element)
                     this.setupLoadedElement(element);
                 else
@@ -26320,7 +26489,11 @@
                         if (token !== this._loadToken)
                             return;
                         this.setupLoadedElement(element);
-                    }).catch(error => console.error(`Failed to load icon: ${error}`));
+                    }).catch(error => {
+                        console.error(`Failed to load icon: ${error}`);
+                        if (token === this._loadToken)
+                            this.onFailed?.(error);
+                    });
             }
             getLoader(type) {
                 if (!type)
@@ -26335,14 +26508,15 @@
                 throw new Error(`Unsupported icon type: ${type}`);
             }
             setupLoadedElement(element) {
-                if (this.element || !element)
+                //One that is not inside the icon is a leftover: a deep clone is given a copy of the original's.
+                if (!element || (this.element && this.contains(this.element)))
                     return;
                 if (element.parentElement)
                     element = element.cloneNode(true);
+                this.element = element;
                 gradum(this).addChild(element);
                 this.updateColor();
                 this.onLoaded?.(element);
-                this.element = element;
             }
             clear() {
                 gradum(this.element).destroy();
@@ -26649,12 +26823,13 @@
             }
             /**
              * @function initialize
-             * @description Set the icon up and apply its default state.
+             * @description Set the icon up in its default state.
              */
             initialize() {
-                super.initialize();
+                //The state comes first, since it may rename the icon, which is loaded as it is initialized.
                 if (this.defaultState)
                     this.switchReifect?.apply(this.defaultState, this);
+                super.initialize();
             }
             constructor() {
                 super(...arguments);
@@ -27087,7 +27262,8 @@
              * @template {{prototype: GradumElement}} This - The class `create` was called on. The constraint
              * matches the base signature; the return type still narrows to this class.
              * @template {"input" | "textarea"} InputTag - Inferred from `properties.inputTag`.
-             * @template ValueType - Inferred from the properties' value type.
+             * @template ValueType - Inferred from the properties' value type. Left `unknown` otherwise, so that the
+             * class `create` was called on decides, such as `number` for a {@link GradumNumericalInput}.
              * @param {GradumInputProperties} [properties] - Properties to set on the new input.
              * @returns {GradumInput} The created input, typed as the class this was called on.
              */
@@ -30424,53 +30600,262 @@
     define(GradumDropdown);
 
     /**
+     * @class GradumMarkingMenu
      * @group Components
      * @category Menus
+     *
+     * @extends GradumSelectElement
+     * @template ValueType - The type of the value held by each entry.
+     * @template SecondaryValueType - The type of each entry's secondary value.
+     * @template {HTMLElement} EntryType - The type of the entry elements.
+     * @template {GradumView} ViewType - The element's view type, if initializing MVC.
+     * @template {object} DataType - The element's data type, if initializing MVC.
+     * @template {GradumModel<DataType>} ModelType - The element's model type, if initializing MVC.
+     * @description A radial menu. Its entries sit on a ring around the point it is shown at, and can be picked by
+     * the direction the pointer moved in from there. It starts hidden, with nothing selected.
      */
     let GradumMarkingMenu = (() => {
-        let _classSuper = GradumElement;
+        let _classSuper = GradumSelectElement;
+        let _instanceExtraInitializers = [];
+        let _position_decorators;
+        let _position_initializers = [];
+        let _position_extraInitializers = [];
+        let _set_anchor_decorators;
+        let _semiMajor_decorators;
+        let _semiMajor_initializers = [];
+        let _semiMajor_extraInitializers = [];
+        let _semiMinor_decorators;
+        let _semiMinor_initializers = [];
+        let _semiMinor_extraInitializers = [];
         let _startAngle_decorators;
         let _startAngle_initializers = [];
         let _startAngle_extraInitializers = [];
         let _endAngle_decorators;
         let _endAngle_initializers = [];
         let _endAngle_extraInitializers = [];
+        let _angleSkew_decorators;
+        let _angleSkew_initializers = [];
+        let _angleSkew_extraInitializers = [];
+        let _set_transition_decorators;
+        let _updatePosition_decorators;
+        let _layoutEntries_decorators;
         return class GradumMarkingMenu extends _classSuper {
             static {
                 const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
-                _startAngle_decorators = [auto({
-                        initialValue: 0,
-                        preprocessValue: (value) => value - Math.PI / 2
+                _position_decorators = [signal];
+                _set_anchor_decorators = [signal, auto({
+                        initialValue: Anchor.Center,
+                        preprocessValue: (value) => value instanceof AnchorPoint ? value : new AnchorPoint(value ?? Anchor.Center)
                     })];
-                _endAngle_decorators = [auto({
-                        initialValue: Math.PI * 2,
-                        preprocessValue: (value) => value - Math.PI / 2
+                _semiMajor_decorators = [signal];
+                _semiMinor_decorators = [signal];
+                _startAngle_decorators = [signal];
+                _endAngle_decorators = [signal];
+                _angleSkew_decorators = [signal];
+                _set_transition_decorators = [signal, auto({
+                        initialValue: {},
+                        //Left in place, the previous transition would go on adding its styles to the new one's.
+                        callBefore: function () {
+                            if (this.entries.length)
+                                this.transition?.unapply(this.entries).detach(...this.entries);
+                        },
+                        preprocessValue: function (value) {
+                            return value instanceof StatefulReifect ? value : this.createTransition(value);
+                        }
                     })];
+                _updatePosition_decorators = [effect];
+                _layoutEntries_decorators = [effect];
+                __esDecorate(this, null, _set_anchor_decorators, { kind: "setter", name: "anchor", static: false, private: false, access: { has: obj => "anchor" in obj, set: (obj, value) => { obj.anchor = value; } }, metadata: _metadata }, null, _instanceExtraInitializers);
+                __esDecorate(this, null, _set_transition_decorators, { kind: "setter", name: "transition", static: false, private: false, access: { has: obj => "transition" in obj, set: (obj, value) => { obj.transition = value; } }, metadata: _metadata }, null, _instanceExtraInitializers);
+                __esDecorate(this, null, _updatePosition_decorators, { kind: "method", name: "updatePosition", static: false, private: false, access: { has: obj => "updatePosition" in obj, get: obj => obj.updatePosition }, metadata: _metadata }, null, _instanceExtraInitializers);
+                __esDecorate(this, null, _layoutEntries_decorators, { kind: "method", name: "layoutEntries", static: false, private: false, access: { has: obj => "layoutEntries" in obj, get: obj => obj.layoutEntries }, metadata: _metadata }, null, _instanceExtraInitializers);
+                __esDecorate(null, null, _position_decorators, { kind: "field", name: "position", static: false, private: false, access: { has: obj => "position" in obj, get: obj => obj.position, set: (obj, value) => { obj.position = value; } }, metadata: _metadata }, _position_initializers, _position_extraInitializers);
+                __esDecorate(null, null, _semiMajor_decorators, { kind: "field", name: "semiMajor", static: false, private: false, access: { has: obj => "semiMajor" in obj, get: obj => obj.semiMajor, set: (obj, value) => { obj.semiMajor = value; } }, metadata: _metadata }, _semiMajor_initializers, _semiMajor_extraInitializers);
+                __esDecorate(null, null, _semiMinor_decorators, { kind: "field", name: "semiMinor", static: false, private: false, access: { has: obj => "semiMinor" in obj, get: obj => obj.semiMinor, set: (obj, value) => { obj.semiMinor = value; } }, metadata: _metadata }, _semiMinor_initializers, _semiMinor_extraInitializers);
                 __esDecorate(null, null, _startAngle_decorators, { kind: "field", name: "startAngle", static: false, private: false, access: { has: obj => "startAngle" in obj, get: obj => obj.startAngle, set: (obj, value) => { obj.startAngle = value; } }, metadata: _metadata }, _startAngle_initializers, _startAngle_extraInitializers);
                 __esDecorate(null, null, _endAngle_decorators, { kind: "field", name: "endAngle", static: false, private: false, access: { has: obj => "endAngle" in obj, get: obj => obj.endAngle, set: (obj, value) => { obj.endAngle = value; } }, metadata: _metadata }, _endAngle_initializers, _endAngle_extraInitializers);
+                __esDecorate(null, null, _angleSkew_decorators, { kind: "field", name: "angleSkew", static: false, private: false, access: { has: obj => "angleSkew" in obj, get: obj => obj.angleSkew, set: (obj, value) => { obj.angleSkew = value; } }, metadata: _metadata }, _angleSkew_initializers, _angleSkew_extraInitializers);
                 if (_metadata) Object.defineProperty(this, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
             }
-            transition;
-            currentOrigin;
+            /**
+             * @description Where the menu's {@link anchor} is, in viewport coordinates. Assigning it moves the menu.
+             */
+            position = (__runInitializers(this, _instanceExtraInitializers), __runInitializers(this, _position_initializers, new Point()));
+            /**
+             * @description The point of the ellipse's bounding box that sits at {@link position}. Defaults to
+             * `Anchor.Center`. With `Anchor.TopLeft`, for instance, the ellipse extends down and to the right from there.
+             * Accepts a named {@link Anchor}, or a {@link Point} in percentages from `-100` to `100`. *Note: entries sit
+             * on the outside of the ellipse, so they can extend past its bounding box.*
+             */
+            set anchor(value) { }
+            get anchor() { return; }
             /**
              * @description How far the pointer must travel, in pixels, before a drag counts as choosing an entry
              * rather than a stray movement.
              */
-            minDragDistance = 20;
+            minDragDistance = (__runInitializers(this, _position_extraInitializers), 20);
             /**
              * @description The radius of the ring the entries are arranged on, along its wider axis, in pixels.
              */
-            semiMajor = 50;
+            semiMajor = __runInitializers(this, _semiMajor_initializers, 50);
             /**
              * @description The radius of the ring the entries are arranged on, along its narrower axis, in pixels.
              * Set it differently from the wider radius to lay the entries out on an ellipse.
              */
-            semiMinor = 45;
-            startAngle = __runInitializers(this, _startAngle_initializers, void 0);
-            endAngle = (__runInitializers(this, _startAngle_extraInitializers), __runInitializers(this, _endAngle_initializers, void 0));
+            semiMinor = (__runInitializers(this, _semiMajor_extraInitializers), __runInitializers(this, _semiMinor_initializers, 45));
+            /**
+             * @description The angle of the first entry, in radians. 0 is the top, and angles grow clockwise.
+             */
+            startAngle = (__runInitializers(this, _semiMinor_extraInitializers), __runInitializers(this, _startAngle_initializers, 0));
+            /**
+             * @description The angle the entries end at, in radians. See {@link startAngle}.
+             */
+            endAngle = (__runInitializers(this, _startAngle_extraInitializers), __runInitializers(this, _endAngle_initializers, Math.PI * 2));
+            /**
+             * @description How much entries are pushed away from the diagonals, in radians, which leaves wide entries
+             * more room. Set it to 0 to space entries evenly.
+             */
+            angleSkew = (__runInitializers(this, _endAngle_extraInitializers), __runInitializers(this, _angleSkew_initializers, 0.2));
+            /**
+             * @description How long the menu stays visible once hidden, in seconds, which gives its entries time to leave.
+             * Make it at least as long as the `out` part of {@link transition}, delays included.
+             */
+            hideDelay = (__runInitializers(this, _angleSkew_extraInitializers), 0.15);
+            /**
+             * @description The transition that moves entries between the center and their place on the ring. Accepts a
+             * reifect, or properties to merge with the default one. *Note: giving `styles` replaces the default ones, which
+             * place the entries. Read them from the current transition's `styles` to build on them.*
+             */
+            set transition(value) { }
+            get transition() { return; }
             constructor() {
-                super(...arguments);
-                __runInitializers(this, _endAngle_extraInitializers);
+                super();
+                //Here rather than in `initialize`, since entries given at creation arrive before that.
+                this.forceSelection = false;
+            }
+            /**
+             * @readonly
+             * @description The center of the ellipse, in viewport coordinates. Follows from {@link position} and
+             * {@link anchor}.
+             */
+            get center() {
+                return this.position.sub(this.anchor.offsetIn({ x: this.semiMajor * 2, y: this.semiMinor * 2 }));
+            }
+            /**
+             * @description The angle the entries are spread over, in radians.
+             */
+            get totalAngle() {
+                let totalAngle = this.endAngle - this.startAngle;
+                while (totalAngle > Math.PI * 2)
+                    totalAngle -= Math.PI * 2;
+                return totalAngle;
+            }
+            initialize() {
+                gradum(this).setStyles({ position: "fixed", top: 0, left: 0 });
+                //Neither the shown state nor the list of entries is a signal, so the layout has to be told of changes.
+                const refresh = () => queueMicrotask(() => this.layoutEntries());
+                gradum(this).showTransition = new StatefulReifect({
+                    states: Shown,
+                    styles: (state) => ({
+                        visibility: state,
+                        transition: `visibility ${this.hideDelay}s`,
+                        //So that an entry can't be picked on its way out.
+                        pointerEvents: state === Shown.hidden ? "none" : ""
+                    })
+                });
+                gradum(this).showTransition.attach(this, refresh)
+                    .initialize(Shown.hidden, this, { applyStylesInstantly: true });
+                this.onEntryAdded.add(refresh);
+                this.onEntryRemoved.add(refresh);
+                this.onEnabled.add(refresh);
+                super.initialize();
+            }
+            /**
+             * @description Show or hide the menu.
+             * @param {boolean} [b] - Whether to show it. Toggles it when omitted.
+             * @param {Point} [position] - Where to put its {@link anchor}, in viewport coordinates. Stays in place when omitted.
+             * @returns {this} Itself, allowing for method chaining.
+             */
+            show(b = !gradum(this).isShown, position) {
+                if (position)
+                    this.position = position;
+                gradum(this).show(b);
+                return this;
+            }
+            /**
+             * @description The enabled entry lying in the direction of a point, seen from the {@link center} of the menu.
+             * @param {Point} position - The point, in viewport coordinates.
+             * @returns {EntryType | null} The entry, or `null` if the point is closer than
+             * {@link minDragDistance} to the menu's {@link position}.
+             */
+            getEntryInDirection(position) {
+                if (!position || Point.dist(position, this.position) < this.minDragDistance)
+                    return null;
+                const { x, y } = position.sub(this.center);
+                const angle = Math.atan2(y, x);
+                const entries = this.enabledEntries;
+                //The cosine of the angle between two directions is highest when they are the closest.
+                const closeness = entries.map((_, index) => Math.cos(this.computeAngle(index, entries.length) - angle));
+                return entries[closeness.indexOf(Math.max(...closeness))] ?? null;
+            }
+            /**
+             * @description Select the entry lying in the direction of a point, if any. See {@link getEntryInDirection}.
+             * @param {Point} position - The point, in viewport coordinates.
+             */
+            selectEntryInDirection(position) {
+                this.select.select(this.getEntryInDirection(position));
+            }
+            /**
+             * @protected
+             * @description Put the menu's anchor at its position, with its box around the center.
+             */
+            updatePosition() {
+                const { x, y } = this.center;
+                gradum(this).setStyle("transform", `translate3d(calc(${x}px - 50%), calc(${y}px - 50%), 0)`, true);
+            }
+            /**
+             * @protected
+             * @description Place the enabled entries on the ring if the menu is shown, and at its center otherwise.
+             */
+            layoutEntries() {
+                const state = gradum(this).isShown ? InOut.in : InOut.out;
+                const entries = this.enabledEntries;
+                if (entries.length)
+                    this.transition.apply(state, entries);
+            }
+            /**
+             * @protected
+             * @description The angle an entry sits at, in radians, where 0 points right and angles grow clockwise.
+             * @param {number} index - The entry's position among the enabled entries.
+             * @param {number} totalCount - How many entries are enabled.
+             * @returns {number} The angle.
+             */
+            computeAngle(index, totalCount) {
+                //A full circle has no last entry to put at its end: that is where the first one is.
+                const gaps = this.totalAngle < Math.PI * 2 ? Math.max(totalCount - 1, 1) : totalCount;
+                const angle = this.startAngle + this.totalAngle * index / gaps;
+                return angle + Math.sin(angle * 2) * this.angleSkew - Math.PI / 2;
+            }
+            createTransition(properties) {
+                return new StatefulReifect({
+                    states: InOut,
+                    styles: (state, index, totalCount) => {
+                        const isIn = state === InOut.in;
+                        const angle = this.computeAngle(index, totalCount);
+                        const [x, y] = isIn ? [Math.cos(angle), Math.sin(angle)] : [0, 0];
+                        return {
+                            position: "absolute",
+                            opacity: isIn ? 1 : 0,
+                            left: `calc(50% + ${this.semiMajor * x}px)`,
+                            top: `calc(50% + ${this.semiMinor * y}px)`,
+                            //Shifted by its own size, so that an entry touches the ring with the side facing the center.
+                            transform: `translate3d(${ -50 * (1 - x)}%, ${ -50 * (1 - y)}%, 0)`,
+                            transition: `0.1s ${isIn ? "ease-out" : "ease-in"}`,
+                            transitionProperty: "opacity, left, top, transform"
+                        };
+                    },
+                    ...properties
+                });
             }
         };
     })();
@@ -31458,6 +31843,8 @@
         };
     })();
 
+    //Numbers the variations that are not given a name.
+    let curriedCount = 0;
     /**
      * @class GradumTool
      * @group MVC
@@ -31481,6 +31868,18 @@
         toolName;
         /**
          * @readonly
+         * @description The names of the tools this one was curried from, closest first. An element that ignores any of
+         * them ignores this tool too. Set by {@link GradumTool.curry}.
+         */
+        variationOf;
+        /**
+         * @readonly
+         * @description The name of the tool this one was curried from, or `undefined` if it was not made with
+         * {@link GradumTool.curry}. For a curry of a curry, it is the closest one.
+         */
+        curryOf;
+        /**
+         * @readonly
          * @description The target of this tool. If defined, will embed the tool.
          */
         embeddedTarget;
@@ -31491,7 +31890,8 @@
         manager;
         /**
          * @readonly
-         * @description Custom activation event to listen to. Defaults to the default click event name.
+         * @description Custom activation event to listen to. Defaults to the default click event name. Ignored while the
+         * tool is embedded.
          */
         activationEvent = DefaultEventName.click;
         /**
@@ -31534,6 +31934,7 @@
          */
         constructor(properties) {
             super(properties);
+            holdToolSignals(this);
             this.toolName = properties.toolName ?? this.toolName ?? undefined;
             if (properties.embeddedTarget)
                 this.embeddedTarget = properties.embeddedTarget;
@@ -31561,6 +31962,53 @@
             this.setup();
         }
         /**
+         * @static
+         * @function curry
+         * @template {new (...args: any[]) => GradumTool} Type - The tool class this is called on.
+         * @description Create a variation of this tool with some of its properties set in advance. The variation is a
+         * tool class of its own, with its own name, so it can be used next to the original and curried again.
+         * @param {CurryToolProperties<InstanceType<Type>>} [properties={}] - The values to assign to each new instance, over the
+         * tool's own defaults. A `toolName` is generated from the original's when not given, and `keyName` defaults to
+         * the `toolName`. Set `inheritIgnore` to `false` for elements that ignore the original tool to still accept the
+         * variation.
+         * @returns {Type} The new tool class.
+         * @example
+         * ```ts
+         * const GreenPaintTool = BucketTool.curry({toolName: "greenPaint", color: Color.from("#2e9e4f")});
+         * GradumButton.create({text: "Green", tools: GreenPaintTool});
+         * ```
+         */
+        static curry(properties = {}) {
+            const { inheritIgnore = true, ...values } = properties;
+            const id = ++curriedCount;
+            return class extends this {
+                constructor(...args) {
+                    super(...args);
+                    const toolName = values.toolName ?? `${this.toolName}-${id}`;
+                    const variationOf = inheritIgnore ? [this.toolName, ...(this.variationOf ?? [])] : [];
+                    Object.assign(this, { keyName: toolName }, values, { toolName, variationOf, curryOf: this.toolName });
+                }
+            };
+        }
+        /**
+         * @readonly
+         * @description The current values of this tool's {@link toolSignal}s, by name. Give them to {@link GradumTool.curry}
+         * to make a variation that keeps the tool as it is now.
+         */
+        get toolSignals() {
+            return getToolSignals(this);
+        }
+        /**
+         * @function initializeUIElements
+         * @override
+         * @description Connects the tool's {@link toolSignal}s to those of its other instances, so that its UI is built with
+         * their values, then runs {@link setupUIElements}, once.
+         */
+        initializeUIElements() {
+            shareToolSignals(this);
+            super.initializeUIElements();
+        }
+        /**
          * @function initialize
          * @override
          * @description Initialization function that calls {@link GradumSelector.makeTool} on `this.element`, sets it up,
@@ -31577,6 +32025,8 @@
                     clickMode: this.clickMode,
                     customActivation: typeof this.customActivation === "function" ? this.customActivation.bind(this) : undefined,
                     key: this.key,
+                    variationOf: this.variationOf,
+                    curryOf: this.curryOf,
                     activeClasses: this.activeClasses,
                     activeClassesTarget: this.activeClassesTarget,
                     manager: this.manager,
@@ -31584,6 +32034,23 @@
             if (this.embeddedTarget)
                 gradum(this).embedTool(this.embeddedTarget, this.manager);
             super.initialize();
+        }
+        /**
+         * @function detach
+         * @description Undoes {@link initialize}: the element is no longer this tool. The tool's behaviors keep working
+         * for the other elements that carry it. Called for you when the tool is removed from the element.
+         */
+        detach() {
+            if (this.toolName)
+                gradum(this).unmakeTool(this.toolName, this.manager);
+            super.detach();
+            if (!this.toolName)
+                return;
+            //Behaviors are registered once per name. If they were this one's, another element's tool takes over.
+            this.manager.getToolsByName(this.toolName).forEach(element => gradum(element).tools.forEach((tool) => {
+                if (tool.toolName === this.toolName && tool.manager === this.manager)
+                    reattachListenersAndBehaviors(tool);
+            }));
         }
     }
     addRegistryCategory(GradumTool);
@@ -32524,10 +32991,6 @@
             hitLine;
             startHandle;
             endHandle;
-            initialize() {
-                super.initialize();
-                requestAnimationFrame(() => gradum(this).getConstrainerObjectList().add(this.line, this.startHandle, this.endHandle));
-            }
             setupUIElements() {
                 super.setupUIElements();
                 this.svg = element({ tag: "svg", namespace: SvgNamespace, width: "100%", height: "100%" });
@@ -32634,10 +33097,13 @@
             feedforwards = new Map();
             initialize() {
                 super.initialize();
-                this.objectList.list = [this.element];
+                //Holds only the objects on the line. The line itself triggers the solve as well, so that moving it,
+                //or one of its handles, carries those objects along.
+                this.objectList.list = [];
+                this.triggerList.add(this.element);
                 //An object the line lets go of keeps nothing of its stay: no spot to return to, and no feedforward.
                 this.onObjectListChange.add((object, status) => {
-                    if (object === this.element || status === "added")
+                    if (status === "added")
                         return;
                     this.positions.delete(object);
                     this.feedforwards.get(object)?.remove();
@@ -32649,14 +33115,10 @@
                 //Objects are moved by drag events. A plain move also arrives mid-drag, and would snap the dragged object.
                 if (eventType === GradumEventName.move)
                     return;
-                //The line's own parts are in the list so that touching them solves the line, not so that the line
-                //aligns them to itself. Another line is skipped too: a line is not something a line holds.
-                if (!(target instanceof Element) || target instanceof StickyLine ||
-                    target === this.element || (target instanceof Node && this.element.contains(target)))
-                    return;
+                //Only the objects the line holds. The line itself is solved first when it is moved, and is skipped here.
                 //An object dragged off the line leaves the list mid-event, but the queue it was already in still
                 //carries it. Without this, the pass that follows would snap it straight back.
-                if (!this.objectList.has(target))
+                if (!(target instanceof Element) || !this.objectList.has(target))
                     return;
                 //The handles' own positions, read before they are made into points: `new Point(undefined)` is the
                 //origin and is perfectly truthy, so asking afterwards is asking nothing.
@@ -33129,10 +33591,10 @@
             GradumButton.create({ leftIcon: "cursor", tools: SelectTool, classes: "demo-button" }),
             GradumButton.create({ leftIcon: "resize", tools: ResizeTool, classes: "demo-button" }),
             GradumButton.create({ leftIcon: "rotate", tools: RotateTool, classes: "demo-button" }),
-            Bucket.create({ leftIcon: "bucket", classes: "demo-button" }),
             GradumButton.create({ leftIcon: "addSquare", tools: AddSquareTool, classes: "demo-button" }),
             GradumButton.create({ leftIcon: "addCircle", tools: AddCircleTool, classes: "demo-button" }),
             GradumButton.create({ leftIcon: "addTriangle", tools: AddTriangleTool, classes: "demo-button" }),
+            Bucket.create({ leftIcon: "bucket", classes: "demo-button" }),
             GradumButton.create({ leftIcon: "trash", tools: DeleteTool, classes: "demo-button" }),
             div({ classes: "divider" }),
             GradumButton.create({ text: "Add StickyLine", tools: AddStickyLineTool, classes: "demo-button" }),

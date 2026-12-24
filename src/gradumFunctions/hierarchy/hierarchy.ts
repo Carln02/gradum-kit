@@ -301,21 +301,43 @@ export function setupHierarchyFunctions() {
     };
 
     /**
+     * @description The nearest object, from this one up through its parents and hit parents, that holds a piece of
+     * the given class, with that piece. Shared by {@link GradumSelector.closest} and {@link GradumSelector.closestPiece}.
+     * @param {object} start - Where to start.
+     * @param {new (...args: any[]) => object} type - The piece class to match.
+     * @returns {[object, object] | undefined} The holder and its piece, or `undefined` if none is found.
+     */
+    const findClosestPiece = (start: object, type: new (...args: any[]) => object): [object, object] | undefined => {
+        if (typeof type !== "function" || type === Element || type.prototype instanceof Element) return undefined;
+        for (let node = start; node; node = $(node, true).getParent()) {
+            const piece = $(node, true).findPiece(type);
+            if (piece) return [node, piece];
+        }
+        return undefined;
+    };
+
+    /**
      * @description Finds the closest ancestor of the current element (or the current element itself) that matches the
-     * provided type. Accepts either a constructor (matched via `instanceof`) or a string. When a string is
-     * given it is first resolved to a constructor via `customElements` (so `"my-component"` matches any
-     * element that is an `instanceof MyComponent`); if no custom element is registered for that name it
-     * falls back to a native CSS-selector walk via `Element.closest()`.
-     * @param {string | (new (...args: any[]) => Element)} type - Custom-element tag name, CSS selector,
-     * or element constructor to match.
+     * provided type. Accepts an element constructor (matched via `instanceof`), a string, or the class of an MVC piece.
+     * A string is first resolved to a constructor via `customElements` (so `"my-component"` matches any element that
+     * is an `instanceof MyComponent`); if no custom element is registered for that name it falls back to a native
+     * CSS-selector walk via `Element.closest()`. A piece class matches the nearest element holding a piece of that
+     * class, climbing through hit parents as well, so it can start from a painted object.
+     * @param {string | (new (...args: any[]) => object)} type - Custom-element tag name, CSS selector, element
+     * constructor, or piece class to match.
      * @returns {Element | null} The matching ancestor element, or null if no match is found.
      */
     GradumSelector.prototype.closest = function _closest(
         this: GradumSelector,
-        type: string | (new (...args: any[]) => Element)
-    ): Element {
-        if (!this.element || !type || !(this.element instanceof Element)) return null;
+        type: string | (new (...args: any[]) => object)
+    ): any {
+        if (!this.element || !type) return null;
 
+        //Any other class may be a piece's. If no piece of it is found, it is matched as an element class below.
+        const holder = typeof type === "function" ? findClosestPiece(this.element, type)?.[0] : undefined;
+        if (holder) return holder;
+
+        if (!(this.element instanceof Element)) return null;
         if (typeof type === "string") {
             const ctor = customElements.get(type);
             if (ctor) {
@@ -329,6 +351,21 @@ export function setupHierarchyFunctions() {
         let el: Element = this.element;
         while (el && !(el instanceof type)) el = (el as Element).parentElement;
         return el || null;
+    };
+
+    /**
+     * @description Finds the nearest piece of the given class attached to the current element or one of its
+     * ancestors, climbing through hit parents as well. Same search as {@link GradumSelector.closest}, returning the
+     * piece instead of the element holding it.
+     * @param {new (...args: any[]) => object} type - The piece class to match.
+     * @returns {object | null} The matching piece, or null if no match is found.
+     */
+    GradumSelector.prototype.closestPiece = function _closestPiece(
+        this: GradumSelector,
+        type: new (...args: any[]) => object
+    ): any {
+        if (!this.element || !type) return null;
+        return findClosestPiece(this.element, type)?.[1] ?? null;
     };
 
     //Parent identification

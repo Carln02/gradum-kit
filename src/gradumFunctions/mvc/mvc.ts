@@ -1,5 +1,5 @@
 import {GradumSelector} from "../gradumSelector";
-import {MvcFunctionsUtils} from "./mvc.utils";
+import {MvcFunctionsUtils, proxyWrapperSymbol} from "./mvc.utils";
 import {GradumConstrainer} from "../../mvc/constrainer/constrainer";
 import {GradumTool} from "../../mvc/tool/tool";
 import {GradumInteractor} from "../../mvc/interactor/interactor";
@@ -18,6 +18,35 @@ import {MvcGenerationProperties, MvcInstanceOrConstructor, MvcProperties} from "
  */
 export const MvcFields = ["metadata", "model", "view", "emitter", "operators", "handlers", "interactors", "tools", "constrainers"];
 const utils = new MvcFunctionsUtils();
+
+//The pieces initialized as they were added to a plain element, which the element's initialization pass skips.
+const initializedPieces = new WeakSet<object>();
+//The elements whose pieces are being applied by `setProperties`, which initializes them itself once it is done.
+const pendingPasses = new WeakSet<object>();
+
+/**
+ * @internal
+ * @function withPendingPass
+ * @description Run a callback that adds pieces to an element whose initialization pass comes right after: the
+ * pieces wait for that pass instead of initializing as they are added.
+ * @param {object} element - The element.
+ * @param {() => void} callback - What adds the pieces.
+ */
+export function withPendingPass(element: object, callback: () => void): void {
+    if (!element || pendingPasses.has(element)) return callback();
+    pendingPasses.add(element);
+    try { callback(); } finally { pendingPasses.delete(element); }
+}
+
+/**
+ * @description Whether an element initializes its pieces itself: a Gradum element whose own `initialize()` is still
+ * to come, or one being set up by `setProperties`. A plain element has no such pass, so its pieces are
+ * initialized as they are added.
+ */
+function hasPassComing(element: object): boolean {
+    const host = element?.[proxyWrapperSymbol] ?? element;
+    return pendingPasses.has(element) || typeof host?.initialize === "function";
+}
 
 /**
  * @internal
@@ -268,17 +297,17 @@ export function setupMvcFunctions() {
         if (!mvc) return this;
         //Each UI phase runs across the view and every operator before the next starts, so an operator's
         //layout can use the elements the view (or another operator) created.
+        //Pieces already initialized — added to a plain element, which initializes them on the spot — are skipped.
+        const pending = (piece: object) => piece && !initializedPieces.has(piece);
         const uiPieces = [mvc.view, ...mvc.operators.values(), ...mvc.interactors.values(),
-            ...mvc.tools.values(), ...mvc.constrainers.values()];
-        uiPieces.forEach(piece => piece?.initializeUIElements?.());
-        uiPieces.forEach(piece => piece?.initializeUILayout?.());
-        mvc.view?.initialize();
-        mvc.operators.forEach(operator => operator.initialize());
-        mvc.interactors.forEach(interactor => interactor.initialize());
-        mvc.tools.forEach(tool => tool.initialize());
-        mvc.constrainers.forEach(constrainer => constrainer.initialize());
+            ...mvc.tools.values(), ...mvc.constrainers.values()].filter(pending);
+        uiPieces.forEach(piece => piece.initializeUIElements?.());
+        uiPieces.forEach(piece => piece.initializeUILayout?.());
+        uiPieces.forEach(piece => piece.initialize());
         //Before the model's own initialize, so that anything it does can rely on its handlers being live.
-        mvc.model?.handlers.forEach(handler => handler.initialize?.());
+        mvc.model?.handlers.forEach(handler => {
+            if (pending(handler)) handler.initialize?.();
+        });
         mvc.model?.initialize();
         mvc.initialized = true;
         return this;
@@ -331,6 +360,54 @@ export function setupMvcFunctions() {
     }
 
 
+    /**
+     * @description Put a piece on an element, under the key it carries or derives from its class.
+     * - The key is free: the piece is added (and initialized, if the element already is).
+     * - The key holds this piece, or another instance of its class: it is left as it is, as what was asked for is
+     * there already — unless `replace` is set, which puts the given instance in its place.
+     * - The key holds a piece of another class: it is left as it is, with a warning — unless `replace` is set,
+     * which detaches it and puts the new piece in its place.
+     * @returns {boolean} Whether the element now has the piece, or one of its class, at that key.
+     */
+    function attachPiece(element: object, kind: string, piece: any, replace: boolean): boolean {
+        if (!element || !piece) return false;
+        const data = utils.data(element);
+        const mapOf = () => kind === "handler" ? data.model?.handlers : data[kind + "s"];
+        if (!mapOf()) return false;
+        //A class already present is what was asked for: answer before building an instance only to drop it.
+        if (!replace && typeof piece === "function"
+            && Array.from(mapOf().values()).some((entry: any) => entry?.constructor === piece)) return true;
+
+        const instance = utils.generateInstance<any>(piece, kind === "handler" ? undefined : element);
+        if (!instance) return false;
+        const suffix = kind.charAt(0).toUpperCase() + kind.slice(1);
+        if (!instance.keyName) instance.keyName = utils.extractClassEssenceName(element, instance.constructor, suffix);
+
+        const existing = mapOf().get(instance.keyName);
+        if (existing === instance) return true;
+        if (existing !== undefined) {
+            if (replace) utils.removeInstance(element, kind, instance.keyName);
+            else if (existing.constructor === instance.constructor) return true;
+            else {
+                console.warn(`Gradum: ${instance.constructor?.name} was not added — the ${kind} key "${instance.keyName}" `
+                    + `on this element already belongs to ${existing.constructor?.name}. Give one of them a distinct `
+                    + `keyName, or replace${suffix}() to swap them.`);
+                return false;
+            }
+        }
+
+        mapOf().set(instance.keyName, instance);
+        utils["update" + suffix](element, instance);
+        //A piece added to an element that has already initialized has missed the pass that would have initialized
+        //it, and one added to a plain element has no pass coming at all: either way it does its own.
+        if (data.initialized) instance.initialize?.();
+        else if (!hasPassComing(element)) {
+            instance.initialize?.();
+            initializedPieces.add(instance);
+        }
+        return true;
+    }
+
     // -------------------------------------------------------------------------
     // Manipulations
     // -------------------------------------------------------------------------
@@ -345,24 +422,24 @@ export function setupMvcFunctions() {
         return this;
     };
 
+    GradumSelector.prototype.findPiece = function (this: GradumSelector, type: new (...args: any[]) => any) {
+        const mvc = utils.peek(this.element);
+        if (!mvc || typeof type !== "function") return undefined;
+        const pieces = [mvc.view, ...mvc.operators.values(), ...mvc.interactors.values(), ...mvc.tools.values(),
+            ...mvc.constrainers.values(), ...(mvc.model?.handlers.values() ?? [])];
+        return pieces.find(piece => piece instanceof type) as any;
+    };
+
     GradumSelector.prototype.getOperator = function (this: GradumSelector, key: string) {
         return utils.peek(this.element)?.operators.get(key);
     };
 
     GradumSelector.prototype.addOperator = function (this: GradumSelector, piece: MvcInstanceOrConstructor<GradumOperator>) {
-        if (!this.element) return this;
-        const operator = utils.generateInstance<GradumOperator>(piece, this.element);
-        if (!operator) return this;
-        if (!operator.keyName) operator.keyName =
-            utils.extractClassEssenceName(this.element, operator.constructor as new (...args: any[]) => any, "Operator");
-        const data = utils.data(this.element);
-        if (utils.keyIsTaken(data.operators, operator.keyName, operator, "operator")) return this;
-        data.operators.set(operator.keyName, operator);
-        utils.updateOperator(this.element, operator);
-        //A piece added to an element that has already initialized has missed the pass that would
-        //have initialized it, so it does its own — otherwise it would sit there bound to nothing.
-        if (data.initialized) operator.initialize?.();
-        return this;
+        return attachPiece(this.element, "operator", piece, false);
+    };
+
+    GradumSelector.prototype.replaceOperator = function (this: GradumSelector, piece: MvcInstanceOrConstructor<GradumOperator>) {
+        return attachPiece(this.element, "operator", piece, true);
     };
 
     GradumSelector.prototype.removeOperator = function (this: GradumSelector, keyOrInstance: string | GradumOperator) {
@@ -376,19 +453,11 @@ export function setupMvcFunctions() {
     };
 
     GradumSelector.prototype.addHandler = function (this: GradumSelector, piece: MvcInstanceOrConstructor<GradumHandler>) {
-        if (!this.element) return this;
-        const handler = utils.generateInstance<GradumHandler>(piece);
-        if (!handler) return this;
-        if (!handler.keyName) handler.keyName =
-            utils.extractClassEssenceName(this.element, handler.constructor as new (...args: any[]) => any, "Handler");
-        const data = utils.data(this.element);
-        if (utils.keyIsTaken(data.model?.handlers, handler.keyName, handler, "handler")) return this;
-        data.model?.handlers.set(handler.keyName, handler);
-        utils.updateHandler(this.element, handler);
-        //A piece added to an element that has already initialized has missed the pass that would
-        //have initialized it, so it does its own — otherwise it would sit there bound to nothing.
-        if (data.initialized) handler.initialize?.();
-        return this;
+        return attachPiece(this.element, "handler", piece, false);
+    };
+
+    GradumSelector.prototype.replaceHandler = function (this: GradumSelector, piece: MvcInstanceOrConstructor<GradumHandler>) {
+        return attachPiece(this.element, "handler", piece, true);
     };
 
     GradumSelector.prototype.removeHandler = function (this: GradumSelector, keyOrInstance: string | GradumHandler) {
@@ -402,19 +471,11 @@ export function setupMvcFunctions() {
     };
 
     GradumSelector.prototype.addInteractor = function (this: GradumSelector, piece: MvcInstanceOrConstructor<GradumInteractor>) {
-        if (!this.element) return this;
-        const interactor = utils.generateInstance<GradumInteractor>(piece, this.element);
-        if (!interactor) return this;
-        if (!interactor.keyName) interactor.keyName =
-            utils.extractClassEssenceName(this.element, interactor.constructor as any, "Interactor");
-        const data = utils.data(this.element);
-        if (utils.keyIsTaken(data.interactors, interactor.keyName, interactor, "interactor")) return this;
-        data.interactors.set(interactor.keyName, interactor);
-        utils.updateInteractor(this.element, interactor);
-        //A piece added to an element that has already initialized has missed the pass that would
-        //have initialized it, so it does its own — otherwise it would sit there bound to nothing.
-        if (data.initialized) interactor.initialize?.();
-        return this;
+        return attachPiece(this.element, "interactor", piece, false);
+    };
+
+    GradumSelector.prototype.replaceInteractor = function (this: GradumSelector, piece: MvcInstanceOrConstructor<GradumInteractor>) {
+        return attachPiece(this.element, "interactor", piece, true);
     };
 
     GradumSelector.prototype.removeInteractor = function (this: GradumSelector, keyOrInstance: string | GradumInteractor) {
@@ -428,19 +489,11 @@ export function setupMvcFunctions() {
     };
 
     GradumSelector.prototype.addTool = function (this: GradumSelector, piece: MvcInstanceOrConstructor<GradumTool>) {
-        if (!this.element) return this;
-        const tool = utils.generateInstance<GradumTool>(piece, this.element);
-        if (!tool) return this;
-        if (!tool.keyName) tool.keyName =
-            utils.extractClassEssenceName(this.element, tool.constructor as any, "Tool");
-        const data = utils.data(this.element);
-        if (utils.keyIsTaken(data.tools, tool.keyName, tool, "tool")) return this;
-        data.tools.set(tool.keyName, tool);
-        utils.updateTool(this.element, tool);
-        //A piece added to an element that has already initialized has missed the pass that would
-        //have initialized it, so it does its own — otherwise it would sit there bound to nothing.
-        if (data.initialized) tool.initialize?.();
-        return this;
+        return attachPiece(this.element, "tool", piece, false);
+    };
+
+    GradumSelector.prototype.replaceTool = function (this: GradumSelector, piece: MvcInstanceOrConstructor<GradumTool>) {
+        return attachPiece(this.element, "tool", piece, true);
     };
 
     GradumSelector.prototype.removeTool = function (this: GradumSelector, keyOrInstance: string | GradumTool) {
@@ -454,19 +507,11 @@ export function setupMvcFunctions() {
     };
 
     GradumSelector.prototype.addConstrainer = function (this: GradumSelector, piece: MvcInstanceOrConstructor<GradumConstrainer>) {
-        if (!this.element) return this;
-        const constrainer = utils.generateInstance<GradumConstrainer>(piece, this.element);
-        if (!constrainer) return this;
-        if (!constrainer.keyName) constrainer.keyName =
-            utils.extractClassEssenceName(this.element, constrainer.constructor as any, "Constrainer");
-        const data = utils.data(this.element);
-        if (utils.keyIsTaken(data.constrainers, constrainer.keyName, constrainer, "constrainer")) return this;
-        data.constrainers.set(constrainer.keyName, constrainer);
-        utils.updateConstrainer(this.element, constrainer);
-        //A piece added to an element that has already initialized has missed the pass that would
-        //have initialized it, so it does its own — otherwise it would sit there bound to nothing.
-        if (data.initialized) constrainer.initialize?.();
-        return this;
+        return attachPiece(this.element, "constrainer", piece, false);
+    };
+
+    GradumSelector.prototype.replaceConstrainer = function (this: GradumSelector, piece: MvcInstanceOrConstructor<GradumConstrainer>) {
+        return attachPiece(this.element, "constrainer", piece, true);
     };
 
     GradumSelector.prototype.removeConstrainer = function (this: GradumSelector, keyOrInstance: string | GradumConstrainer) {

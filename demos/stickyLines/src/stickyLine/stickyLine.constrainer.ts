@@ -33,11 +33,14 @@ export class StickyLineConstrainer extends GradumConstrainer<StickyLine, StickyL
 
     public initialize(): void {
         super.initialize();
-        this.objectList.list = [this.element];
+        //Holds only the objects on the line. The line itself triggers the solve as well, so that moving it,
+        //or one of its handles, carries those objects along.
+        this.objectList.list = [];
+        this.triggerList.add(this.element);
 
         //An object the line lets go of keeps nothing of its stay: no spot to return to, and no feedforward.
         this.onObjectListChange.add((object: object, status) => {
-            if (object === this.element || status === "added") return;
+            if (status === "added") return;
             this.positions.delete(object);
             this.feedforwards.get(object)?.remove();
             this.feedforwards.delete(object);
@@ -48,13 +51,10 @@ export class StickyLineConstrainer extends GradumConstrainer<StickyLine, StickyL
         const {target, eventTarget, eventType, toolName, manager} = properties;
         //Objects are moved by drag events. A plain move also arrives mid-drag, and would snap the dragged object.
         if (eventType === GradumEventName.move) return;
-        //The line's own parts are in the list so that touching them solves the line, not so that the line
-        //aligns them to itself. Another line is skipped too: a line is not something a line holds.
-        if (!(target instanceof Element) || target instanceof StickyLine ||
-            target === this.element || (target instanceof Node && this.element.contains(target))) return;
+        //Only the objects the line holds. The line itself is solved first when it is moved, and is skipped here.
         //An object dragged off the line leaves the list mid-event, but the queue it was already in still
         //carries it. Without this, the pass that follows would snap it straight back.
-        if (!this.objectList.has(target)) return;
+        if (!(target instanceof Element) || !this.objectList.has(target)) return;
 
         //The handles' own positions, read before they are made into points: `new Point(undefined)` is the
         //origin and is perfectly truthy, so asking afterwards is asking nothing.

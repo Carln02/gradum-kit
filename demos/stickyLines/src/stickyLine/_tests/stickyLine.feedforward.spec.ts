@@ -75,6 +75,17 @@ describe("dragging an object over a sticky line", () => {
         expect(feedforwards()[0].position.y).toBeCloseTo(360);
     });
 
+    it("carries what it holds when one of its handles is moved, and holds nothing of its own", () => {
+        square.position = new Point(400, 280);
+        fire(square, GradumEventName.dragEnd);
+        line.startHandle.position = new Point(0, 500);
+        line.endHandle.position = new Point(1000, 500);
+        gradum(line.startHandle).executeAction(GradumEventName.drag, "select", new Event(GradumEventName.drag));
+
+        expect(square.position.y).toBeCloseTo(500);
+        expect([line, line.startHandle, line.endHandle].map(part => holds(part))).toEqual([false, false, false]);
+    });
+
     it("picks up and carries objects when the line is what moves, with no feedforward", () => {
         line.position = new Point(500, 120);
         fire(line, GradumEventName.drag);

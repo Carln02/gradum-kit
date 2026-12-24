@@ -2283,17 +2283,41 @@ function setupHierarchyFunctions() {
         return true;
     };
     /**
+     * @description The nearest object, from this one up through its parents and hit parents, that holds a piece of
+     * the given class, with that piece. Shared by {@link GradumSelector.closest} and {@link GradumSelector.closestPiece}.
+     * @param {object} start - Where to start.
+     * @param {new (...args: any[]) => object} type - The piece class to match.
+     * @returns {[object, object] | undefined} The holder and its piece, or `undefined` if none is found.
+     */
+    const findClosestPiece = (start, type) => {
+        if (typeof type !== "function" || type === Element || type.prototype instanceof Element)
+            return undefined;
+        for (let node = start; node; node = $(node, true).getParent()) {
+            const piece = $(node, true).findPiece(type);
+            if (piece)
+                return [node, piece];
+        }
+        return undefined;
+    };
+    /**
      * @description Finds the closest ancestor of the current element (or the current element itself) that matches the
-     * provided type. Accepts either a constructor (matched via `instanceof`) or a string. When a string is
-     * given it is first resolved to a constructor via `customElements` (so `"my-component"` matches any
-     * element that is an `instanceof MyComponent`); if no custom element is registered for that name it
-     * falls back to a native CSS-selector walk via `Element.closest()`.
-     * @param {string | (new (...args: any[]) => Element)} type - Custom-element tag name, CSS selector,
-     * or element constructor to match.
+     * provided type. Accepts an element constructor (matched via `instanceof`), a string, or the class of an MVC piece.
+     * A string is first resolved to a constructor via `customElements` (so `"my-component"` matches any element that
+     * is an `instanceof MyComponent`); if no custom element is registered for that name it falls back to a native
+     * CSS-selector walk via `Element.closest()`. A piece class matches the nearest element holding a piece of that
+     * class, climbing through hit parents as well, so it can start from a painted object.
+     * @param {string | (new (...args: any[]) => object)} type - Custom-element tag name, CSS selector, element
+     * constructor, or piece class to match.
      * @returns {Element | null} The matching ancestor element, or null if no match is found.
      */
     GradumSelector.prototype.closest = function _closest(type) {
-        if (!this.element || !type || !(this.element instanceof Element))
+        if (!this.element || !type)
+            return null;
+        //Any other class may be a piece's. If no piece of it is found, it is matched as an element class below.
+        const holder = typeof type === "function" ? findClosestPiece(this.element, type)?.[0] : undefined;
+        if (holder)
+            return holder;
+        if (!(this.element instanceof Element))
             return null;
         if (typeof type === "string") {
             const ctor = customElements.get(type);
@@ -2309,6 +2333,18 @@ function setupHierarchyFunctions() {
         while (el && !(el instanceof type))
             el = el.parentElement;
         return el || null;
+    };
+    /**
+     * @description Finds the nearest piece of the given class attached to the current element or one of its
+     * ancestors, climbing through hit parents as well. Same search as {@link GradumSelector.closest}, returning the
+     * piece instead of the element holding it.
+     * @param {new (...args: any[]) => object} type - The piece class to match.
+     * @returns {object | null} The matching piece, or null if no match is found.
+     */
+    GradumSelector.prototype.closestPiece = function _closestPiece(type) {
+        if (!this.element || !type)
+            return null;
+        return findClosestPiece(this.element, type)?.[1] ?? null;
     };
     //Parent identification
     /**
@@ -3863,12 +3899,15 @@ class EffectUtils {
                     c();
                 this.cleanups = [];
                 this.dependencies = new Set();
+                //Puts back whatever was running before, so an effect run from inside another one (by creating a
+                //component, say) leaves the outer one still recording what it reads.
+                const previous = utils.activeEffect;
                 utils.activeEffect = this;
                 try {
                     this.callback();
                 }
                 finally {
-                    utils.activeEffect = null;
+                    utils.activeEffect = previous;
                 }
                 //Disposed by its own callback: following its signals again would bring it back.
                 if (this.disposed)
@@ -7421,30 +7460,6 @@ class MvcFunctionsUtils {
         this[methodName]?.(element, instance, false);
         map.delete(key);
     }
-    /**
-     * @function keyIsTaken
-     * @description Whether the key an MVC piece derived is already spoken for, and say so out loud when it is
-     * spoken for by something else. Two classes whose essence names come out the same — a hazard of deriving
-     * keys from class names — would otherwise have the second one quietly discarded, leaving nothing to
-     * explain why its listeners never fire.
-     * @param {Map<string, any>} map - The map the piece would be registered in.
-     * @param {string} key - The key it derived or was given.
-     * @param {object} instance - The piece being registered.
-     * @param {string} kind - What kind of piece it is, for the warning.
-     * @returns {boolean} Whether registration should be skipped.
-     */
-    keyIsTaken(map, key, instance, kind) {
-        if (!map)
-            return false;
-        const existing = map.get(key);
-        if (existing === undefined)
-            return false;
-        //Re-adding the same piece is the idempotent case this check exists for, and stays quiet.
-        if (existing !== instance)
-            console.warn(`Gradum: ${instance?.constructor?.name} was not added — the ${kind} key "${key}" on this element `
-                + `already belongs to ${existing?.constructor?.name}. Give one of them a distinct keyName.`);
-        return true;
-    }
     generateInstance(data, element) {
         if (!data)
             return undefined;
@@ -7472,29 +7487,36 @@ class MvcFunctionsUtils {
     /**
      * @protected
      * @function extractClassEssenceName
-     * @description Utility that derives a shorter "essence" key name for an MVC piece from its constructor name.
-     * It strips the element/class name prefix (if any) and the type suffix (e.g., "Operator", "Tool") to
-     * produce a key that reads well in camelCase (e.g., `MyElementSnapOperator` -> `snap`).
-     * @param {object} element - The element the piece is attached to, whose name is stripped from the prefix.
-     * @param {new (...args: any[]) => any} constructor - The constructor to derive the name from.
-     * @param {string} type - The type suffix to strip (e.g., "Operator", "Handler", "Tool", "Constrainer").
-     * @returns {string} A lower-cased, camel-style key name derived from the constructor.
+     * @description Derive the key of an MVC piece from its class name: the name without its role suffix
+     * ("Operator", "Tool"...), and without the name of the element's class (or of one of its ancestors) when it
+     * starts with it — `MyElementSnapOperator` on `MyElement` gives `snap`. When nothing would be left between the
+     * two, as with `StickyLineConstrainer` on `StickyLine`, the element's name is kept: `stickyLine`. Warns if the
+     * class has no name to derive a key from.
+     * @param {object} element - The element the piece is attached to.
+     * @param {new (...args: any[]) => any} constructor - The class of the piece.
+     * @param {string} type - The role suffix to strip (e.g., "Operator", "Handler", "Tool", "Constrainer").
+     * @returns {string} The key, in camelCase.
      */
     extractClassEssenceName(element, constructor, type) {
-        let className = constructor.name;
+        const camel = (name) => name.charAt(0).toLowerCase() + name.slice(1);
+        const stripSuffix = (name) => name.endsWith(type) ? name.slice(0, -type.length) : name;
+        //A leading underscore is added by some compilers to decorated classes, and is no part of the name.
+        const className = constructor.name.replace(/^_+/, "");
         const target = element[proxyWrapperSymbol] ?? element;
-        let prototype = Object.getPrototypeOf(target);
-        while (prototype && prototype.constructor !== Object) {
+        for (let prototype = Object.getPrototypeOf(target); prototype && prototype.constructor !== Object; prototype = Object.getPrototypeOf(prototype)) {
             const name = prototype.constructor.name.replaceAll("_", "");
-            if (className.startsWith(name)) {
-                className = className.slice(name.length);
-                break;
-            }
-            prototype = Object.getPrototypeOf(prototype);
+            if (!name || !className.startsWith(name))
+                continue;
+            //Only a prefix that leaves something behind names the piece; otherwise an ancestor's might.
+            const essence = stripSuffix(className.slice(name.length));
+            if (essence)
+                return camel(essence);
         }
-        if (className.endsWith(type))
-            className = className.slice(0, -(type.length));
-        return className.charAt(0).toLowerCase() + className.slice(1);
+        const key = camel(stripSuffix(className));
+        if (!key)
+            console.warn(`Gradum: a ${type.toLowerCase()} on ${target?.constructor?.name} has no class name `
+                + `to derive its key from. Give it a keyName.`);
+        return key;
     }
 }
 
@@ -7505,6 +7527,38 @@ class MvcFunctionsUtils {
  */
 const MvcFields = ["metadata", "model", "view", "emitter", "operators", "handlers", "interactors", "tools", "constrainers"];
 const utils$8 = new MvcFunctionsUtils();
+//The pieces initialized as they were added to a plain element, which the element's initialization pass skips.
+const initializedPieces = new WeakSet();
+//The elements whose pieces are being applied by `setProperties`, which initializes them itself once it is done.
+const pendingPasses = new WeakSet();
+/**
+ * @internal
+ * @function withPendingPass
+ * @description Run a callback that adds pieces to an element whose initialization pass comes right after: the
+ * pieces wait for that pass instead of initializing as they are added.
+ * @param {object} element - The element.
+ * @param {() => void} callback - What adds the pieces.
+ */
+function withPendingPass(element, callback) {
+    if (!element || pendingPasses.has(element))
+        return callback();
+    pendingPasses.add(element);
+    try {
+        callback();
+    }
+    finally {
+        pendingPasses.delete(element);
+    }
+}
+/**
+ * @description Whether an element initializes its pieces itself: a Gradum element whose own `initialize()` is still
+ * to come, or one being set up by `setProperties`. A plain element has no such pass, so its pieces are
+ * initialized as they are added.
+ */
+function hasPassComing(element) {
+    const host = element?.[proxyWrapperSymbol] ?? element;
+    return pendingPasses.has(element) || typeof host?.initialize === "function";
+}
 /**
  * @internal
  * @function setupMvcFunctions
@@ -7768,17 +7822,18 @@ function setupMvcFunctions() {
             return this;
         //Each UI phase runs across the view and every operator before the next starts, so an operator's
         //layout can use the elements the view (or another operator) created.
+        //Pieces already initialized — added to a plain element, which initializes them on the spot — are skipped.
+        const pending = (piece) => piece && !initializedPieces.has(piece);
         const uiPieces = [mvc.view, ...mvc.operators.values(), ...mvc.interactors.values(),
-            ...mvc.tools.values(), ...mvc.constrainers.values()];
-        uiPieces.forEach(piece => piece?.initializeUIElements?.());
-        uiPieces.forEach(piece => piece?.initializeUILayout?.());
-        mvc.view?.initialize();
-        mvc.operators.forEach(operator => operator.initialize());
-        mvc.interactors.forEach(interactor => interactor.initialize());
-        mvc.tools.forEach(tool => tool.initialize());
-        mvc.constrainers.forEach(constrainer => constrainer.initialize());
+            ...mvc.tools.values(), ...mvc.constrainers.values()].filter(pending);
+        uiPieces.forEach(piece => piece.initializeUIElements?.());
+        uiPieces.forEach(piece => piece.initializeUILayout?.());
+        uiPieces.forEach(piece => piece.initialize());
         //Before the model's own initialize, so that anything it does can rely on its handlers being live.
-        mvc.model?.handlers.forEach(handler => handler.initialize?.());
+        mvc.model?.handlers.forEach(handler => {
+            if (pending(handler))
+                handler.initialize?.();
+        });
         mvc.model?.initialize();
         mvc.initialized = true;
         return this;
@@ -7830,6 +7885,59 @@ function setupMvcFunctions() {
         processArray("constrainers");
         return difference;
     };
+    /**
+     * @description Put a piece on an element, under the key it carries or derives from its class.
+     * - The key is free: the piece is added (and initialized, if the element already is).
+     * - The key holds this piece, or another instance of its class: it is left as it is, as what was asked for is
+     * there already — unless `replace` is set, which puts the given instance in its place.
+     * - The key holds a piece of another class: it is left as it is, with a warning — unless `replace` is set,
+     * which detaches it and puts the new piece in its place.
+     * @returns {boolean} Whether the element now has the piece, or one of its class, at that key.
+     */
+    function attachPiece(element, kind, piece, replace) {
+        if (!element || !piece)
+            return false;
+        const data = utils$8.data(element);
+        const mapOf = () => kind === "handler" ? data.model?.handlers : data[kind + "s"];
+        if (!mapOf())
+            return false;
+        //A class already present is what was asked for: answer before building an instance only to drop it.
+        if (!replace && typeof piece === "function"
+            && Array.from(mapOf().values()).some((entry) => entry?.constructor === piece))
+            return true;
+        const instance = utils$8.generateInstance(piece, kind === "handler" ? undefined : element);
+        if (!instance)
+            return false;
+        const suffix = kind.charAt(0).toUpperCase() + kind.slice(1);
+        if (!instance.keyName)
+            instance.keyName = utils$8.extractClassEssenceName(element, instance.constructor, suffix);
+        const existing = mapOf().get(instance.keyName);
+        if (existing === instance)
+            return true;
+        if (existing !== undefined) {
+            if (replace)
+                utils$8.removeInstance(element, kind, instance.keyName);
+            else if (existing.constructor === instance.constructor)
+                return true;
+            else {
+                console.warn(`Gradum: ${instance.constructor?.name} was not added — the ${kind} key "${instance.keyName}" `
+                    + `on this element already belongs to ${existing.constructor?.name}. Give one of them a distinct `
+                    + `keyName, or replace${suffix}() to swap them.`);
+                return false;
+            }
+        }
+        mapOf().set(instance.keyName, instance);
+        utils$8["update" + suffix](element, instance);
+        //A piece added to an element that has already initialized has missed the pass that would have initialized
+        //it, and one added to a plain element has no pass coming at all: either way it does its own.
+        if (data.initialized)
+            instance.initialize?.();
+        else if (!hasPassComing(element)) {
+            instance.initialize?.();
+            initializedPieces.add(instance);
+        }
+        return true;
+    }
     // -------------------------------------------------------------------------
     // Manipulations
     // -------------------------------------------------------------------------
@@ -7843,28 +7951,22 @@ function setupMvcFunctions() {
             this.model = undefined;
         return this;
     };
+    GradumSelector.prototype.findPiece = function (type) {
+        const mvc = utils$8.peek(this.element);
+        if (!mvc || typeof type !== "function")
+            return undefined;
+        const pieces = [mvc.view, ...mvc.operators.values(), ...mvc.interactors.values(), ...mvc.tools.values(),
+            ...mvc.constrainers.values(), ...(mvc.model?.handlers.values() ?? [])];
+        return pieces.find(piece => piece instanceof type);
+    };
     GradumSelector.prototype.getOperator = function (key) {
         return utils$8.peek(this.element)?.operators.get(key);
     };
     GradumSelector.prototype.addOperator = function (piece) {
-        if (!this.element)
-            return this;
-        const operator = utils$8.generateInstance(piece, this.element);
-        if (!operator)
-            return this;
-        if (!operator.keyName)
-            operator.keyName =
-                utils$8.extractClassEssenceName(this.element, operator.constructor, "Operator");
-        const data = utils$8.data(this.element);
-        if (utils$8.keyIsTaken(data.operators, operator.keyName, operator, "operator"))
-            return this;
-        data.operators.set(operator.keyName, operator);
-        utils$8.updateOperator(this.element, operator);
-        //A piece added to an element that has already initialized has missed the pass that would
-        //have initialized it, so it does its own — otherwise it would sit there bound to nothing.
-        if (data.initialized)
-            operator.initialize?.();
-        return this;
+        return attachPiece(this.element, "operator", piece, false);
+    };
+    GradumSelector.prototype.replaceOperator = function (piece) {
+        return attachPiece(this.element, "operator", piece, true);
     };
     GradumSelector.prototype.removeOperator = function (keyOrInstance) {
         if (!this.element)
@@ -7876,24 +7978,10 @@ function setupMvcFunctions() {
         return utils$8.peek(this.element)?.model?.handlers.get(key);
     };
     GradumSelector.prototype.addHandler = function (piece) {
-        if (!this.element)
-            return this;
-        const handler = utils$8.generateInstance(piece);
-        if (!handler)
-            return this;
-        if (!handler.keyName)
-            handler.keyName =
-                utils$8.extractClassEssenceName(this.element, handler.constructor, "Handler");
-        const data = utils$8.data(this.element);
-        if (utils$8.keyIsTaken(data.model?.handlers, handler.keyName, handler, "handler"))
-            return this;
-        data.model?.handlers.set(handler.keyName, handler);
-        utils$8.updateHandler(this.element, handler);
-        //A piece added to an element that has already initialized has missed the pass that would
-        //have initialized it, so it does its own — otherwise it would sit there bound to nothing.
-        if (data.initialized)
-            handler.initialize?.();
-        return this;
+        return attachPiece(this.element, "handler", piece, false);
+    };
+    GradumSelector.prototype.replaceHandler = function (piece) {
+        return attachPiece(this.element, "handler", piece, true);
     };
     GradumSelector.prototype.removeHandler = function (keyOrInstance) {
         if (!this.element)
@@ -7905,24 +7993,10 @@ function setupMvcFunctions() {
         return utils$8.peek(this.element)?.interactors.get(key);
     };
     GradumSelector.prototype.addInteractor = function (piece) {
-        if (!this.element)
-            return this;
-        const interactor = utils$8.generateInstance(piece, this.element);
-        if (!interactor)
-            return this;
-        if (!interactor.keyName)
-            interactor.keyName =
-                utils$8.extractClassEssenceName(this.element, interactor.constructor, "Interactor");
-        const data = utils$8.data(this.element);
-        if (utils$8.keyIsTaken(data.interactors, interactor.keyName, interactor, "interactor"))
-            return this;
-        data.interactors.set(interactor.keyName, interactor);
-        utils$8.updateInteractor(this.element, interactor);
-        //A piece added to an element that has already initialized has missed the pass that would
-        //have initialized it, so it does its own — otherwise it would sit there bound to nothing.
-        if (data.initialized)
-            interactor.initialize?.();
-        return this;
+        return attachPiece(this.element, "interactor", piece, false);
+    };
+    GradumSelector.prototype.replaceInteractor = function (piece) {
+        return attachPiece(this.element, "interactor", piece, true);
     };
     GradumSelector.prototype.removeInteractor = function (keyOrInstance) {
         if (!this.element)
@@ -7934,24 +8008,10 @@ function setupMvcFunctions() {
         return utils$8.peek(this.element)?.tools.get(key);
     };
     GradumSelector.prototype.addTool = function (piece) {
-        if (!this.element)
-            return this;
-        const tool = utils$8.generateInstance(piece, this.element);
-        if (!tool)
-            return this;
-        if (!tool.keyName)
-            tool.keyName =
-                utils$8.extractClassEssenceName(this.element, tool.constructor, "Tool");
-        const data = utils$8.data(this.element);
-        if (utils$8.keyIsTaken(data.tools, tool.keyName, tool, "tool"))
-            return this;
-        data.tools.set(tool.keyName, tool);
-        utils$8.updateTool(this.element, tool);
-        //A piece added to an element that has already initialized has missed the pass that would
-        //have initialized it, so it does its own — otherwise it would sit there bound to nothing.
-        if (data.initialized)
-            tool.initialize?.();
-        return this;
+        return attachPiece(this.element, "tool", piece, false);
+    };
+    GradumSelector.prototype.replaceTool = function (piece) {
+        return attachPiece(this.element, "tool", piece, true);
     };
     GradumSelector.prototype.removeTool = function (keyOrInstance) {
         if (!this.element)
@@ -7963,24 +8023,10 @@ function setupMvcFunctions() {
         return utils$8.peek(this.element)?.constrainers.get(key);
     };
     GradumSelector.prototype.addConstrainer = function (piece) {
-        if (!this.element)
-            return this;
-        const constrainer = utils$8.generateInstance(piece, this.element);
-        if (!constrainer)
-            return this;
-        if (!constrainer.keyName)
-            constrainer.keyName =
-                utils$8.extractClassEssenceName(this.element, constrainer.constructor, "Constrainer");
-        const data = utils$8.data(this.element);
-        if (utils$8.keyIsTaken(data.constrainers, constrainer.keyName, constrainer, "constrainer"))
-            return this;
-        data.constrainers.set(constrainer.keyName, constrainer);
-        utils$8.updateConstrainer(this.element, constrainer);
-        //A piece added to an element that has already initialized has missed the pass that would
-        //have initialized it, so it does its own — otherwise it would sit there bound to nothing.
-        if (data.initialized)
-            constrainer.initialize?.();
-        return this;
+        return attachPiece(this.element, "constrainer", piece, false);
+    };
+    GradumSelector.prototype.replaceConstrainer = function (piece) {
+        return attachPiece(this.element, "constrainer", piece, true);
     };
     GradumSelector.prototype.removeConstrainer = function (keyOrInstance) {
         if (!this.element)
@@ -8543,13 +8589,16 @@ let GradumEvent = (() => {
     let _classSuper = Event;
     let _instanceExtraInitializers = [];
     let _closest_decorators;
+    let _closestPiece_decorators;
     let _get_scaledPosition_decorators;
     return class GradumEvent extends _classSuper {
         static {
             const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
             _closest_decorators = [cache()];
+            _closestPiece_decorators = [cache()];
             _get_scaledPosition_decorators = [cache()];
             __esDecorate(this, null, _closest_decorators, { kind: "method", name: "closest", static: false, private: false, access: { has: obj => "closest" in obj, get: obj => obj.closest }, metadata: _metadata }, null, _instanceExtraInitializers);
+            __esDecorate(this, null, _closestPiece_decorators, { kind: "method", name: "closestPiece", static: false, private: false, access: { has: obj => "closestPiece" in obj, get: obj => obj.closestPiece }, metadata: _metadata }, null, _instanceExtraInitializers);
             __esDecorate(this, null, _get_scaledPosition_decorators, { kind: "getter", name: "scaledPosition", static: false, private: false, access: { has: obj => "scaledPosition" in obj, get: obj => obj.scaledPosition }, metadata: _metadata }, null, _instanceExtraInitializers);
             if (_metadata) Object.defineProperty(this, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
         }
@@ -8652,13 +8701,13 @@ let GradumEvent = (() => {
             return this.eventManager.getToolByName(this.toolName);
         }
         closest(type, strict = true, from = exports.ClosestOrigin.target) {
-            //Starts from hitTarget rather than target, so a match painted inside an element is found before the
-            //element itself. Falls back to target when nothing was hit, which is the common case.
-            const elements = from === exports.ClosestOrigin.target ? [this.hitTarget]
-                : [...this.hits, ...(this.position
-                        ? document.elementsFromPoint(this.position.x, this.position.y) : [])];
+            const elements = this.closestOrigins(from);
             const strictElement = strict instanceof Element ? strict : null;
             const isStrict = strict === true || strictElement !== null;
+            //Any other class may be a piece's. If no piece of it is found, the class is matched against the objects.
+            const holder = typeof type === "function" ? this.findClosestPiece(type, strict, from)?.[0] : undefined;
+            if (holder)
+                return holder;
             const ctor = typeof type === "string" ? customElements.get(type) : type;
             for (let element of elements) {
                 if (!ctor) {
@@ -8679,6 +8728,58 @@ let GradumEvent = (() => {
                     return element;
             }
             return null;
+        }
+        /**
+         * @function closestPiece
+         * @template {GradumView | GradumOperator | GradumHandler} T - The kind of piece to look for.
+         * @description Find the nearest piece of the given class — view, operator, interactor, tool, constrainer, or
+         * handler. The same search as {@link closest} with a piece class, returning the piece rather than the element
+         * holding it.
+         * @param {new (...args: any[]) => T} type - The piece class to match.
+         * @param {Element | boolean} [strict=true] - When `true`, the element holding the piece must also contain the
+         * event position. Pass an `Element` to test against that element's bounds instead, or `false` to skip it.
+         * @param {ClosestOrigin} [from=ClosestOrigin.target] - Where to start searching from.
+         * @returns {T | null} The nearest matching piece, or `null` if there is none.
+         */
+        closestPiece(type, strict = true, from = exports.ClosestOrigin.target) {
+            return this.findClosestPiece(type, strict, from)?.[1] ?? null;
+        }
+        /**
+         * @private
+         * @function findClosestPiece
+         * @description The nearest object holding a piece of the given class, with that piece. Shared by
+         * {@link closest} and {@link closestPiece}. Climbs with getParent, so a hit target reaches the element that drew
+         * it and carries on up.
+         * @param {new (...args: any[]) => object} type - The piece class to match.
+         * @param {Element | boolean} strict - Whether, or against what, to test the event position.
+         * @param {ClosestOrigin} from - Where to start searching from.
+         * @returns {[object, object] | undefined} The holder and its piece, or `undefined` if there is none.
+         */
+        findClosestPiece(type, strict = true, from = exports.ClosestOrigin.target) {
+            if (typeof type !== "function" || type === Element || type.prototype instanceof Element)
+                return undefined;
+            const strictElement = strict instanceof Element ? strict : null;
+            const isStrict = strict === true || strictElement !== null;
+            for (let element of this.closestOrigins(from)) {
+                for (; element; element = gradum(element, true).getParent()) {
+                    const piece = gradum(element, true).findPiece(type);
+                    if (piece && (!isStrict || this.isPositionInsideElement(this.position, strictElement ?? element)))
+                        return [element, piece];
+                }
+            }
+            return undefined;
+        }
+        /**
+         * @private
+         * @function closestOrigins
+         * @description The objects a `closest` search starts from. Starts from hitTarget rather than target, so a match
+         * painted inside an element is found before the element itself; falls back to target when nothing was hit.
+         * @param {ClosestOrigin} from - Where to start searching from.
+         * @returns {any[]} The starting objects, in order.
+         */
+        closestOrigins(from) {
+            return from === exports.ClosestOrigin.target ? [this.hitTarget]
+                : [...this.hits, ...(this.position ? document.elementsFromPoint(this.position.x, this.position.y) : [])];
         }
         /**
          * @private
@@ -10577,286 +10678,348 @@ addRegistryCategory(GradumBaseElement);
  * A node that leaves the document leaves the context too, unless {@link GradumContextManager.removeOnDetach} is
  * turned off. Moving a node elsewhere in the document keeps it in focus.
  *
+ * To follow the context as a whole, subscribe to {@link GradumContextManager.onChange}, or read
+ * {@link GradumContextManager.objects}, {@link GradumContextManager.size} or {@link GradumContextManager.has} in an
+ * `@effect`: they are reactive, so the effect runs again whenever the context changes.
+ *
  * Each {@link GradumEventManager} has its own, at {@link GradumEventManager.contextManager}. Most applications
  * need only the default one, reached through {@link GradumContextManager.instance}.
  */
-class GradumContextManager {
-    /**
-     * @protected
-     * @static
-     * @description Every manager that has been created, in creation order.
-     */
-    static managers = [];
-    /**
-     * @static
-     * @readonly
-     * @description The default manager: the {@link GradumEventManager.contextManager} of
-     * {@link GradumEventManager.instance}. Both are created on first access, so reading this is always safe.
-     */
-    static get instance() {
-        return GradumEventManager.instance.contextManager;
-    }
-    /**
-     * @static
-     * @description Every manager currently registered. Reading gives a copy, so mutating the result does
-     * not affect the registry; assign a new array to replace it.
-     */
-    static get allManagers() {
-        return [...this.managers];
-    }
-    static set allManagers(managers) {
-        this.managers = managers;
-    }
-    /**
-     * @protected
-     * @readonly
-     * @description The objects currently in focus.
-     */
-    context = new Set();
-    /**
-     * @description The default for every function's `updateSelected` argument: whether adding and removing
-     * objects also sets their `gradum(object).selected`. Defaults to `true`.
-     */
-    updateSelected = true;
-    /**
-     * @description The default for `remove`'s `removeDescendants` argument: whether removing a node also removes
-     * every object in the context that is inside it. Defaults to `true`.
-     */
-    removeDescendants = true;
-    /**
-     * @description Whether a node that leaves the document is also removed from the context, shortly after. A node
-     * added to the context before it enters the document stays until it has entered and left it. Models are not
-     * affected. Defaults to `true`.
-     */
-    removeOnDetach = true;
-    detachObserver = new MutationObserver(() => this.refreshConnected());
-    //The nodes in focus that have been in the document: only those can leave it.
-    connected = new WeakSet();
-    /**
-     * @constructor
-     * @description Create a context manager and register it in {@link GradumContextManager.allManagers}.
-     * To use it by default, assign it to {@link GradumEventManager.contextManager}.
-     */
-    constructor() {
-        GradumContextManager.managers.push(this);
-    }
-    /**
-     * @readonly
-     * @description The objects currently in focus, in the order they were added. A copy: mutating it does
-     * not change the context.
-     */
-    get objects() {
-        return Array.from(this.context);
-    }
-    /**
-     * @readonly
-     * @description How many objects are in focus.
-     */
-    get size() {
-        return this.context.size;
-    }
-    /**
-     * @function has
-     * @description Whether an object is in focus.
-     * @param {object} object - The object to check.
-     * @returns {boolean} `true` if it is in the context.
-     */
-    has(object) {
-        return this.context.has(object);
-    }
-    /**
-     * @function set
-     * @description Make one object the whole context: every other object is removed, then this one is added.
-     * @param {object} object - The object to focus on.
-     * @param {boolean} [updateSelected=this.updateSelected] - Also deselect the removed objects and select this one.
-     * @returns {this} The manager, for chaining.
-     */
-    set(object, updateSelected = this.updateSelected) {
-        //Every other object goes anyway, so there is nothing to cascade, and the one kept is never caught
-        //up in its ancestor's removal (which would deselect it only to select it again).
-        for (const entry of this.objects) {
-            if (entry !== object)
-                this.delete(entry, updateSelected);
+let GradumContextManager = (() => {
+    let _context_decorators;
+    let _context_initializers = [];
+    let _context_extraInitializers = [];
+    return class GradumContextManager {
+        static {
+            const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(null) : void 0;
+            _context_decorators = [signal];
+            __esDecorate(null, null, _context_decorators, { kind: "field", name: "context", static: false, private: false, access: { has: obj => "context" in obj, get: obj => obj.context, set: (obj, value) => { obj.context = value; } }, metadata: _metadata }, _context_initializers, _context_extraInitializers);
+            if (_metadata) Object.defineProperty(this, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
         }
-        return this.add(object, updateSelected);
-    }
-    /**
-     * @function add
-     * @description Add an object to the context. Does nothing to the set if it is already there.
-     * @param {object} object - The object to add.
-     * @param {boolean} [updateSelected=this.updateSelected] - Also set `gradum(object).selected` to `true`.
-     * @returns {this} The manager, for chaining.
-     */
-    add(object, updateSelected = this.updateSelected) {
-        if (!object)
-            return this;
-        this.context.add(object);
-        if (object instanceof Node)
-            this.watch(object);
-        if (updateSelected)
-            this.markSelected(object, true);
-        return this;
-    }
-    /**
-     * @function remove
-     * @description Remove an object from the context and, if asked, every object in the context that is inside
-     * it (when it is a node). Does nothing if it isn't there.
-     * @param {object} object - The object to remove.
-     * @param {boolean} [updateSelected=this.updateSelected] - Also set `gradum(...).selected` to `false` on
-     * each object removed.
-     * @param {boolean} [removeDescendants=this.removeDescendants] - Also remove the objects in the context that
-     * are inside it.
-     * @returns {this} The manager, for chaining.
-     */
-    remove(object, updateSelected = this.updateSelected, removeDescendants = this.removeDescendants) {
-        if (!this.delete(object, updateSelected))
-            return this;
-        if (!removeDescendants || !(object instanceof Node))
-            return this;
-        for (const entry of this.objects) {
-            if (this.isInside(entry, object))
-                this.delete(entry, updateSelected);
+        /**
+         * @protected
+         * @static
+         * @description Every manager that has been created, in creation order.
+         */
+        static managers = [];
+        /**
+         * @static
+         * @readonly
+         * @description The default manager: the {@link GradumEventManager.contextManager} of
+         * {@link GradumEventManager.instance}. Both are created on first access, so reading this is always safe.
+         */
+        static get instance() {
+            return GradumEventManager.instance.contextManager;
         }
-        return this;
-    }
-    /**
-     * @function clear
-     * @description Remove every object from the context.
-     * @param {boolean} [updateSelected=this.updateSelected] - Also set `gradum(object).selected` to `false` on each.
-     * @returns {this} The manager, for chaining.
-     */
-    clear(updateSelected = this.updateSelected) {
-        for (const object of this.objects)
-            this.delete(object, updateSelected);
-        return this;
-    }
-    /**
-     * @function apply
-     * @description Run a callback on every object in focus, in the order they were added. Iterates over a copy,
-     * so the callback may change the context.
-     * @param {(object: object, index: number) => void} callback - Called with each object and its index.
-     * @returns {this} The manager, for chaining.
-     */
-    apply(callback) {
-        this.objects.forEach((object, index) => callback(object, index));
-        return this;
-    }
-    closest(type) {
-        for (const object of this.objects) {
-            const match = gradum(object).closest(type);
-            if (match)
-                return match;
+        /**
+         * @static
+         * @description Every manager currently registered. Reading gives a copy, so mutating the result does
+         * not affect the registry; assign a new array to replace it.
+         */
+        static get allManagers() {
+            return [...this.managers];
         }
-        return null;
-    }
-    closestAll(type) {
-        const matches = new Set();
-        for (const object of this.objects) {
-            const match = gradum(object).closest(type);
-            if (match)
-                matches.add(match);
+        static set allManagers(managers) {
+            this.managers = managers;
         }
-        return Array.from(matches);
-    }
-    /**
-     * @protected
-     * @function delete
-     * @description Remove one object from the set, without touching the objects inside it.
-     * @param {object} object - The object to remove.
-     * @param {boolean} updateSelected - Also set `gradum(object).selected` to `false`.
-     * @returns {boolean} Whether it was in the context.
-     */
-    delete(object, updateSelected) {
-        if (!this.context.delete(object))
-            return false;
-        if (object instanceof Node) {
-            this.connected.delete(object);
-            if (!this.objects.some(entry => entry instanceof Node))
-                this.detachObserver.disconnect();
+        /**
+         * @protected
+         * @readonly
+         * @description The objects currently in focus. Reactive: reading it from an effect subscribes to every change
+         * of the context.
+         */
+        context = __runInitializers(this, _context_initializers, new Set());
+        /**
+         * @readonly
+         * @description Fired once for every object that enters or leaves the context, with the object and whether it
+         * is now in it. Adding an object already there, or removing one that isn't, fires nothing. `set` and `clear`
+         * fire once per object they remove or add, removals first.
+         *
+         * @example
+         * ```ts
+         * GradumContextManager.instance.onChange.add((object, inContext) => {
+         *     if (inContext) presence.broadcast(object);
+         * });
+         * ```
+         */
+        onChange = (__runInitializers(this, _context_extraInitializers), new Delegate());
+        /**
+         * @description The default for every function's `updateSelected` argument: whether adding and removing
+         * objects also sets their `gradum(object).selected`. Defaults to `true`.
+         */
+        updateSelected = true;
+        /**
+         * @description The default for `remove`'s `removeDescendants` argument: whether removing a node also removes
+         * every object in the context that is inside it. Defaults to `true`.
+         */
+        removeDescendants = true;
+        /**
+         * @description Whether a node that leaves the document is also removed from the context, shortly after. A node
+         * added to the context before it enters the document stays until it has entered and left it. Models are not
+         * affected. Defaults to `true`.
+         */
+        removeOnDetach = true;
+        detachObserver = new MutationObserver(() => this.refreshConnected());
+        //The nodes in focus that have been in the document: only those can leave it.
+        connected = new WeakSet();
+        /**
+         * @constructor
+         * @description Create a context manager and register it in {@link GradumContextManager.allManagers}.
+         * To use it by default, assign it to {@link GradumEventManager.contextManager}.
+         */
+        constructor() {
+            GradumContextManager.managers.push(this);
         }
-        if (updateSelected)
-            this.markSelected(object, false);
-        return true;
-    }
-    /**
-     * @private
-     * @function watch
-     * @description Start noticing when a node leaves the document, including through a shadow root it is in.
-     * @param {Node} node - The node.
-     */
-    watch(node) {
-        this.detachObserver.observe(document, { childList: true, subtree: true });
-        if (!node.isConnected)
-            return;
-        this.connected.add(node);
-        for (let root = node.getRootNode(); root instanceof ShadowRoot; root = root.host.getRootNode())
-            this.detachObserver.observe(root, { childList: true, subtree: true });
-    }
-    /**
-     * @private
-     * @function refreshConnected
-     * @description Remove the nodes that have left the document. Runs once the changes are over, so a node that
-     * was only moved is already back.
-     */
-    refreshConnected() {
-        for (const object of this.objects) {
-            if (!(object instanceof Node))
-                continue;
-            if (object.isConnected)
+        /**
+         * @readonly
+         * @description The objects currently in focus, in the order they were added. A copy: mutating it does
+         * not change the context. Reactive, like {@link size} and {@link has}: an `@effect` reading it runs again
+         * when the context changes.
+         */
+        get objects() {
+            return Array.from(this.context);
+        }
+        /**
+         * @readonly
+         * @description How many objects are in focus.
+         */
+        get size() {
+            return this.context.size;
+        }
+        /**
+         * @function has
+         * @description Whether an object is in focus.
+         * @param {object} object - The object to check.
+         * @returns {boolean} `true` if it is in the context.
+         */
+        has(object) {
+            return this.context.has(object);
+        }
+        /**
+         * @function set
+         * @description Make one object the whole context: every other object is removed, then this one is added.
+         * @param {object} object - The object to focus on.
+         * @param {boolean} [updateSelected=this.updateSelected] - Also deselect the removed objects and select this one.
+         * @returns {this} The manager, for chaining.
+         */
+        set(object, updateSelected = this.updateSelected) {
+            //Every other object goes anyway, so there is nothing to cascade, and the one kept is never caught
+            //up in its ancestor's removal (which would deselect it only to select it again).
+            for (const entry of this.objects) {
+                if (entry !== object)
+                    this.delete(entry, updateSelected);
+            }
+            return this.add(object, updateSelected);
+        }
+        /**
+         * @function add
+         * @description Add an object to the context. Does nothing to the set if it is already there.
+         * @param {object} object - The object to add.
+         * @param {boolean} [updateSelected=this.updateSelected] - Also set `gradum(object).selected` to `true`.
+         * @returns {this} The manager, for chaining.
+         */
+        add(object, updateSelected = this.updateSelected) {
+            if (!object)
+                return this;
+            const added = !this.context.has(object);
+            this.context.add(object);
+            if (object instanceof Node)
                 this.watch(object);
-            else if (this.removeOnDetach && this.connected.has(object))
-                this.remove(object);
+            if (updateSelected)
+                this.markSelected(object, true);
+            if (added)
+                this.announce(object, true);
+            return this;
         }
-    }
-    /**
-     * @protected
-     * @function markSelected
-     * @description Set `gradum(...).selected` on an object, and, for a model, on every element attached to it.
-     * When deselecting, an element that is still in the context, directly or through its model, stays selected.
-     * @param {object} object - The object added or removed.
-     * @param {boolean} value - Whether it is now selected.
-     */
-    markSelected(object, value) {
-        gradum(object).selected = value || this.isSelectedThroughContext(object);
-        if (!(object instanceof GradumModel))
-            return;
-        for (const element of object.attachedElements) {
-            gradum(element).selected = value || this.isSelectedThroughContext(element);
+        /**
+         * @function remove
+         * @description Remove an object from the context and, if asked, every object in the context that is inside
+         * it (when it is a node). Does nothing if it isn't there.
+         * @param {object} object - The object to remove.
+         * @param {boolean} [updateSelected=this.updateSelected] - Also set `gradum(...).selected` to `false` on
+         * each object removed.
+         * @param {boolean} [removeDescendants=this.removeDescendants] - Also remove the objects in the context that
+         * are inside it.
+         * @returns {this} The manager, for chaining.
+         */
+        remove(object, updateSelected = this.updateSelected, removeDescendants = this.removeDescendants) {
+            if (!this.delete(object, updateSelected))
+                return this;
+            if (!removeDescendants || !(object instanceof Node))
+                return this;
+            for (const entry of this.objects) {
+                if (this.isInside(entry, object))
+                    this.delete(entry, updateSelected);
+            }
+            return this;
         }
-    }
-    /**
-     * @protected
-     * @function isSelectedThroughContext
-     * @description Whether an object is in the context, directly or through the model it is attached to.
-     * @param {object} object - The object.
-     * @returns {boolean} `true` if it should stay selected.
-     */
-    isSelectedThroughContext(object) {
-        if (this.context.has(object))
+        /**
+         * @function clear
+         * @description Remove every object from the context.
+         * @param {boolean} [updateSelected=this.updateSelected] - Also set `gradum(object).selected` to `false` on each.
+         * @returns {this} The manager, for chaining.
+         */
+        clear(updateSelected = this.updateSelected) {
+            for (const object of this.objects)
+                this.delete(object, updateSelected);
+            return this;
+        }
+        /**
+         * @function apply
+         * @description Run a callback on every object in focus, in the order they were added. Iterates over a copy,
+         * so the callback may change the context.
+         * @param {(object: object, index: number) => void} callback - Called with each object and its index.
+         * @returns {this} The manager, for chaining.
+         */
+        apply(callback) {
+            this.objects.forEach((object, index) => callback(object, index));
+            return this;
+        }
+        closest(type) {
+            for (const object of this.objects) {
+                const match = gradum(object).closest(type);
+                if (match)
+                    return match;
+            }
+            return null;
+        }
+        /**
+         * @function closestPiece
+         * @description Find the nearest piece of the given class, starting from each object in focus in turn, and return
+         * the first match. Same matching as `gradum(object).closestPiece()`.
+         * @param {new (...args: any[]) => Type} type - The piece class to match.
+         * @returns {Type | null} The first match, or `null` if no object in focus has one.
+         */
+        closestPiece(type) {
+            for (const object of this.objects) {
+                const match = gradum(object).closestPiece(type);
+                if (match)
+                    return match;
+            }
+            return null;
+        }
+        closestAll(type) {
+            const matches = new Set();
+            for (const object of this.objects) {
+                const match = gradum(object).closest(type);
+                if (match)
+                    matches.add(match);
+            }
+            return Array.from(matches);
+        }
+        /**
+         * @protected
+         * @function delete
+         * @description Remove one object from the set, without touching the objects inside it.
+         * @param {object} object - The object to remove.
+         * @param {boolean} updateSelected - Also set `gradum(object).selected` to `false`.
+         * @returns {boolean} Whether it was in the context.
+         */
+        delete(object, updateSelected) {
+            if (!this.context.delete(object))
+                return false;
+            if (object instanceof Node) {
+                this.connected.delete(object);
+                if (!this.objects.some(entry => entry instanceof Node))
+                    this.detachObserver.disconnect();
+            }
+            if (updateSelected)
+                this.markSelected(object, false);
+            this.announce(object, false);
             return true;
-        const model = gradum(object).model;
-        return !!model && this.context.has(model);
-    }
-    /**
-     * @protected
-     * @function isInside
-     * @description Whether an object is a node strictly inside another, crossing shadow roots on the way up.
-     * @param {object} object - The possible descendant.
-     * @param {Node} ancestor - The possible ancestor.
-     * @returns {boolean} `true` if `ancestor` contains `object` and is not `object` itself.
-     */
-    isInside(object, ancestor) {
-        if (!(object instanceof Node) || object === ancestor)
-            return false;
-        let node = object;
-        while (node) {
-            node = node.parentNode ?? (node instanceof ShadowRoot ? node.host : null);
-            if (node === ancestor)
-                return true;
         }
-        return false;
-    }
-}
+        /**
+         * @private
+         * @function announce
+         * @description Tell the effects reading the context and the subscribers of {@link onChange} that an object
+         * entered or left it.
+         * @param {object} object - The object.
+         * @param {boolean} inContext - Whether it is now in the context.
+         */
+        announce(object, inContext) {
+            markDirty(this, "context");
+            this.onChange.fire(object, inContext);
+        }
+        /**
+         * @private
+         * @function watch
+         * @description Start noticing when a node leaves the document, including through a shadow root it is in.
+         * @param {Node} node - The node.
+         */
+        watch(node) {
+            this.detachObserver.observe(document, { childList: true, subtree: true });
+            if (!node.isConnected)
+                return;
+            this.connected.add(node);
+            for (let root = node.getRootNode(); root instanceof ShadowRoot; root = root.host.getRootNode())
+                this.detachObserver.observe(root, { childList: true, subtree: true });
+        }
+        /**
+         * @private
+         * @function refreshConnected
+         * @description Remove the nodes that have left the document. Runs once the changes are over, so a node that
+         * was only moved is already back.
+         */
+        refreshConnected() {
+            for (const object of this.objects) {
+                if (!(object instanceof Node))
+                    continue;
+                if (object.isConnected)
+                    this.watch(object);
+                else if (this.removeOnDetach && this.connected.has(object))
+                    this.remove(object);
+            }
+        }
+        /**
+         * @protected
+         * @function markSelected
+         * @description Set `gradum(...).selected` on an object, and, for a model, on every element attached to it.
+         * When deselecting, an element that is still in the context, directly or through its model, stays selected.
+         * @param {object} object - The object added or removed.
+         * @param {boolean} value - Whether it is now selected.
+         */
+        markSelected(object, value) {
+            gradum(object).selected = value || this.isSelectedThroughContext(object);
+            if (!(object instanceof GradumModel))
+                return;
+            for (const element of object.attachedElements) {
+                gradum(element).selected = value || this.isSelectedThroughContext(element);
+            }
+        }
+        /**
+         * @protected
+         * @function isSelectedThroughContext
+         * @description Whether an object is in the context, directly or through the model it is attached to.
+         * @param {object} object - The object.
+         * @returns {boolean} `true` if it should stay selected.
+         */
+        isSelectedThroughContext(object) {
+            if (this.context.has(object))
+                return true;
+            const model = gradum(object).model;
+            return !!model && this.context.has(model);
+        }
+        /**
+         * @protected
+         * @function isInside
+         * @description Whether an object is a node strictly inside another, crossing shadow roots on the way up.
+         * @param {object} object - The possible descendant.
+         * @param {Node} ancestor - The possible ancestor.
+         * @returns {boolean} `true` if `ancestor` contains `object` and is not `object` itself.
+         */
+        isInside(object, ancestor) {
+            if (!(object instanceof Node) || object === ancestor)
+                return false;
+            let node = object;
+            while (node) {
+                node = node.parentNode ?? (node instanceof ShadowRoot ? node.host : null);
+                if (node === ancestor)
+                    return true;
+            }
+            return false;
+        }
+    };
+})();
 
 //TODO Create merged events maybe --> fire event x when "mousedown" | "touchstart" | "mousemove" etc.
 /**
@@ -12459,15 +12622,18 @@ function setupElementFunctions() {
                     this.model.id = dataId;
                 mvcUpdated = true;
             }
+            //Initialized together at the end, once the element's other properties are in place.
             const mvc = gradum(props, true).extract(MvcFields);
-            for (const [key, value] of Object.entries(mvc)) {
-                try {
-                    this[key] = value;
-                    mvcUpdated = true;
+            withPendingPass(this.element, () => {
+                for (const [key, value] of Object.entries(mvc)) {
+                    try {
+                        this[key] = value;
+                        mvcUpdated = true;
+                    }
+                    catch {
+                    }
                 }
-                catch {
-                }
-            }
+            });
         }
         if (element) {
             const elementProps = gradum(props, true).extract(["text", "style",
@@ -14591,8 +14757,9 @@ let GradumNodeList = (() => {
             this.add(...values);
         }
         /**
-         * @description Whether to observe added `HTMLCollection`s and `NodeListOf` instances for DOM
-         * mutations, automatically firing {@link onChanged} when nodes are added or removed from the DOM.
+         * @description Whether to watch the live `HTMLCollection`s and `NodeList`s in the list, so that
+         * {@link onChanged} also reports the nodes the DOM adds to them or takes out of them. Holds for the collection
+         * itself, so a collection that is still empty when this is turned on is watched as well.
          */
         set observeDomLists(value) {
             if (value) {
@@ -15005,36 +15172,43 @@ let GradumNodeList = (() => {
         }
         /**
          * @function attachObserver
-         * @description Attaches a `MutationObserver` to the parent of the first node in the given DOM
-         * list, firing {@link onChanged} when nodes matching the list are added to or removed from the DOM.
-         * Does nothing if an observer is already attached for this list, or if no parent node is found.
-         * @param {HTMLCollection | NodeListOf<Type & Node>} domList - The DOM list to observe.
+         * @description Watch a DOM list, firing {@link onChanged} for each node it gains or loses. After every batch of
+         * DOM changes, the list's members are compared with what they were, so it works for any live collection —
+         * `children`, `childNodes`, `getElementsByClassName`... — including one that is still empty. Watches the
+         * document, and the shadow roots its nodes are in. Does nothing if the list is already watched.
+         * @param {HTMLCollection | NodeListOf<Type & Node>} domList - The DOM list to watch.
+         * @protected
          */
         attachObserver(domList) {
             if (this.domListObservers.has(domList))
                 return;
-            const firstNode = domList[0];
-            const parent = firstNode?.parentElement ?? firstNode?.parentNode;
-            if (!parent)
-                return;
-            const snapshot = new Set(Array.from(domList));
-            const observer = new MutationObserver(mutations => mutations.forEach(mutation => {
-                mutation.addedNodes.forEach(node => {
-                    const obj = node;
-                    if (snapshot.has(obj) || this.ignoredMap.get(obj) || node.parentNode !== parent)
-                        return;
-                    snapshot.add(obj);
-                    this.onChanged.fire(obj, "added");
-                });
-                mutation.removedNodes.forEach(node => {
-                    const obj = node;
-                    if (!snapshot.has(obj) || this.ignoredMap.get(obj))
-                        return;
-                    snapshot.delete(obj);
-                    this.onChanged.fire(obj, "removed");
-                });
-            }));
-            observer.observe(parent, { childList: true, subtree: true });
+            let members = new Set(Array.from(domList));
+            const watched = new Set();
+            const watch = (nodes) => {
+                for (const node of nodes) {
+                    const root = node instanceof Node ? node.getRootNode() : undefined;
+                    if (!(root instanceof ShadowRoot) || watched.has(root))
+                        continue;
+                    watched.add(root);
+                    observer.observe(root, { childList: true, subtree: true });
+                }
+            };
+            const observer = new MutationObserver(() => {
+                const current = new Set(Array.from(domList));
+                for (const node of members) {
+                    if (!current.has(node) && !this.ignoredMap.get(node))
+                        this.onChanged.fire(node, "removed");
+                }
+                for (const node of current) {
+                    if (!members.has(node) && !this.ignoredMap.get(node))
+                        this.onChanged.fire(node, "added");
+                }
+                members = current;
+                watch(current);
+            });
+            observer.observe(document, { childList: true, subtree: true });
+            watched.add(document);
+            watch(members);
             this.domListObservers.set(domList, observer);
         }
         /**

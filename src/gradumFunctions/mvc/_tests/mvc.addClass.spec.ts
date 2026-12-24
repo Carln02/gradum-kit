@@ -46,7 +46,10 @@ describe("the add methods accept a class", () => {
 
     it("works for every other role", () => {
         const host = AddHost.create() as any;
-        gradum(host).addHandler(TagHandler).addInteractor(TagInteractor).addTool(TagTool).addConstrainer(TagConstrainer);
+        gradum(host).addHandler(TagHandler);
+        gradum(host).addInteractor(TagInteractor);
+        gradum(host).addTool(TagTool);
+        gradum(host).addConstrainer(TagConstrainer);
         expect(gradum(host).getHandler("tag")).toBeInstanceOf(TagHandler);
         expect(gradum(host).getHandler("tag").model).toBe(host.model);
         expect(gradum(host).getInteractor("tag")).toBeInstanceOf(TagInteractor);
@@ -58,7 +61,8 @@ describe("the add methods accept a class", () => {
         class BareHost extends GradumElement {}
         define(BareHost, "test-add-class-bare-host");
         const host = BareHost.create({parent: document.body}) as any;
-        gradum(host).addOperator(TagOperator).addTool(TagTool);
+        gradum(host).addOperator(TagOperator);
+        gradum(host).addTool(TagTool);
         expect(host.querySelector(".tag")).not.toBeNull();
         expect(gradum(host).isTool()).toBe(true);
     });

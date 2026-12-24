@@ -634,6 +634,33 @@ describe("GradumNodeList", () => {
     });
 
     describe("observeDomLists", () => {
+        it("watches a collection that is still empty when it is turned on", async () => {
+            const list = new GradumNodeList<Element>(parent.children);
+            list.observeDomLists = true;
+
+            const log = collectChanges(list);
+            const a = document.createElement("div");
+            parent.appendChild(a);
+            await wait();
+            parent.removeChild(a);
+            await wait();
+
+            expect(log).toEqual([{entry: a, state: "added"}, {entry: a, state: "removed"}]);
+        });
+
+        it("reports nothing for a node moved within the collection", async () => {
+            const a = document.createElement("div"), b = document.createElement("div");
+            parent.append(a, b);
+            const list = new GradumNodeList<Element>(parent.children);
+            list.observeDomLists = true;
+
+            const log = collectChanges(list);
+            parent.insertBefore(b, a);
+            await wait();
+
+            expect(log).toHaveLength(0);
+        });
+
         it("fires onChanged added when a node is added to the DOM", async () => {
             const a = document.createElement("span");
             parent.appendChild(a);

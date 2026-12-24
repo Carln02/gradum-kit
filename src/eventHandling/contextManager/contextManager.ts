@@ -2,6 +2,11 @@ import {gradum} from "../../gradumFunctions/gradumFunctions";
 import {ValidElement, ValidTag} from "../../types/element.types";
 import {GradumModel} from "../../mvc/model/model";
 import {GradumEventManager} from "../gradumEventManager/gradumEventManager";
+import {Delegate} from "../../gradumComponents/datatypes/delegate/delegate";
+import {markDirty, signal} from "../../decorators/reactivity/reactivity";
+import type {GradumView} from "../../mvc/view/view";
+import type {GradumHandler} from "../../mvc/handler/handler";
+import type {GradumOperator} from "../../mvc/operator/operator";
 
 /**
  * @class GradumContextManager
@@ -24,6 +29,10 @@ import {GradumEventManager} from "../gradumEventManager/gradumEventManager";
  *
  * A node that leaves the document leaves the context too, unless {@link GradumContextManager.removeOnDetach} is
  * turned off. Moving a node elsewhere in the document keeps it in focus.
+ *
+ * To follow the context as a whole, subscribe to {@link GradumContextManager.onChange}, or read
+ * {@link GradumContextManager.objects}, {@link GradumContextManager.size} or {@link GradumContextManager.has} in an
+ * `@effect`: they are reactive, so the effect runs again whenever the context changes.
  *
  * Each {@link GradumEventManager} has its own, at {@link GradumEventManager.contextManager}. Most applications
  * need only the default one, reached through {@link GradumContextManager.instance}.
@@ -62,9 +71,25 @@ class GradumContextManager {
     /**
      * @protected
      * @readonly
-     * @description The objects currently in focus.
+     * @description The objects currently in focus. Reactive: reading it from an effect subscribes to every change
+     * of the context.
      */
-    protected readonly context: Set<object> = new Set();
+    @signal protected readonly context: Set<object> = new Set();
+
+    /**
+     * @readonly
+     * @description Fired once for every object that enters or leaves the context, with the object and whether it
+     * is now in it. Adding an object already there, or removing one that isn't, fires nothing. `set` and `clear`
+     * fire once per object they remove or add, removals first.
+     *
+     * @example
+     * ```ts
+     * GradumContextManager.instance.onChange.add((object, inContext) => {
+     *     if (inContext) presence.broadcast(object);
+     * });
+     * ```
+     */
+    public readonly onChange: Delegate<(object: object, inContext: boolean) => void> = new Delegate();
 
     /**
      * @description The default for every function's `updateSelected` argument: whether adding and removing
@@ -101,7 +126,8 @@ class GradumContextManager {
     /**
      * @readonly
      * @description The objects currently in focus, in the order they were added. A copy: mutating it does
-     * not change the context.
+     * not change the context. Reactive, like {@link size} and {@link has}: an `@effect` reading it runs again
+     * when the context changes.
      */
     public get objects(): object[] {
         return Array.from(this.context);
@@ -150,9 +176,11 @@ class GradumContextManager {
      */
     public add(object: object, updateSelected: boolean = this.updateSelected): this {
         if (!object) return this;
+        const added = !this.context.has(object);
         this.context.add(object);
         if (object instanceof Node) this.watch(object);
         if (updateSelected) this.markSelected(object, true);
+        if (added) this.announce(object, true);
         return this;
     }
 
@@ -207,15 +235,34 @@ class GradumContextManager {
      * @function closest
      * @description Find the closest ancestor (or self) matching a type, starting from each object in focus in
      * turn, and return the first match. Same matching as `gradum(el).closest()`.
-     * @param {string | (new (...args: any[]) => Element)} type - Tag name, CSS selector, or element constructor.
+     * @param {string | (new (...args: any[]) => object)} type - Tag name, CSS selector, element constructor, or the
+     * class of an MVC piece, which matches the nearest element holding one.
      * @returns {Element | null} The first match, or `null` if no object in focus has one.
      */
     public closest<Tag extends ValidTag>(type: Tag): ValidElement<Tag> | null;
     public closest<Type extends Element>(type: new (...args: any[]) => Type): Type | null;
+    public closest(type: new (...args: any[]) => GradumView | GradumOperator | GradumHandler): Element | null;
     public closest(type: string): Element | null;
-    public closest(type: string | (new (...args: any[]) => Element)): Element | null {
+    public closest(type: string | (new (...args: any[]) => object)): Element | null {
         for (const object of this.objects) {
             const match = gradum(object).closest(type as any);
+            if (match) return match;
+        }
+        return null;
+    }
+
+    /**
+     * @function closestPiece
+     * @description Find the nearest piece of the given class, starting from each object in focus in turn, and return
+     * the first match. Same matching as `gradum(object).closestPiece()`.
+     * @param {new (...args: any[]) => Type} type - The piece class to match.
+     * @returns {Type | null} The first match, or `null` if no object in focus has one.
+     */
+    public closestPiece<Type extends GradumView | GradumOperator | GradumHandler>(
+        type: new (...args: any[]) => Type
+    ): Type | null {
+        for (const object of this.objects) {
+            const match = gradum(object).closestPiece(type);
             if (match) return match;
         }
         return null;
@@ -225,13 +272,15 @@ class GradumContextManager {
      * @function closestAll
      * @description Find the closest ancestor (or self) matching a type for every object in focus. Objects that
      * share an ancestor yield it once.
-     * @param {string | (new (...args: any[]) => Element)} type - Tag name, CSS selector, or element constructor.
+     * @param {string | (new (...args: any[]) => object)} type - Tag name, CSS selector, element constructor, or the
+     * class of an MVC piece, which matches the nearest element holding one.
      * @returns {Element[]} The distinct matches, in the order of the objects they were found from.
      */
     public closestAll<Tag extends ValidTag>(type: Tag): ValidElement<Tag>[];
     public closestAll<Type extends Element>(type: new (...args: any[]) => Type): Type[];
+    public closestAll(type: new (...args: any[]) => GradumView | GradumOperator | GradumHandler): Element[];
     public closestAll(type: string): Element[];
-    public closestAll(type: string | (new (...args: any[]) => Element)): Element[] {
+    public closestAll(type: string | (new (...args: any[]) => object)): Element[] {
         const matches = new Set<Element>();
         for (const object of this.objects) {
             const match = gradum(object).closest(type as any);
@@ -255,7 +304,21 @@ class GradumContextManager {
             if (!this.objects.some(entry => entry instanceof Node)) this.detachObserver.disconnect();
         }
         if (updateSelected) this.markSelected(object, false);
+        this.announce(object, false);
         return true;
+    }
+
+    /**
+     * @private
+     * @function announce
+     * @description Tell the effects reading the context and the subscribers of {@link onChange} that an object
+     * entered or left it.
+     * @param {object} object - The object.
+     * @param {boolean} inContext - Whether it is now in the context.
+     */
+    private announce(object: object, inContext: boolean): void {
+        markDirty(this, "context");
+        this.onChange.fire(object, inContext);
     }
 
     /**

@@ -17,10 +17,10 @@ import {CollectionView} from "./collection.view";
  *
  * Swap the subclass to change what happens when the contents do not fit — see
  * {@link CollectionScrollFitOperator}, {@link CollectionShrinkFitOperator} and {@link CollectionGrowFitOperator}.
- * All three answer to the key `"fit"`, so one can be taken out and another put in:
+ * All three answer to the key `"fit"`, so one can take another's place:
  *
  * ```ts
- * gradum(collection).removeOperator("fit").addOperator(new CollectionShrinkFitOperator());
+ * gradum(collection).replaceOperator(CollectionShrinkFitOperator);
  * ```
  */
 export abstract class CollectionFitOperator extends GradumOperator<Collection, CollectionView, CollectionModel> {

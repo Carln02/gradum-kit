@@ -11,7 +11,7 @@ import {equalToAny} from "../../utils/computations/equity";
 import {isUndefined} from "../../utils/dataManipulation/misc";
 import {ElementFunctionsUtils} from "./element.utils";
 import {GradumElementProperties} from "../../gradumElement/gradumElement.types";
-import {MvcFields} from "../mvc/mvc";
+import {MvcFields, withPendingPass} from "../mvc/mvc";
 import {GradumElement} from "../../gradumElement/gradumElement";
 import {GradumBaseElement} from "../../gradumElement/gradumBaseElement/gradumBaseElement";
 import {GradumProxiedElement} from "../../gradumElement/gradumProxiedElement/gradumProxiedElement";
@@ -79,14 +79,17 @@ export function setupElementFunctions() {
                 mvcUpdated = true;
             }
 
+            //Initialized together at the end, once the element's other properties are in place.
             const mvc = gradum(props, true).extract(MvcFields);
-            for (const [key, value] of Object.entries(mvc)) {
-                try {
-                    this[key] = value;
-                    mvcUpdated = true;
-                } catch {
+            withPendingPass(this.element, () => {
+                for (const [key, value] of Object.entries(mvc)) {
+                    try {
+                        this[key] = value;
+                        mvcUpdated = true;
+                    } catch {
+                    }
                 }
-            }
+            });
         }
 
         if (element) {

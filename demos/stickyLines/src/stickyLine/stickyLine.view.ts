@@ -11,11 +11,6 @@ export class StickyLineView extends GradumView<StickyLine, StickyLineModel> {
     public startHandle: Square;
     public endHandle: Square;
 
-    public initialize(): void {
-        super.initialize();
-        requestAnimationFrame(() => gradum(this).getConstrainerObjectList().add(this.line, this.startHandle, this.endHandle));
-    }
-
     protected setupUIElements() {
         super.setupUIElements();
         this.svg = element({tag: "svg", namespace: SvgNamespace, width: "100%" as any, height: "100%" as any}) as SVGSVGElement;

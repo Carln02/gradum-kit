@@ -3675,8 +3675,9 @@ declare class GradumNodeList<Type extends object = object> {
      */
     constructor(...values: (Type | NodeListType<Type>)[]);
     /**
-     * @description Whether to observe added `HTMLCollection`s and `NodeListOf` instances for DOM
-     * mutations, automatically firing {@link onChanged} when nodes are added or removed from the DOM.
+     * @description Whether to watch the live `HTMLCollection`s and `NodeList`s in the list, so that
+     * {@link onChanged} also reports the nodes the DOM adds to them or takes out of them. Holds for the collection
+     * itself, so a collection that is still empty when this is turned on is watched as well.
      */
     set observeDomLists(value: boolean);
     /**
@@ -3868,10 +3869,12 @@ declare class GradumNodeList<Type extends object = object> {
     protected insertOrRemoveSlot(slot: NodeListSlot<Type>, state: "added" | "removed", index?: number): number;
     /**
      * @function attachObserver
-     * @description Attaches a `MutationObserver` to the parent of the first node in the given DOM
-     * list, firing {@link onChanged} when nodes matching the list are added to or removed from the DOM.
-     * Does nothing if an observer is already attached for this list, or if no parent node is found.
-     * @param {HTMLCollection | NodeListOf<Type & Node>} domList - The DOM list to observe.
+     * @description Watch a DOM list, firing {@link onChanged} for each node it gains or loses. After every batch of
+     * DOM changes, the list's members are compared with what they were, so it works for any live collection —
+     * `children`, `childNodes`, `getElementsByClassName`... — including one that is still empty. Watches the
+     * document, and the shadow roots its nodes are in. Does nothing if the list is already watched.
+     * @param {HTMLCollection | NodeListOf<Type & Node>} domList - The DOM list to watch.
+     * @protected
      */
     protected attachObserver(domList: HTMLCollection | NodeListOf<Type & Node>): void;
     /**
@@ -5287,6 +5290,10 @@ declare class GradumEventManagerModel extends GradumModel {
  * A node that leaves the document leaves the context too, unless {@link GradumContextManager.removeOnDetach} is
  * turned off. Moving a node elsewhere in the document keeps it in focus.
  *
+ * To follow the context as a whole, subscribe to {@link GradumContextManager.onChange}, or read
+ * {@link GradumContextManager.objects}, {@link GradumContextManager.size} or {@link GradumContextManager.has} in an
+ * `@effect`: they are reactive, so the effect runs again whenever the context changes.
+ *
  * Each {@link GradumEventManager} has its own, at {@link GradumEventManager.contextManager}. Most applications
  * need only the default one, reached through {@link GradumContextManager.instance}.
  */
@@ -5314,9 +5321,24 @@ declare class GradumContextManager {
     /**
      * @protected
      * @readonly
-     * @description The objects currently in focus.
+     * @description The objects currently in focus. Reactive: reading it from an effect subscribes to every change
+     * of the context.
      */
     protected readonly context: Set<object>;
+    /**
+     * @readonly
+     * @description Fired once for every object that enters or leaves the context, with the object and whether it
+     * is now in it. Adding an object already there, or removing one that isn't, fires nothing. `set` and `clear`
+     * fire once per object they remove or add, removals first.
+     *
+     * @example
+     * ```ts
+     * GradumContextManager.instance.onChange.add((object, inContext) => {
+     *     if (inContext) presence.broadcast(object);
+     * });
+     * ```
+     */
+    readonly onChange: Delegate<(object: object, inContext: boolean) => void>;
     /**
      * @description The default for every function's `updateSelected` argument: whether adding and removing
      * objects also sets their `gradum(object).selected`. Defaults to `true`.
@@ -5344,7 +5366,8 @@ declare class GradumContextManager {
     /**
      * @readonly
      * @description The objects currently in focus, in the order they were added. A copy: mutating it does
-     * not change the context.
+     * not change the context. Reactive, like {@link size} and {@link has}: an `@effect` reading it runs again
+     * when the context changes.
      */
     get objects(): object[];
     /**
@@ -5406,21 +5429,33 @@ declare class GradumContextManager {
      * @function closest
      * @description Find the closest ancestor (or self) matching a type, starting from each object in focus in
      * turn, and return the first match. Same matching as `gradum(el).closest()`.
-     * @param {string | (new (...args: any[]) => Element)} type - Tag name, CSS selector, or element constructor.
+     * @param {string | (new (...args: any[]) => object)} type - Tag name, CSS selector, element constructor, or the
+     * class of an MVC piece, which matches the nearest element holding one.
      * @returns {Element | null} The first match, or `null` if no object in focus has one.
      */
     closest<Tag extends ValidTag>(type: Tag): ValidElement<Tag> | null;
     closest<Type extends Element>(type: new (...args: any[]) => Type): Type | null;
+    closest(type: new (...args: any[]) => GradumView | GradumOperator | GradumHandler): Element | null;
     closest(type: string): Element | null;
+    /**
+     * @function closestPiece
+     * @description Find the nearest piece of the given class, starting from each object in focus in turn, and return
+     * the first match. Same matching as `gradum(object).closestPiece()`.
+     * @param {new (...args: any[]) => Type} type - The piece class to match.
+     * @returns {Type | null} The first match, or `null` if no object in focus has one.
+     */
+    closestPiece<Type extends GradumView | GradumOperator | GradumHandler>(type: new (...args: any[]) => Type): Type | null;
     /**
      * @function closestAll
      * @description Find the closest ancestor (or self) matching a type for every object in focus. Objects that
      * share an ancestor yield it once.
-     * @param {string | (new (...args: any[]) => Element)} type - Tag name, CSS selector, or element constructor.
+     * @param {string | (new (...args: any[]) => object)} type - Tag name, CSS selector, element constructor, or the
+     * class of an MVC piece, which matches the nearest element holding one.
      * @returns {Element[]} The distinct matches, in the order of the objects they were found from.
      */
     closestAll<Tag extends ValidTag>(type: Tag): ValidElement<Tag>[];
     closestAll<Type extends Element>(type: new (...args: any[]) => Type): Type[];
+    closestAll(type: new (...args: any[]) => GradumView | GradumOperator | GradumHandler): Element[];
     closestAll(type: string): Element[];
     /**
      * @protected
@@ -5431,6 +5466,15 @@ declare class GradumContextManager {
      * @returns {boolean} Whether it was in the context.
      */
     protected delete(object: object, updateSelected: boolean): boolean;
+    /**
+     * @private
+     * @function announce
+     * @description Tell the effects reading the context and the subscribers of {@link onChange} that an object
+     * entered or left it.
+     * @param {object} object - The object.
+     * @param {boolean} inContext - Whether it is now in the context.
+     */
+    private announce;
     /**
      * @private
      * @function watch
@@ -5976,6 +6020,52 @@ declare class GradumEvent extends Event {
      * @returns {Element | null} The nearest matching element, or `null` if there is none.
      */
     closest(type: string, strict?: Element | boolean, from?: ClosestOrigin): Element | null;
+    /**
+     * @function closest
+     * @description Find the nearest element holding a piece of the given class — view, operator, interactor, tool,
+     * constrainer, or handler — starting from the event target or the event position and walking up, through hit
+     * parents too. For the piece itself, use {@link closestPiece}.
+     * @param {new (...args: any[]) => GradumView | GradumOperator | GradumHandler} type - The piece class to match.
+     * @param {Element | boolean} [strict=true] - When `true`, the element holding the piece must also contain the
+     * event position. Pass an `Element` to test against that element's bounds instead, or `false` to skip it.
+     * @param {ClosestOrigin} [from=ClosestOrigin.target] - Where to start searching from.
+     * @returns {Element | null} The element holding the nearest matching piece, or `null` if there is none.
+     */
+    closest(type: new (...args: any[]) => GradumView | GradumOperator | GradumHandler, strict?: Element | boolean, from?: ClosestOrigin): Element | null;
+    /**
+     * @function closestPiece
+     * @template {GradumView | GradumOperator | GradumHandler} T - The kind of piece to look for.
+     * @description Find the nearest piece of the given class — view, operator, interactor, tool, constrainer, or
+     * handler. The same search as {@link closest} with a piece class, returning the piece rather than the element
+     * holding it.
+     * @param {new (...args: any[]) => T} type - The piece class to match.
+     * @param {Element | boolean} [strict=true] - When `true`, the element holding the piece must also contain the
+     * event position. Pass an `Element` to test against that element's bounds instead, or `false` to skip it.
+     * @param {ClosestOrigin} [from=ClosestOrigin.target] - Where to start searching from.
+     * @returns {T | null} The nearest matching piece, or `null` if there is none.
+     */
+    closestPiece<T extends GradumView | GradumOperator | GradumHandler>(type: new (...args: any[]) => T, strict?: Element | boolean, from?: ClosestOrigin): T | null;
+    /**
+     * @private
+     * @function findClosestPiece
+     * @description The nearest object holding a piece of the given class, with that piece. Shared by
+     * {@link closest} and {@link closestPiece}. Climbs with getParent, so a hit target reaches the element that drew
+     * it and carries on up.
+     * @param {new (...args: any[]) => object} type - The piece class to match.
+     * @param {Element | boolean} strict - Whether, or against what, to test the event position.
+     * @param {ClosestOrigin} from - Where to start searching from.
+     * @returns {[object, object] | undefined} The holder and its piece, or `undefined` if there is none.
+     */
+    private findClosestPiece;
+    /**
+     * @private
+     * @function closestOrigins
+     * @description The objects a `closest` search starts from. Starts from hitTarget rather than target, so a match
+     * painted inside an element is found before the element itself; falls back to target when nothing was hit.
+     * @param {ClosestOrigin} from - Where to start searching from.
+     * @returns {any[]} The starting objects, in order.
+     */
+    private closestOrigins;
     /**
      * @private
      * @function isPositionInsideElement
@@ -13973,6 +14063,15 @@ interface GradumSelector<Type extends object = Node> {
          */
         removeModel(): this;
         /**
+         * @internal
+         * @function findPiece
+         * @description The first piece attached to the element (its view, an operator, interactor, tool,
+         * constrainer, or a handler of its model) that is an instance of the given class.
+         * @param {new (...args: any[]) => Type} type - The class to match.
+         * @returns {Type} The piece, or `undefined` if the element holds none of that class.
+         */
+        findPiece<Type extends object>(type: new (...args: any[]) => Type): Type;
+        /**
          * @function getOperator
          * @category MVC
          * @description Retrieves the attached MVC operator with the given key.
@@ -13983,11 +14082,31 @@ interface GradumSelector<Type extends object = Node> {
         /**
          * @function addOperator
          * @category MVC
-         * @description Adds the given operator to the element's MVC structure.
+         * @description Add a operator to the element's MVC structure, under its `keyName` (or the key derived from its class). Safe to call
+         * whenever the operator is wanted: if one of its class is already there, that one is kept.
+         * - Free key: the operator is added, and initialized if the element already is. Returns `true`.
+         * - Key holding this operator, or another of its class: nothing changes. Returns `true`.
+         * - Key holding a operator of another class: nothing changes, and a warning is logged. Returns `false`; use
+         * {@link replaceOperator} to swap them.
          * @param {MvcInstanceOrConstructor<GradumOperator>} operator - The operator to add, or a class to create it from.
-         * @returns {this} Itself, allowing for method chaining.
+         * @returns {boolean} Whether the element now has this operator, or one of its class, at that key.
+         *
+         * @example
+         * ```ts
+         * gradum(element).addOperator(SelectionOperator);   // attach it if it isn't there yet
+         * ```
          */
-        addOperator(operator: MvcInstanceOrConstructor<GradumOperator>): this;
+        addOperator(operator: MvcInstanceOrConstructor<GradumOperator>): boolean;
+        /**
+         * @function replaceOperator
+         * @category MVC
+         * @description Put a operator on the element's MVC structure under its `keyName` (or the key derived from its class), detaching
+         * whatever operator held that key. Adds it if the key is free. A class is created anew even when an instance
+         * of it is already there.
+         * @param {MvcInstanceOrConstructor<GradumOperator>} operator - The operator to put in place, or a class to create it from.
+         * @returns {boolean} Whether the operator is now at that key.
+         */
+        replaceOperator(operator: MvcInstanceOrConstructor<GradumOperator>): boolean;
         /**
          * @function removeOperator
          * @category MVC
@@ -14008,12 +14127,33 @@ interface GradumSelector<Type extends object = Node> {
         /**
          * @function addHandler
          * @category MVC
-         * @description Adds the given handler to the element's model.
-         * If no model is set, this operation is a no-op.
+         * @description Add a handler to the element's model, under its `keyName` (or the key derived from its class). Safe to call
+         * whenever the handler is wanted: if one of its class is already there, that one is kept.
+         * - Free key: the handler is added, and initialized if the element already is. Returns `true`.
+         * - Key holding this handler, or another of its class: nothing changes. Returns `true`.
+         * - Key holding a handler of another class: nothing changes, and a warning is logged. Returns `false`; use
+         * {@link replaceHandler} to swap them.
+         * Without a model, nothing is added and it returns `false`.
          * @param {MvcInstanceOrConstructor<GradumHandler>} handler - The handler to add, or a class to create it from.
-         * @returns {this} Itself, allowing for method chaining.
+         * @returns {boolean} Whether the element now has this handler, or one of its class, at that key.
+         *
+         * @example
+         * ```ts
+         * gradum(element).addHandler(SelectionHandler);   // attach it if it isn't there yet
+         * ```
          */
-        addHandler(handler: MvcInstanceOrConstructor<GradumHandler>): this;
+        addHandler(handler: MvcInstanceOrConstructor<GradumHandler>): boolean;
+        /**
+         * @function replaceHandler
+         * @category MVC
+         * @description Put a handler on the element's model under its `keyName` (or the key derived from its class), detaching
+         * whatever handler held that key. Adds it if the key is free. A class is created anew even when an instance
+         * of it is already there.
+         * Without a model, nothing is added and it returns `false`.
+         * @param {MvcInstanceOrConstructor<GradumHandler>} handler - The handler to put in place, or a class to create it from.
+         * @returns {boolean} Whether the handler is now at that key.
+         */
+        replaceHandler(handler: MvcInstanceOrConstructor<GradumHandler>): boolean;
         /**
          * @function removeHandler
          * @category MVC
@@ -14034,11 +14174,31 @@ interface GradumSelector<Type extends object = Node> {
         /**
          * @function addInteractor
          * @category MVC
-         * @description Adds the given interactor to the element's MVC structure.
+         * @description Add a interactor to the element's MVC structure, under its `keyName` (or the key derived from its class). Safe to call
+         * whenever the interactor is wanted: if one of its class is already there, that one is kept.
+         * - Free key: the interactor is added, and initialized if the element already is. Returns `true`.
+         * - Key holding this interactor, or another of its class: nothing changes. Returns `true`.
+         * - Key holding a interactor of another class: nothing changes, and a warning is logged. Returns `false`; use
+         * {@link replaceInteractor} to swap them.
          * @param {MvcInstanceOrConstructor<GradumInteractor>} interactor - The interactor to add, or a class to create it from.
-         * @returns {this} Itself, allowing for method chaining.
+         * @returns {boolean} Whether the element now has this interactor, or one of its class, at that key.
+         *
+         * @example
+         * ```ts
+         * gradum(element).addInteractor(SelectionInteractor);   // attach it if it isn't there yet
+         * ```
          */
-        addInteractor(interactor: MvcInstanceOrConstructor<GradumInteractor>): this;
+        addInteractor(interactor: MvcInstanceOrConstructor<GradumInteractor>): boolean;
+        /**
+         * @function replaceInteractor
+         * @category MVC
+         * @description Put a interactor on the element's MVC structure under its `keyName` (or the key derived from its class), detaching
+         * whatever interactor held that key. Adds it if the key is free. A class is created anew even when an instance
+         * of it is already there.
+         * @param {MvcInstanceOrConstructor<GradumInteractor>} interactor - The interactor to put in place, or a class to create it from.
+         * @returns {boolean} Whether the interactor is now at that key.
+         */
+        replaceInteractor(interactor: MvcInstanceOrConstructor<GradumInteractor>): boolean;
         /**
          * @function removeInteractor
          * @category MVC
@@ -14058,11 +14218,31 @@ interface GradumSelector<Type extends object = Node> {
         /**
          * @function addTool
          * @category MVC
-         * @description Adds the given tool to the element's MVC structure.
+         * @description Add a tool to the element's MVC structure, under its `keyName` (or the key derived from its class). Safe to call
+         * whenever the tool is wanted: if one of its class is already there, that one is kept.
+         * - Free key: the tool is added, and initialized if the element already is. Returns `true`.
+         * - Key holding this tool, or another of its class: nothing changes. Returns `true`.
+         * - Key holding a tool of another class: nothing changes, and a warning is logged. Returns `false`; use
+         * {@link replaceTool} to swap them.
          * @param {MvcInstanceOrConstructor<GradumTool>} tool - The tool to add, or a class to create it from.
-         * @returns {this} Itself, allowing for method chaining.
+         * @returns {boolean} Whether the element now has this tool, or one of its class, at that key.
+         *
+         * @example
+         * ```ts
+         * gradum(element).addTool(SelectionTool);   // attach it if it isn't there yet
+         * ```
          */
-        addTool(tool: MvcInstanceOrConstructor<GradumTool>): this;
+        addTool(tool: MvcInstanceOrConstructor<GradumTool>): boolean;
+        /**
+         * @function replaceTool
+         * @category MVC
+         * @description Put a tool on the element's MVC structure under its `keyName` (or the key derived from its class), detaching
+         * whatever tool held that key. Adds it if the key is free. A class is created anew even when an instance
+         * of it is already there.
+         * @param {MvcInstanceOrConstructor<GradumTool>} tool - The tool to put in place, or a class to create it from.
+         * @returns {boolean} Whether the tool is now at that key.
+         */
+        replaceTool(tool: MvcInstanceOrConstructor<GradumTool>): boolean;
         /**
          * @function removeTool
          * @category MVC
@@ -14083,11 +14263,31 @@ interface GradumSelector<Type extends object = Node> {
         /**
          * @function addConstrainer
          * @category MVC
-         * @description Adds the given constrainer to the element's MVC structure.
+         * @description Add a constrainer to the element's MVC structure, under its `keyName` (or the key derived from its class). Safe to call
+         * whenever the constrainer is wanted: if one of its class is already there, that one is kept.
+         * - Free key: the constrainer is added, and initialized if the element already is. Returns `true`.
+         * - Key holding this constrainer, or another of its class: nothing changes. Returns `true`.
+         * - Key holding a constrainer of another class: nothing changes, and a warning is logged. Returns `false`; use
+         * {@link replaceConstrainer} to swap them.
          * @param {MvcInstanceOrConstructor<GradumConstrainer>} constrainer - The constrainer to add, or a class to create it from.
-         * @returns {this} Itself, allowing for method chaining.
+         * @returns {boolean} Whether the element now has this constrainer, or one of its class, at that key.
+         *
+         * @example
+         * ```ts
+         * gradum(element).addConstrainer(SelectionConstrainer);   // attach it if it isn't there yet
+         * ```
          */
-        addConstrainer(constrainer: MvcInstanceOrConstructor<GradumConstrainer>): this;
+        addConstrainer(constrainer: MvcInstanceOrConstructor<GradumConstrainer>): boolean;
+        /**
+         * @function replaceConstrainer
+         * @category MVC
+         * @description Put a constrainer on the element's MVC structure under its `keyName` (or the key derived from its class), detaching
+         * whatever constrainer held that key. Adds it if the key is free. A class is created anew even when an instance
+         * of it is already there.
+         * @param {MvcInstanceOrConstructor<GradumConstrainer>} constrainer - The constrainer to put in place, or a class to create it from.
+         * @returns {boolean} Whether the constrainer is now at that key.
+         */
+        replaceConstrainer(constrainer: MvcInstanceOrConstructor<GradumConstrainer>): boolean;
         /**
          * @function removeConstrainer
          * @category MVC
@@ -14769,6 +14969,34 @@ interface GradumSelector {
          * @returns {Element} The matching ancestor element, or null if no match is found.
          */
         closest<Type extends Element>(type: new (...args: any[]) => Type): Type;
+        /**
+         * @overload
+         * @function closest
+         * @category Hierarchy
+         * @description Finds the nearest element — the current one or an ancestor — holding a piece of the given
+         * class: a view, operator, interactor, tool, constrainer, or handler. Matches by class, whatever key the piece
+         * is attached under, and climbs through hit parents too, so it works from an object that is painted rather
+         * than placed in the DOM. For the piece itself, use {@link closestPiece}.
+         * @param {new (...args: any[]) => GradumView | GradumOperator | GradumHandler} type - The piece class to match.
+         * @returns {Element} The element holding the matching piece, or null if no match is found.
+         */
+        closest(type: new (...args: any[]) => GradumView | GradumOperator | GradumHandler): Element;
+        /**
+         * @function closestPiece
+         * @category Hierarchy
+         * @template {GradumView | GradumOperator | GradumHandler} Type - The kind of piece to find.
+         * @description Finds the nearest piece of the given class — view, operator, interactor, tool, constrainer, or
+         * handler — attached to the current element or one of its ancestors. The same search as {@link closest} with
+         * a piece class, returning the piece rather than the element holding it.
+         * @param {new (...args: any[]) => Type} type - The piece class to match.
+         * @returns {Type} The nearest matching piece, or null if no match is found.
+         *
+         * @example
+         * ```ts
+         * const substrate = gradum(card).closestPiece(PhysicsSubstrateConstrainer);
+         * ```
+         */
+        closestPiece<Type extends GradumView | GradumOperator | GradumHandler>(type: new (...args: any[]) => Type): Type;
     }
 interface GradumSelector {
         /**

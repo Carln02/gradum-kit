@@ -26,8 +26,11 @@ export class EffectUtils {
                 this.cleanups = [];
                 this.dependencies = new Set();
 
+                //Puts back whatever was running before, so an effect run from inside another one (by creating a
+                //component, say) leaves the outer one still recording what it reads.
+                const previous = utils.activeEffect;
                 utils.activeEffect = this;
-                try { this.callback(); } finally { utils.activeEffect = null; }
+                try { this.callback(); } finally { utils.activeEffect = previous; }
 
                 //Disposed by its own callback: following its signals again would bring it back.
                 if (this.disposed) return;

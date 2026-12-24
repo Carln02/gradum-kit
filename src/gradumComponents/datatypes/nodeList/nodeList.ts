@@ -38,8 +38,9 @@ class GradumNodeList<Type extends object = object> {
     }
 
     /**
-     * @description Whether to observe added `HTMLCollection`s and `NodeListOf` instances for DOM
-     * mutations, automatically firing {@link onChanged} when nodes are added or removed from the DOM.
+     * @description Whether to watch the live `HTMLCollection`s and `NodeList`s in the list, so that
+     * {@link onChanged} also reports the nodes the DOM adds to them or takes out of them. Holds for the collection
+     * itself, so a collection that is still empty when this is turned on is watched as well.
      */
     @auto({cancelIfUnchanged: true}) public set observeDomLists(value: boolean) {
         if (value) {
@@ -452,36 +453,42 @@ class GradumNodeList<Type extends object = object> {
 
     /**
      * @function attachObserver
-     * @description Attaches a `MutationObserver` to the parent of the first node in the given DOM
-     * list, firing {@link onChanged} when nodes matching the list are added to or removed from the DOM.
-     * Does nothing if an observer is already attached for this list, or if no parent node is found.
-     * @param {HTMLCollection | NodeListOf<Type & Node>} domList - The DOM list to observe.
+     * @description Watch a DOM list, firing {@link onChanged} for each node it gains or loses. After every batch of
+     * DOM changes, the list's members are compared with what they were, so it works for any live collection —
+     * `children`, `childNodes`, `getElementsByClassName`... — including one that is still empty. Watches the
+     * document, and the shadow roots its nodes are in. Does nothing if the list is already watched.
+     * @param {HTMLCollection | NodeListOf<Type & Node>} domList - The DOM list to watch.
+     * @protected
      */
     protected attachObserver(domList: HTMLCollection | NodeListOf<Type & Node>): void {
         if (this.domListObservers.has(domList)) return;
 
-        const firstNode = domList[0];
-        const parent: Node = firstNode?.parentElement ?? firstNode?.parentNode;
-        if (!parent) return;
+        let members = new Set<Type>(Array.from(domList as any) as Type[]);
+        const watched = new Set<Node>();
+        const watch = (nodes: Iterable<Type>) => {
+            for (const node of nodes) {
+                const root = node instanceof Node ? node.getRootNode() : undefined;
+                if (!(root instanceof ShadowRoot) || watched.has(root)) continue;
+                watched.add(root);
+                observer.observe(root, {childList: true, subtree: true});
+            }
+        };
 
-        const snapshot = new Set<Type>(Array.from(domList as any) as Type[]);
-        const observer = new MutationObserver(mutations =>
-            mutations.forEach(mutation => {
-                mutation.addedNodes.forEach(node => {
-                    const obj = node as Type;
-                    if (snapshot.has(obj) || this.ignoredMap.get(obj) || node.parentNode !== parent) return;
-                    snapshot.add(obj);
-                    this.onChanged.fire(obj, "added");
-                });
-                mutation.removedNodes.forEach(node => {
-                    const obj = node as Type;
-                    if (!snapshot.has(obj) || this.ignoredMap.get(obj)) return;
-                    snapshot.delete(obj);
-                    this.onChanged.fire(obj, "removed");
-                });
-            }));
+        const observer = new MutationObserver(() => {
+            const current = new Set<Type>(Array.from(domList as any) as Type[]);
+            for (const node of members) {
+                if (!current.has(node) && !this.ignoredMap.get(node)) this.onChanged.fire(node, "removed");
+            }
+            for (const node of current) {
+                if (!members.has(node) && !this.ignoredMap.get(node)) this.onChanged.fire(node, "added");
+            }
+            members = current;
+            watch(current);
+        });
 
-        observer.observe(parent, {childList: true, subtree: true});
+        observer.observe(document, {childList: true, subtree: true});
+        watched.add(document);
+        watch(members);
         this.domListObservers.set(domList, observer);
     }
 

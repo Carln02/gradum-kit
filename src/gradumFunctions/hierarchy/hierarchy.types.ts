@@ -1,4 +1,7 @@
 import {ValidElement, ValidTag} from "../../types/element.types";
+import type {GradumView} from "../../mvc/view/view";
+import type {GradumHandler} from "../../mvc/handler/handler";
+import type {GradumOperator} from "../../mvc/operator/operator";
 
 /**
  * @type {ChildHandler}
@@ -241,6 +244,36 @@ declare module "../gradumSelector" {
          * @returns {Element} The matching ancestor element, or null if no match is found.
          */
         closest<Type extends Element>(type: new (...args: any[]) => Type): Type;
+
+        /**
+         * @overload
+         * @function closest
+         * @category Hierarchy
+         * @description Finds the nearest element — the current one or an ancestor — holding a piece of the given
+         * class: a view, operator, interactor, tool, constrainer, or handler. Matches by class, whatever key the piece
+         * is attached under, and climbs through hit parents too, so it works from an object that is painted rather
+         * than placed in the DOM. For the piece itself, use {@link closestPiece}.
+         * @param {new (...args: any[]) => GradumView | GradumOperator | GradumHandler} type - The piece class to match.
+         * @returns {Element} The element holding the matching piece, or null if no match is found.
+         */
+        closest(type: new (...args: any[]) => GradumView | GradumOperator | GradumHandler): Element;
+
+        /**
+         * @function closestPiece
+         * @category Hierarchy
+         * @template {GradumView | GradumOperator | GradumHandler} Type - The kind of piece to find.
+         * @description Finds the nearest piece of the given class — view, operator, interactor, tool, constrainer, or
+         * handler — attached to the current element or one of its ancestors. The same search as {@link closest} with
+         * a piece class, returning the piece rather than the element holding it.
+         * @param {new (...args: any[]) => Type} type - The piece class to match.
+         * @returns {Type} The nearest matching piece, or null if no match is found.
+         *
+         * @example
+         * ```ts
+         * const substrate = gradum(card).closestPiece(PhysicsSubstrateConstrainer);
+         * ```
+         */
+        closestPiece<Type extends GradumView | GradumOperator | GradumHandler>(type: new (...args: any[]) => Type): Type;
     }
 }
 
