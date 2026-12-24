@@ -4,7 +4,6 @@ import {GradumElement} from "../../../gradumElement/gradumElement";
 import {GradumModel} from "../../../mvc/model/model";
 import {GradumView} from "../../../mvc/view/view";
 import {GradumOperator} from "../../../mvc/operator/operator";
-import {GradumYModel} from "../../../mvc/model/yModel";
 import {GradumTool} from "../../../mvc/tool/tool";
 import {div} from "../../../elementCreation/basicElements";
 import {define} from "../../../decorators/define/define";
@@ -35,7 +34,7 @@ class CloneCard extends GradumElement {
     }
 }
 
-class YjsNoteModel extends GradumYModel {}
+class YjsNoteModel extends GradumModel {}
 
 @define("YjsCard")
 class YjsCard extends GradumElement {
@@ -347,7 +346,7 @@ describe("GradumSelector.clone — MVC", () => {
     });
 });
 
-describe("GradumSelector.clone — Yjs (GradumYModel)", () => {
+describe("GradumSelector.clone — Yjs (GradumModel)", () => {
     function makeYjsCard() {
         const doc = new Y.Doc();
         const ymap = doc.getMap<any>("card");

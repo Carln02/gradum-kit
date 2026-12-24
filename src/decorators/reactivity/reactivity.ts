@@ -1,5 +1,5 @@
 import {ReactivityUtils} from "./reactivity.utils";
-import {SignalBox, SignalEntry} from "./reactivity.types";
+import {DataSignalOptions, SignalBox, SignalEntry} from "./reactivity.types";
 import {SignalUtils} from "./reactivity.signal";
 import {EffectUtils} from "./reactivity.effect";
 import {GradumModel} from "../../mvc/model/model";
@@ -125,8 +125,8 @@ function signal(...args: any): any {
  * @category Signal
  *
  * @description Stage-3 decorator that turns a field into a reactive property stored in a model's data,
- * rather than on the instance. Use it for state that must be persisted or synced: on a {@link GradumYModel}
- * the value lives in the underlying Y.js structure. Use `@signal` instead for state that should stay in memory.
+ * rather than on the instance. Use it for state that must be persisted or synced: on a model over Y.js data,
+ * the value lives in the Y.js structure. Use `@signal` instead for state that should stay in memory.
  *
  * Where the value lives depends on what declares it:
  * - **On a {@link GradumModel}**: in that model's own data.
@@ -136,13 +136,18 @@ function signal(...args: any): any {
  *
  * Either way, effects reading the property re-run whenever that key path of the model's data changes,
  * whoever changed it.
- * @param {...KeyType[]} keys - The key path into the model's data. Defaults to the decorated member name if omitted.
+ *
+ * Pass `{type}` for a value whose store keeps it in another form, through a mapping added with
+ * {@link ModelStore.addMapping}: the field then reads back that type, not the stored form.
+ * @param {...(KeyType | DataSignalOptions)[]} keys - The key path into the model's data, optionally followed by
+ * `{type}`. Defaults to the decorated member name if omitted.
  *
  * @example
  * ```ts
  * class TodoModel extends GradumModel {
  *   @dataSignal() title = "";
  *   @dataSignal("meta", "author") author = "";
+ *   @dataSignal({type: Point}) start = new Point();
  * }
  *
  * //No model needed: one is created and attached on first use.
@@ -161,7 +166,12 @@ function signal(...args: any): any {
  * }
  * ```
  */
-function dataSignal(...keys: KeyType[]) {
+function dataSignal(...keysAndOptions: (KeyType | DataSignalOptions)[]) {
+    const last = keysAndOptions[keysAndOptions.length - 1];
+    const options: DataSignalOptions = last !== null && typeof last === "object" ? last as DataSignalOptions : {};
+    const keys = (last === options ? keysAndOptions.slice(0, -1) : keysAndOptions) as KeyType[];
+    const type = options.type;
+
     return function <Type extends object, Value>(
         value:
             | ((initial: Value) => Value)
@@ -194,7 +204,8 @@ function dataSignal(...keys: KeyType[]) {
                 if (!model) return undefined;
                 if (model !== this) utils.trackPath(model, resolvedKeys);
 
-                const v = model.get(...resolvedKeys);
+                const raw = model.get(...resolvedKeys);
+                const v = type ? model.storeAt(...resolvedKeys).decode(raw, type) : raw;
                 if (v !== undefined) return v;
                 if (hasDefault) {
                     model.set(defaultValue, ...resolvedKeys);
@@ -344,7 +355,7 @@ function nestedModelSignal(...keys: string[]) {
  *
  * @example
  * ```ts
- * class CardModel extends GradumYModel {
+ * class CardModel extends GradumModel {
  *   // Foreign YMap managed elsewhere in the Y.js document — must not be written into this
  *   // model's data tree.
  *   @isolatedModelSignal() cardData: CardDataModel;
@@ -352,7 +363,7 @@ function nestedModelSignal(...keys: string[]) {
  * ```
  * Is equivalent to:
  * ```ts
- * class CardModel extends GradumYModel {
+ * class CardModel extends GradumModel {
  *   @signal get cardData() { return this.nest("cardData"); }
  *   set cardData(value) { this.nest("cardData").data = value; }
  * }

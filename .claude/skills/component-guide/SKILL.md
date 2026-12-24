@@ -310,7 +310,8 @@ code. Other classes in the examples are application code. Imports are omitted fo
 |---|---|---|---|
 | Element | `GradumElement` | view, model, emitter, all its pieces | custom HTML element, public API |
 | View | `GradumView` | `element`, `model`, `emitter` | DOM structure and reactive rendering |
-| Model | `GradumModel` (local), `GradumYModel` (Y.js) | its data, its handlers | state and change notification |
+| Model | `GradumModel` | its data, its handlers | state and change notification |
+| Store | `ModelStore` (`PlainStore`, `YStore`) | the data it is given | where a model's data lives |
 | Operator | `GradumOperator` | `element`, `view`, `model`, `emitter` | one feature: logic and the UI it needs |
 | Handler | `GradumHandler` | `model` only | model-level logic |
 | Interactor | `GradumInteractor` | same as operator | event listeners, affordances |
@@ -319,9 +320,9 @@ code. Other classes in the examples are application code. Imports are omitted fo
 
 ```text
 HTMLElement
-└── GradumElement                     GradumModel
-                                      └── GradumYModel
-GradumView                            GradumHandler
+└── GradumElement                     GradumModel ─ uses ─ ModelStore
+                                                           ├── PlainStore
+GradumView                            GradumHandler        └── YStore
 GradumOperator
 ├── GradumInteractor                  GradumEmitter
 ├── GradumTool
@@ -556,12 +557,15 @@ Attaching the piece again rebuilds it.
 
 ## 12. Models and State Management
 
-### 12.1 Choosing a model
+### 12.1 Defining a model
 
-| Class | Data | Use when |
+A model's class says what it knows. Where its data lives is decided by the data it is given, through its
+store (§12.10):
+
+| Data | Store | Use when |
 |---|---|---|
-| `GradumModel` | plain objects, arrays, maps | state local to this client |
-| `GradumYModel` | `YMap` / `YArray` | state synchronized or persisted through Y.js |
+| plain objects, arrays, `Map`s | `PlainStore` | state local to this client |
+| `YMap` / `YArray` | `YStore` | state synchronized or persisted through Y.js |
 
 ```typescript
 export class NoteModel extends GradumModel {
@@ -576,6 +580,13 @@ Creating the model through its element is more common: `Note.create({data})`. St
 `create({..., initialize: true})`; the option is ignored by the constructor.
 
 `GradumModel.from(data)` gives a proxy that reads like the plain object, with the model at `$model`.
+
+The same class serves both kinds of data:
+
+```typescript
+NoteModel.create({data: {label: "Hi"}});      // local
+NoteModel.create({data: notes.get("a")});     // synchronized
+```
 
 ### 12.2 Signal decorators
 
@@ -659,8 +670,10 @@ model.label = "New"
 - `onKeyChanged` fires when a key changes.
 - `onDataChanged(old, new)` fires when the whole data object is replaced. On creation it fires
   *before* `initialize()`, and only listeners added in the model's `setup()` hear it.
-- `bubbleChanges` (off by default) makes a model announce its nested models' changes under the full path:
-  changing `x` in the model nested at `a` is announced as `a`, `x`.
+- A change is announced by the model it was made through, and by the model nested deepest at its path.
+  A change made directly on Y.js data, or by another client, is announced by the latter. `bubbleChanges`
+  (off by default) makes a model also announce its nested models' changes, under the full path: changing
+  `x` in the model nested at `a` is announced as `a`, `x`.
 - `enabledCallbacks = false` silences a model's callbacks and observers.
 
 ### 12.6 Observing collections
@@ -719,12 +732,24 @@ const notes = map.get("notes") as YMap;
 notes.set("a", createYMap({label: "Hi"}));
 ```
 
-- `GradumYModel` observes its Y type, so local edits, remote edits and direct Y.js calls all arrive
+- A model given Y.js data observes it, so local edits, remote edits and direct Y.js calls all arrive
   through the same signals and observers.
-- Unlike plain data, the same `YMap` can be wrapped by several `GradumYModel`s. They stay consistent
-  through Y.js.
-- Store serializable values only. For a `Point`, store `{x, y}` and convert at the boundary, for
-  example in the model's accessor.
+- Unlike plain data, the same `YMap` can be wrapped by several models. They stay consistent through Y.js.
+- Y.js stores serializable values only. For another type, add a mapping to the store, and declare the
+  field's type so it reads back as that type:
+
+```typescript
+YStore.addMapping({
+  type: Point,
+  encode: (point: Point) => ({x: point.x, y: point.y}),
+  decode: (raw) => new Point(raw.x, raw.y)
+});
+
+export class LineModel extends GradumModel {
+  @dataSignal({type: Point}) public start: Point = new Point();   // a Point here, {x, y} in the document
+}
+```
+
 - Helpers: `createYDoc`, `createYMap`, `createYArray`, `jsonToYjs`, `addInYMap` (async, generates an
   id), `addInYArray`, `removeFromYArray`, `deepObserveAny`, `deepObserveAll`. Nested plain objects
   aren't converted by `createYMap`. Use `jsonToYjs` for that.
@@ -733,7 +758,7 @@ Nested models work as with plain data, so a synchronized collection can be obser
 `@nestedModelSignal` and `nest(id)` (§12.6). Alternatively, give each entry's element its own `YMap`:
 
 ```typescript
-// The element's model is a GradumYModel created with {data: notes}
+// The element's model was created with {data: notes}
 this.model.generateObserver({
   onAdded: (data) => SyncedNote.create({data, parent: this.element})
 });
@@ -743,6 +768,35 @@ this.model.generateObserver({
 
 `model.data` is the raw data. Writing to a plain object through it notifies nobody. Direct Y.js calls
 are fine, since the model observes them. `doc.transact(...)` groups several Y.js writes.
+
+### 12.10 Stores
+
+A `ModelStore` reads, writes and watches one kind of data. A model asks the registry for the
+highest-priority store that claims its data: `PlainStore` (priority 0) claims plain objects, arrays and
+`Map`s, and `YStore` (10) claims Y.js types. Each level of the data is claimed on its own, so a plain
+model can hold a synchronized branch: the model nested at that branch uses `YStore`.
+
+```typescript
+GradumModel.register(VersionedYStore);              // outranks YStore: ten more than the highest
+GradumModel.register(DraftStore, {priority: 5});
+GradumModel.setPriority(DraftStore, 15);
+GradumModel.unregister(DraftStore);
+GradumModel.getStore(YStore).addMapping({...});     // the registered instance, to configure it
+```
+
+| Scope | Use |
+|---|---|
+| every model | `GradumModel.register(Store)`, before creating the models that should use it |
+| one model and those nested in it | `model.register(Store)`. Asked before the global ones, applied at once, even while the model runs |
+| one model, whatever its data | `Model.create({data, store: Store})`, or assign `model.store` |
+
+A new store extends `ModelStore`, or a store it varies. It implements `claims` (static), `get`, `set`,
+`insert`, `has`, `delete`, `keys`, `isList` and `createContainer`, and, if it reports changes made outside
+models, sets `notifies` and implements `observe`. Its contract says whether several models over the same
+data hear each other: `YStore` does, `PlainStore` doesn't (§12.7).
+
+Within data held by one notifying store, only the top model subscribes, and passes each change to the model
+nested at its path. Nested models therefore cost no subscription, whenever they are created.
 
 ## 13. Operators
 
@@ -1410,11 +1464,6 @@ export class WorkspaceModel extends GradumModel {
 
   @nestedModelSignal() public objects: ObjectsModel;
   @handler() public objectsHandler: WorkspaceObjectsHandler;
-
-  public initialize() {
-    if (!this.has("objects")) this.set({}, "objects");
-    super.initialize();
-  }
 }
 ```
 
@@ -1477,9 +1526,9 @@ define(Workspace, "my-workspace");
 ```
 
 **Reasoning.** Creating an object writes data, and the observer produces the component. That way, undo,
-loading, synchronization and a second representation all work through one path. The model makes sure
-`objects` exists, because writes and observers on a nested model without data do nothing and report
-nothing.
+loading, synchronization and a second representation all work through one path. `objects` needn't exist
+beforehand: the first write through the nested model creates it, as an empty container of the parent's
+store, and observers made before then follow it.
 
 **Another approach fits when** the workspace is the only place objects appear and nothing is saved.
 Then `WorkspaceObject.create({parent: workspace, data})` is enough, with no collection, handler or
@@ -2012,13 +2061,11 @@ Moving an object's data between collections ends its instance in one observer an
 
 ### 28.5 Local or synchronized
 
-Moving from local to synchronized data typically means:
+Moving from local to synchronized data means giving the component Y.js data in place of plain objects:
+`YMap`s created with `createYMap`, or `jsonToYjs` for existing JSON. Its classes don't change. For values
+Y.js can't store, add a mapping and declare the field's type (§12.8).
 
-1. `GradumYModel` in place of `GradumModel`
-2. `YMap`s created with `createYMap` in place of plain objects
-3. serializable values only, converted at the boundary
-
-Views, operators and tools that go through the component's properties don't change. Keep transient
+Views, operators and tools that go through the component's properties don't change either. Keep transient
 state, such as hover or the current selection, out of synchronized data unless others should see it.
 
 ## 29. Reusing and Sharing Pieces
@@ -2154,7 +2201,6 @@ isolated details. A short comment helps the next reader.
 | two pieces have the same key (a warning is logged) | §13.2 |
 | the constrainer has no `constrainerName` | §17.1 |
 | the solver needed a tool event, or an `eventTarget` | §17.3 |
-| the nested model has no data | §21.3 |
 | an object was mutated in place | §12.2 |
 | the `@effect` is on a model | §11.2 |
 | `embedTool` was called on an element carrying no tool | §16.3 |

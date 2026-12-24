@@ -128,4 +128,17 @@ type SignalBox<Type> = Type & SignalEntry<Type> & {
     [Symbol.toPrimitive](hint: "default" | "number" | "string"): string | number
 };
 
-export {SignalEntry, SignalBox};
+/**
+ * @type {DataSignalOptions}
+ * @group Decorators
+ * @category Signal
+ *
+ * @description Options for {@link dataSignal}, given after its key path.
+ * @property {Function} [type] - The type the field holds. Its value is read back as that type when its store
+ * keeps it in another form, through a mapping added with {@link ModelStore.addMapping}.
+ */
+type DataSignalOptions = {
+    type?: abstract new (...args: any[]) => any
+};
+
+export {SignalEntry, SignalBox, DataSignalOptions};

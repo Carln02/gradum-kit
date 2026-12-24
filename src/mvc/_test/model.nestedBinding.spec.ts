@@ -1,6 +1,5 @@
 import {describe, it, expect} from "vitest";
 import {GradumModel} from "../model/model";
-import {GradumYModel} from "../model/yModel";
 import {createYDoc, createYMap} from "../../utils/dataManipulation/yjs";
 import {dataSignal, nestedModelSignal} from "../../decorators/reactivity/reactivity";
 import {effect} from "../../decorators/reactivity/reactivity";
@@ -54,13 +53,13 @@ describe("a nested model keeps its data when something below it changes", () => 
 });
 
 describe("a nested Y.js model keeps its data when something below it changes", () => {
-    class ItemModel extends GradumYModel {
+    class ItemModel extends GradumModel {
         @dataSignal() public label: string = "default";
     }
-    class ItemsModel extends GradumYModel {
+    class ItemsModel extends GradumModel {
         public modelConstructor = ItemModel as any;
     }
-    class RootModel extends GradumYModel {
+    class RootModel extends GradumModel {
         public modelConstructor = ItemsModel as any;
         @nestedModelSignal() public items: ItemsModel;
     }

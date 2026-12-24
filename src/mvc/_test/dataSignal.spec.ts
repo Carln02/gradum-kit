@@ -1,7 +1,6 @@
 import {describe, it, expect} from "vitest";
 import * as Y from "yjs";
 import {GradumModel} from "../model/model";
-import {GradumYModel} from "../model/yModel";
 import {effect, dataSignal} from "../../decorators/reactivity/reactivity";
 
 async function flushMicrotasks(times = 4) {
@@ -13,7 +12,7 @@ class CardModel extends GradumModel {
     @dataSignal("cardData", "title") cardTitle: string;
 }
 
-class CardYModel extends GradumYModel {
+class CardYModel extends GradumModel {
     @dataSignal() thumbnail: string;
     @dataSignal() cardData: any;
     @dataSignal("cardData", "title") cardTitle: string;
@@ -100,7 +99,7 @@ describe("@dataSignal — path-bound invalidation", () => {
         });
     });
 
-    describe("GradumYModel", () => {
+    describe("GradumModel", () => {
         it("re-runs effects on a second model instance bound to the same Y.Map", async () => {
             const doc = new Y.Doc();
             const ymap = doc.getMap("root");

@@ -1,7 +1,6 @@
 import {describe, it, expect} from "vitest";
 import * as Y from "yjs";
 import {GradumModel} from "../model/model";
-import {GradumYModel} from "../model/yModel";
 import {GradumElement} from "../../gradumElement/gradumElement";
 import {GradumView} from "../view/view";
 import {define} from "../../decorators/define/define";
@@ -152,8 +151,8 @@ describe("setNested, isolated", () => {
         notes.set("n1", yNote);
         yNote.set("title", "a");
 
-        const note = GradumYModel.create({data: yNote as any, initialize: true});
-        const editor = GradumYModel.create({data: doc.getMap("editor") as any, initialize: true});
+        const note = GradumModel.create({data: yNote as any, initialize: true});
+        const editor = GradumModel.create({data: doc.getMap("editor") as any, initialize: true});
         editor.setNested(note, "note", {isolated: true});
 
         editor.set("b", "note", "title");

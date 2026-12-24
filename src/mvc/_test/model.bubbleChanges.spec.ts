@@ -1,6 +1,5 @@
 import {describe, it, expect} from "vitest";
 import {GradumModel} from "../model/model";
-import {GradumYModel} from "../model/yModel";
 import {createYArray, createYDoc, createYMap} from "../../utils/dataManipulation/yjs";
 import {effect, nestedModelSignal} from "../../decorators/reactivity/reactivity";
 
@@ -132,7 +131,7 @@ describe("bubbleChanges announces nested changes on the parent", () => {
 describe("bubbleChanges with Y.js data", () => {
     const setup = (nestBeforeInitializing: boolean) => {
         const {map} = createYDoc("content", {items: createYMap({a: 1}), list: createYArray(["a", "b"])});
-        const root = GradumYModel.create({data: map, bubbleChanges: true}) as GradumModel<any>;
+        const root = GradumModel.create({data: map, bubbleChanges: true}) as GradumModel<any>;
         if (nestBeforeInitializing) {root.nest("items"); root.nest("list");}
         root.initialize();
         return {root, y: map as any, items: root.nest("items"), list: root.nest("list")};

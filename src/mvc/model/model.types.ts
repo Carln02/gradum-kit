@@ -1,6 +1,8 @@
 import {GradumObserver} from "./observer";
 import {KeyType} from "../../types/basic.types";
 import {GradumModel} from "./model";
+import type {ModelStore} from "./store/store";
+import type {StoreClass} from "./store/store.types";
 
 /**
  * @type {GradumModelProxy}
@@ -30,6 +32,11 @@ type GradumModelProxy<
  * @property {DataType} [data] - Initial data.
  * @property {boolean} [initialize] - If true, {@link GradumModel.initialize} is called immediately after
  * construction.
+ * @property {boolean} [enabledCallbacks=true] - Whether change callbacks and observers run.
+ * @property {boolean} [bubbleChanges=false] - Whether changes in nested models are announced by this one too.
+ * @property {boolean} [makeSignals] - If true, a signal is made for every entry of the data.
+ * @property {StoreClass | ModelStore} [store] - The {@link ModelStore} to hold the data in, whatever it is.
+ * By default, the store is picked from the data among the registered ones.
  */
 type GradumModelProperties<
     DataType = any,
@@ -41,6 +48,7 @@ type GradumModelProperties<
     enabledCallbacks?: boolean,
     bubbleChanges?: boolean,
     makeSignals?: boolean,
+    store?: StoreClass | ModelStore,
 };
 
 /**

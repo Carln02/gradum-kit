@@ -13,6 +13,15 @@ import {addRegistryCategory, define} from "../../decorators/define/define";
 import {areEqual} from "../../utils/computations/equity";
 import {randomId} from "../../utils/computations/random";
 import {recordOwnedDisposable} from "../operator/operator.ownership";
+import {ModelStore} from "./store/store";
+import {StoreChange, StoreClass, StoreRegistrationOptions} from "./store/store.types";
+import {fallbackStore, globalStores, storeInstance, StoreRegistry} from "./store/storeRegistry";
+
+/**
+ * @internal
+ * @description Passed to a nested model's constructor: the model it is nested in, and at which key.
+ */
+const nestedIn = Symbol("nestedIn");
 
 /**
  * @internal
@@ -69,8 +78,23 @@ type ParentRelay = {
  * @template ComponentType - The type of instances managed by attached observers.
  * @template DataEntryType - The type of data associated with each observer instance.
  *
- * @description Wrapper around a plain JS container (object, Array, or Map) that exposes a
- * consistent API for reads/writes, signals, and {@link GradumObserver}s.
+ * @description Wrapper around some data that exposes a consistent API for reads and writes, signals, and
+ * {@link GradumObserver}s.
+ *
+ * Where the data lives is decided by its {@link ModelStore}, picked from the data itself: plain objects,
+ * arrays and `Map`s use {@link PlainStore}, Y.js types use {@link YStore}, and other stores can be
+ * registered with {@link GradumModel.register}. The same model class works over any of them, so moving a
+ * component from local to synchronized data changes the data it is given, not its code.
+ *
+ * @example
+ * ```ts
+ * class LineModel extends GradumModel {
+ *   @dataSignal() public thickness: number = 1;
+ * }
+ *
+ * LineModel.create({data: {thickness: 2}});            // in memory
+ * LineModel.create({data: doc.getMap("line")});        // synchronized through Y.js
+ * ```
  */
 class GradumModel<
     DataType = any,
@@ -119,8 +143,7 @@ class GradumModel<
      * @function create
      * @static
      * @description Instantiate a model, then optionally initialize it and make its signals. The return type
-     * follows the class it is called on, so `GradumYModel.create(...)` yields a {@link GradumYModel} with its
-     * Y-specific members intact.
+     * follows the class it is called on, so `NoteModel.create(...)` yields a `NoteModel`.
      *
      * *Note: the callee is read through `this["prototype"]` rather than `InstanceType<this>`. The latter
      * instantiates this class' generics with their constraints (`object`, `KeyType`, `unknown`) instead of
@@ -136,6 +159,288 @@ class GradumModel<
         if (properties.initialize) model.initialize();
         if (properties.makeSignals) model.makeSignals(GradumModel.ALL);
         return model;
+    }
+
+    /*
+     *
+     * Stores
+     *
+     */
+
+    /**
+     * @static
+     * @description Register a {@link ModelStore} for every model. Its one instance is built here and shared by
+     * every model it is picked for. A model uses the highest-priority store that claims its data, so a store
+     * registered without a priority outranks those registered before it.
+     *
+     * Models pick their store as they are given data, so register stores before creating the models that
+     * should use them.
+     * @param {StoreClass} store - The store class.
+     * @param {StoreRegistrationOptions} [options] - Its priority. Defaults to ten more than the highest so far.
+     * @returns {ModelStore} The instance built for the registration.
+     *
+     * @example
+     * ```ts
+     * GradumModel.register(VersionedYStore);                  // outranks YStore from now on
+     * GradumModel.register(DraftStore, {priority: 5});        // between PlainStore (0) and YStore (10)
+     * ```
+     */
+    public static register<Store extends ModelStore>(store: StoreClass<Store>, options?: StoreRegistrationOptions): Store {
+        return globalStores.register(store, options);
+    }
+
+    /**
+     * @static
+     * @description Remove a store registered with {@link GradumModel.register}. Models already using it keep
+     * it until they are given other data.
+     * @param {StoreClass} store - The store class.
+     * @returns {boolean} Whether it was registered.
+     */
+    public static unregister(store: StoreClass): boolean {
+        return globalStores.unregister(store);
+    }
+
+    /**
+     * @static
+     * @description Change the priority of a store registered with {@link GradumModel.register}.
+     * @param {StoreClass} store - The store class.
+     * @param {number} priority - The new priority.
+     * @returns {boolean} Whether it was registered.
+     */
+    public static setPriority(store: StoreClass, priority: number): boolean {
+        return globalStores.setPriority(store, priority);
+    }
+
+    /**
+     * @static
+     * @description The registered instance of a store class, to configure it, e.g. with
+     * {@link ModelStore.addMapping}.
+     * @param {StoreClass} store - The store class.
+     * @returns {ModelStore} The instance, or `undefined` if the class isn't registered.
+     */
+    public static getStore<Store extends ModelStore>(store: StoreClass<Store>): Store {
+        return globalStores.instanceOf(store);
+    }
+
+    private pinnedStore: ModelStore;
+    private localStores: StoreRegistry;
+    private resolvedStore: ModelStore;
+
+    /**
+     * @private
+     * @description The model this one was nested in by {@link GradumModel.nest}, and the key it sits at. Its
+     * stores registered with {@link GradumModel.register} apply here too.
+     */
+    private nestParent: {model: GradumModel, key: KeyType};
+
+    /**
+     * @private
+     * @description The models this one is nested in with its data inside theirs, with the key it sits at.
+     */
+    private readonly dataParents: Map<GradumModel, KeyType> = new Map();
+
+    private subscription: {stop: () => void, data: unknown, store: ModelStore};
+
+    /**
+     * @description The {@link ModelStore} holding this model's data. It is picked from the data, among the
+     * stores registered on this model, then on the models it is nested in, then globally. Assign a store
+     * class or instance to use it whatever the data, and `undefined` to pick again.
+     */
+    public get store(): ModelStore {
+        if (!this.resolvedStore) this.resolvedStore = this.resolveStore(this.data, true);
+        return this.resolvedStore;
+    }
+
+    public set store(store: StoreClass | ModelStore | undefined) {
+        this.pinnedStore = storeInstance(store);
+        this.storesChanged();
+    }
+
+    /**
+     * @description Register a {@link ModelStore} for this model and the models nested in it only. These are
+     * asked before the global ones, so this model can use a store nothing else uses. The model picks its store
+     * again right away, and moves its data's subscriptions to it.
+     * @param {StoreClass} store - The store class.
+     * @param {StoreRegistrationOptions} [options] - Its priority among this model's own stores.
+     * @returns {ModelStore} The instance built for the registration.
+     *
+     * @example
+     * ```ts
+     * this.model.register(DraftStore);     // from now on, this model's data goes through DraftStore
+     * this.model.unregister(DraftStore);   // and back
+     * ```
+     */
+    public register<Store extends ModelStore>(store: StoreClass<Store>, options?: StoreRegistrationOptions): Store {
+        this.localStores ??= new StoreRegistry();
+        const instance = this.localStores.register(store, options);
+        this.storesChanged();
+        return instance;
+    }
+
+    /**
+     * @description Remove a store registered with {@link GradumModel.register} on this model. The model picks
+     * its store again right away.
+     * @param {StoreClass} store - The store class.
+     * @returns {boolean} Whether it was registered on this model.
+     */
+    public unregister(store: StoreClass): boolean {
+        const removed = !!this.localStores?.unregister(store);
+        if (removed) this.storesChanged();
+        return removed;
+    }
+
+    /**
+     * @description Change the priority of a store registered with {@link GradumModel.register} on this model.
+     * @param {StoreClass} store - The store class.
+     * @param {number} priority - The new priority.
+     * @returns {boolean} Whether it was registered on this model.
+     */
+    public setPriority(store: StoreClass, priority: number): boolean {
+        const changed = !!this.localStores?.setPriority(store, priority);
+        if (changed) this.storesChanged();
+        return changed;
+    }
+
+    /**
+     * @description The {@link ModelStore} holding the container at a key path, which can differ from this
+     * model's own when Y.js data sits inside plain data, or the other way around.
+     * @param {...KeyType[]} keys - The path of an entry. Its container is the one looked at.
+     * @returns {ModelStore} The store of the container holding the entry.
+     */
+    public storeAt(...keys: KeyType[]): ModelStore {
+        return this.storeFor(keys.length > 1 ? this.get(...keys.slice(0, -1)) : this.data);
+    }
+
+    /**
+     * @protected
+     * @description The store to use for a container met while walking this model's data.
+     * @param {any} data - The container.
+     * @returns {ModelStore} This model's store if the container is its data or the store claims it, otherwise
+     * the store picked for that container.
+     */
+    protected storeFor(data: any): ModelStore {
+        const store = this.store;
+        if (data === this.data || (store.constructor as StoreClass).claims(data)) return store;
+        return this.resolveStore(data, false);
+    }
+
+    private resolveStore(data: unknown, usePinned: boolean): ModelStore {
+        if (usePinned && this.pinnedStore) return this.pinnedStore;
+        for (let model: GradumModel = this; model; model = model.nestParent?.model) {
+            const store = model.localStores?.resolve(data);
+            if (store) return store;
+        }
+        return globalStores.resolve(data) ?? fallbackStore;
+    }
+
+    /**
+     * @private
+     * @description Pick the store again, here and in the nested models that inherit this one's registrations,
+     * then move the subscriptions accordingly.
+     */
+    private storesChanged() {
+        const forget = (model: GradumModel) => {
+            model.resolvedStore = undefined;
+            model.nestedModels.forEach(child => {
+                if (child.nestParent?.model === model) forget(child);
+            });
+        };
+        forget(this);
+        this.refreshSubscriptions();
+    }
+
+    /*
+     *
+     * Subscriptions
+     *
+     */
+
+    /**
+     * @private
+     * @description Whether changes to this model's data reach it through its store: because it subscribes
+     * itself, or because a model it is nested in covers its data and passes them on.
+     */
+    private hearsStore(): boolean {
+        return !!this.subscription || !!this.coveringParent();
+    }
+
+    /**
+     * @private
+     * @description The model that hears about this model's data on its behalf: one it is nested in, using the
+     * same store, holding this model's data in its own, and hearing about its own data.
+     * @returns {GradumModel} That model, or `undefined` if this model is the top of its storage region.
+     */
+    private coveringParent(): GradumModel {
+        if (!this.data || typeof this.data !== "object") return undefined;
+        for (const [parent, key] of this.dataParents) {
+            //A model being nested isn't in its parent's map yet.
+            const holder = parent.nestedModels.get(key as any);
+            if ((holder && holder !== this) || parent.store !== this.store || !parent.data) continue;
+            if (parent.store.get(parent.data, key) === this.data && parent.hearsStore()) return parent;
+        }
+        return undefined;
+    }
+
+    /**
+     * @private
+     * @description Subscribe to this model's data if it is the top of its storage region, and stop otherwise.
+     * Within a region, only the top subscribes, and passes each change on to the nested model at its path.
+     * Then does the same for the nested models.
+     */
+    private refreshSubscriptions() {
+        const store = this.store;
+        const top = this.isInitialized && !!this.data && store.notifies && !this.coveringParent();
+        const current = this.subscription;
+        if (current && (!top || current.data !== this.data || current.store !== store)) {
+            current.stop();
+            this.subscription = undefined;
+        }
+        if (top && !this.subscription) this.subscription = {
+            data: this.data, store,
+            stop: store.observe(this.data, (path, changes, origin) => this.storeChanged(path, changes, origin))
+        };
+        this.nestedModels.forEach(child => child.refreshSubscriptions());
+    }
+
+    /**
+     * @private
+     * @description Pass a change reported by the store on to the model it concerns: the deepest nested model
+     * whose data holds it, or this one. A change the model made itself is already announced, so only moves its
+     * observed entries when entries of a list moved.
+     * @param {KeyType[]} path - The changed container's path from this model's data.
+     * @param {StoreChange[]} changes - What changed in it.
+     * @param {unknown} origin - The model that made the change, if any.
+     */
+    private storeChanged(path: KeyType[], changes: StoreChange[], origin: unknown) {
+        let target: GradumModel = this;
+        let rest = path;
+        while (rest.length > 0) {
+            const child = target.nestedModels.get(rest[0]);
+            if (!child) break;
+            if (child.coveringParent() !== target) {
+                //It hears about its data by itself, or through another model.
+                if (child.hearsStore()) return;
+                break;
+            }
+            target = child;
+            rest = rest.slice(1);
+        }
+
+        const own = origin !== undefined && origin === target;
+        for (const change of changes) {
+            if (change.type === "set" || change.type === "delete") {
+                if (!own) target.keyChanged([...rest, change.key], undefined, change.type === "delete");
+                continue;
+            }
+            const {index, count} = change as {index: number, count: number};
+            if (change.type === "insert") {
+                target.shiftIndices(rest, index, count);
+                if (!own) for (let i = 0; i < count; i++) target.keyChanged([...rest, index + i]);
+            } else {
+                if (!own) for (let i = 0; i < count; i++) target.keyChanged([...rest, index + i], undefined, true);
+                target.shiftIndices(rest, index + count, -count);
+            }
+        }
     }
 
     /**
@@ -317,8 +622,10 @@ class GradumModel<
         else {
             this.clear(false);
             this._data = data;
+            this.resolvedStore = undefined;
             if (data) this.initialize();
         }
+        this.refreshSubscriptions();
 
         markDirtyPath(this, []);
         this.onDataChanged.fire(oldData, data);
@@ -332,6 +639,12 @@ class GradumModel<
     public constructor(properties: GradumModelProperties = {}) {
         this.id = properties.id;
         this._data = properties.data ?? {};
+        if (properties.store) this.pinnedStore = storeInstance(properties.store);
+        const parent = (properties as any)[nestedIn];
+        if (parent) {
+            this.nestParent = parent;
+            this.dataParents.set(parent.model, parent.key);
+        }
         if (typeof properties.enabledCallbacks === "boolean") this.enabledCallbacks = properties.enabledCallbacks;
         if (typeof properties.bubbleChanges === "boolean") this.bubbleChanges = properties.bubbleChanges;
         this.setup();
@@ -353,19 +666,6 @@ class GradumModel<
      * GET
      *
      */
-
-    /**
-     * @protected
-     * @function getAction
-     * @description Read a single key from a data container. Override this method to support other datatypes.
-     * @param {any} data - The container to read from.
-     * @param {KeyType} key - The key to read.
-     * @returns {any} The value at the key, or `undefined` if not found.
-     */
-    protected getAction(data: any, key: KeyType) {
-        if (data instanceof Map) return data.get(key);
-        return data?.[key as any];
-    }
 
     /**
      * @function get
@@ -396,7 +696,7 @@ class GradumModel<
             const child = nested?.nestedModels.get(key);
             //An isolated nested model's data isn't stored in its parent's data, so read it from the model.
             current = child && nested.providedNestedModels.get(key)?.isolated
-                ? child.data : this.getAction(current, key);
+                ? child.data : this.storeFor(current).get(current, key);
             nested = child;
         }
 
@@ -429,7 +729,7 @@ class GradumModel<
                 ? Array.from(data.keys())
                 : [...Object.keys(data), ...Object.getOwnPropertySymbols(data)];
             for (const key of keys) {
-                const entry = this.getAction(data, key);
+                const entry = this.read(data, key);
                 if (Object.is(entry, value)) return [...path, key];
                 const nested = search(entry, [...path, key]);
                 if (nested) return nested;
@@ -465,7 +765,7 @@ class GradumModel<
                 ? Array.from(data.keys())
                 : [...Object.keys(data), ...Object.getOwnPropertySymbols(data)];
             for (const key of keys) {
-                const entry = this.getAction(data, key);
+                const entry = this.read(data, key);
                 const currentPath = [...path, key];
                 if (Object.is(entry, value)) results.push(currentPath);
                 else search(entry, currentPath);
@@ -490,19 +790,6 @@ class GradumModel<
      * SET
      *
      */
-
-    /**
-     * @protected
-     * @function setAction
-     * @description Write a single key to a data container. Override this method to support other datatypes.
-     * @param {any} data - The container to write to.
-     * @param {KeyType} key - The key to write.
-     * @param {any} value - The value to set.
-     */
-    protected setAction(data: any, value: any, key: KeyType) {
-        if (data instanceof Map) data.set(key, value);
-        else (data as any)[key] = value;
-    }
 
     /**
      * @protected
@@ -536,9 +823,11 @@ class GradumModel<
         }
 
         if (!data || typeof data !== "object") return false;
-        const prev = this.getAction(data, key);
-        if (prev === value || Object.is(prev, value)) return false;
-        this.setAction(data, value, key);
+        const store = this.storeFor(data);
+        const stored = store.encode(value);
+        const prev = store.get(data, key);
+        if (prev === stored || Object.is(prev, stored)) return false;
+        store.set(data, stored, key, this);
         return true;
     }
 
@@ -558,6 +847,7 @@ class GradumModel<
      */
     public set(value: unknown, ...keys: KeyType[]): boolean;
     public set(value: unknown, ...keys: KeyType[]): boolean {
+        if (keys.length > 0) this.createEntryInParent(false);
         let bool: boolean;
         if (keys.length < 2) bool = this.internalSet(this, this.data, value, keys[0]);
         else {
@@ -592,7 +882,8 @@ class GradumModel<
     /**
      * @protected
      * @function internalAdd
-     * @description Insert a value into a container via {@link addAction} and fire {@link keyChanged}.
+     * @description Insert a value into a container: in a list, at the given index, moving the later entries;
+     * elsewhere, as {@link GradumModel.set} would.
      * @param {GradumModel} model - The owning model for change notification, or `undefined` for non-root containers.
      * @param {any} data - The container to insert into.
      * @param {any} value - The value to insert.
@@ -601,41 +892,10 @@ class GradumModel<
      */
     protected internalAdd(model: GradumModel, data: any, value: any, key: KeyType): KeyType {
         if (!data || typeof data !== "object") return;
-        return this.addAction(model, data, value, key);
-    }
-
-    /**
-     * @protected
-     * @function isListAction
-     * @description Whether a container is an ordered list (indexed by position). Override this method to
-     * support other datatypes.
-     * @param {any} data - The container to test.
-     * @returns {boolean} `true` for arrays.
-     */
-    protected isListAction(data: any): boolean {
-        return Array.isArray(data);
-    }
-
-    /**
-     * @protected
-     * @function addAction
-     * @description Perform the raw insertion. Override this method to support other datatypes.
-     * @param {GradumModel} model - The owning model.
-     * @param {any} data - The container to insert into.
-     * @param {any} value - The value to insert.
-     * @param {KeyType} key - The target index or key. Clamped to valid array bounds for array containers.
-     * @returns {KeyType} The index or key where the value was stored.
-     */
-    protected addAction(model: GradumModel, data: any, value: any, key: KeyType): KeyType {
-        if (Array.isArray(data)) {
-            let index = key as number;
-            if (isUndefined(index) || typeof index !== "number" || index > data.length) index = data.length;
-            else if (index < 0) index = 0;
-            data.splice(index, 0, value);
-            return index;
-        }
-        const bool = this.internalSet(model, data, value, key);
-        return bool ? key : undefined;
+        const store = this.storeFor(data);
+        if (store.isList(data))
+            return store.insert(data, store.encode(value), typeof key === "number" ? key : undefined, this);
+        return this.internalSet(model, data, value, key) ? key : undefined;
     }
 
     /**
@@ -666,6 +926,7 @@ class GradumModel<
      */
     public add(value: unknown, ...keys: KeyType[]): KeyType;
     public add(value: unknown, ...keys: KeyType[]): KeyType {
+        this.createEntryInParent(keys.length < 2 && (isUndefined(keys[0]) || typeof keys[0] === "number"));
         let key: KeyType;
         if (keys.length < 2) key = this.internalAdd(this, this.data, value, keys[0]);
         else {
@@ -677,10 +938,11 @@ class GradumModel<
         const lastKeyWasUndefined = isUndefined(keys[keys.length - 1]);
         const changePath = lastKeyWasUndefined ? [...keys.slice(0, -1), key] : keys;
         if (isUndefined(key)) return key;
-        //Plain arrays shift their later entries; move the observed instances along with them.
+        //Move the observed instances along with the later entries of a list, unless its store reports it.
         const basePath = changePath.slice(0, -1);
         const container = this.get(...basePath);
-        if (Array.isArray(container) && (key as number) < container.length - 1)
+        const store = this.storeFor(container);
+        if (store.isList(container) && !store.notifies && (key as number) < this.keysOf(container).length - 1)
             this.shiftIndices(basePath, key as number, 1);
         this.keyChanged(changePath);
         return key;
@@ -701,7 +963,7 @@ class GradumModel<
      */
     public push(value: unknown, ...keys: KeyType[]): KeyType {
         const container = keys.length ? this.get(...keys) : this.data;
-        return this.add(value, ...keys, this.isListAction(container) ? undefined : randomId());
+        return this.add(value, ...keys, this.storeFor(container).isList(container) ? undefined : randomId());
     }
 
     /**
@@ -726,19 +988,6 @@ class GradumModel<
      */
 
     /**
-     * @protected
-     * @function hasAction
-     * @description Check whether a key exists in a container. Override this method to support other datatypes.
-     * @param {any} data - The container to check.
-     * @param {KeyType} key - The key to check.
-     * @returns {boolean} `true` if the key is present.
-     */
-    protected hasAction(data: any, key: KeyType): boolean {
-        if (data instanceof Map) return data.has(key);
-        return data?.[key as any] !== undefined;
-    }
-
-    /**
      * @function has
      * @description Check whether the given key exists in the model.
      * @param {KeyType} key - The key to check.
@@ -757,7 +1006,7 @@ class GradumModel<
         const data = this.get(...keys.slice(0, -1));
         const key = keys[keys.length - 1];
         if (!data || key === undefined) return false;
-        return this.hasAction(data, key);
+        return this.storeFor(data).has(data, key);
     }
 
     /**
@@ -779,19 +1028,6 @@ class GradumModel<
      *
      */
 
-    /**å
-     * @protected
-     * @function deleteAction
-     * @description Remove a single key from a container. Override this method to support other datatypes.
-     * @param {any} data - The container to remove from.
-     * @param {KeyType} key - The key to remove.
-     */
-    protected deleteAction(data: any, key: KeyType) {
-        if (data instanceof Map) data.delete(key);
-        else if (Array.isArray(data)) data.splice(key as number, 1);
-        else delete (data as any)[key];
-    }
-
     /**
      * @protected
      * @function internalDelete
@@ -809,7 +1045,9 @@ class GradumModel<
             model.removeNested(key as DataKeyType);
             if (provided.isolated) return;
         }
-        if (!data || !this.hasAction(data, key)) return;
+        if (!data || typeof data !== "object") return;
+        const store = this.storeFor(data);
+        if (!store.has(data, key)) return;
         if (model) {
             const nested = model.getNested(key);
             if (nested) {
@@ -817,7 +1055,7 @@ class GradumModel<
                 model.nestedModels.delete(key);
             }
         }
-        this.deleteAction(data, key);
+        store.delete(data, key, this);
     }
 
     /**
@@ -835,9 +1073,8 @@ class GradumModel<
     public delete(...keys: KeyType[]): void;
     public delete(...keys: KeyType[]): void {
         if (keys.length === 0) return;
-        // keyChanged must fire before internalDelete/deleteAction so that observer slots are
-        // vacated before shiftIndices (triggered synchronously by the Yjs transaction inside
-        // deleteAction) shifts neighbouring entries into the slot being deleted.
+        // keyChanged must fire before the entry is deleted, so that observer slots are vacated
+        // before a store reporting its own changes shifts neighbouring entries into the slot.
         this.keyChanged(keys, undefined, true);
         if (keys.length === 1) this.internalDelete(this, this.data, keys[0]);
         else {
@@ -849,10 +1086,12 @@ class GradumModel<
                 this.internalDelete(undefined, parentData, keys[keys.length - 1]);
             }
         }
-        //Plain arrays shift their later entries back; move the observed instances along with them.
+        //Move the observed instances along with the later entries of a list, unless its store reports it.
         const basePath = keys.slice(0, -1);
         const index = keys[keys.length - 1];
-        if (Array.isArray(this.get(...basePath)) && typeof index === "number")
+        const container = this.get(...basePath);
+        const store = this.storeFor(container);
+        if (store.isList(container) && !store.notifies && typeof index === "number")
             this.shiftIndices(basePath, index + 1, -1);
     }
 
@@ -908,11 +1147,44 @@ class GradumModel<
      *
      */
 
-    protected getKeysAction(data: any): KeyType[] {
+    /**
+     * @private
+     * @description Before writing into a model created by {@link GradumModel.nest} for an entry that doesn't
+     * exist yet, create that entry in the model it is nested in, as an empty container of the store holding
+     * it, so the write lands in the data rather than in a detached default.
+     * @param {boolean} isList - Whether the write needs a list rather than a map.
+     */
+    private createEntryInParent(isList: boolean) {
+        const parent = this.nestParent;
+        if (!parent || parent.model.nestedModels.get(parent.key as any) !== this) return;
+        const {model, key} = parent;
+        model.createEntryInParent(false);
+        if (!model.data || typeof model.data !== "object") return;
+
+        const store = model.storeFor(model.data);
+        if (store.get(model.data, key) !== undefined) return;
+        const own: any = this.data;
+        const reusable = own && typeof own === "object" && (store.constructor as StoreClass).claims(own)
+            && store.isList(own) === isList;
+        store.set(model.data, reusable ? own : store.createContainer(isList), key, model);
+        model.keyChanged([key]);
+    }
+
+    /**
+     * @private
+     * @description Read one entry of a container, through the store holding it.
+     */
+    private read(data: any, key: KeyType): any {
+        return this.storeFor(data).get(data, key);
+    }
+
+    /**
+     * @private
+     * @description The keys of a container, through the store holding it.
+     */
+    private keysOf(data: any): KeyType[] {
         if (!data || typeof data !== "object") return [];
-        if (Array.isArray(data)) return Array.from({length: data.length}, (_, i) => i);
-        if (data instanceof Map) return Array.from(data.keys());
-        return [...Object.keys(data), ...Object.getOwnPropertySymbols(data)];
+        return this.storeFor(data).keys(data);
     }
 
     /**
@@ -920,7 +1192,7 @@ class GradumModel<
      * @description All keys currently present in the model.
      */
     public get keys(): DataKeyType[] {
-        return this.getKeysAction(this.data) as DataKeyType[];
+        return this.keysOf(this.data) as DataKeyType[];
     }
 
     /**
@@ -959,20 +1231,16 @@ class GradumModel<
      * @protected
      * @function diffCheck
      * @description Whether two data containers are similar enough to be swapped in place by
-     * {@link GradumModel.diffAction} rather than triggering a full clear and re-initialize. True for two plain
-     * objects, two arrays, or two Maps.
+     * {@link GradumModel.diffAction} rather than triggering a full clear and re-initialize. Decided by the store,
+     * when both are held by the same one: see {@link ModelStore.canSwap}.
      * @param {DataType} oldData - The data being replaced.
      * @param {DataType} newData - The data to adopt.
      * @returns {boolean} `true` if the swap can be done in place.
      */
     protected diffCheck(oldData: DataType, newData: DataType): boolean {
         if (!oldData || !newData) return false;
-        if (Array.isArray(oldData) && Array.isArray(newData)) return true;
-        if (oldData instanceof Map && newData instanceof Map) return true;
-        if (Array.isArray(oldData) || Array.isArray(newData) || oldData instanceof Map || newData instanceof Map
-            || oldData instanceof Set || newData instanceof Set) return false;
-        if (typeof oldData !== "object" || typeof newData !== "object") return false;
-        return Object.getPrototypeOf(oldData) === Object.prototype && Object.getPrototypeOf(newData) === Object.prototype;
+        const store = this.store;
+        return this.resolveStore(newData, true) === store && store.canSwap(oldData, newData);
     }
 
     /**
@@ -989,12 +1257,12 @@ class GradumModel<
 
         for (const [key, child] of this.nestedModels) {
             if (this.syncProvidedNested(key)) continue;
-            const newVal = this.getAction(newData, key);
+            const newVal = this.read(newData, key);
             if (child.data !== newVal) this.drive([key], () => child.data = newVal);
         }
 
-        const oldKeys = new Set(this.getKeysAction(oldData));
-        const newKeys = new Set(this.getKeysAction(newData));
+        const oldKeys = new Set(this.keysOf(oldData));
+        const newKeys = new Set(this.keysOf(newData));
 
         for (const key of oldKeys) {
             // Deletions pass undefined by convention (nested-child onKeyChanged listeners
@@ -1002,13 +1270,13 @@ class GradumModel<
             // onDeleted from its own prevData tracking.
             if (!newKeys.has(key)) this.keyChanged([key], undefined, true);
             else {
-                const oldVal = this.getAction(oldData, key);
-                const newVal = this.getAction(newData, key);
+                const oldVal = this.read(oldData, key);
+                const newVal = this.read(newData, key);
                 if (!areEqual(oldVal, newVal)) this.keyChanged([key], newVal);
             }
         }
         for (const key of newKeys) {
-            if (!oldKeys.has(key)) this.keyChanged([key], this.getAction(newData, key));
+            if (!oldKeys.has(key)) this.keyChanged([key], this.read(newData, key));
         }
     }
 
@@ -1069,6 +1337,7 @@ class GradumModel<
         }
         for (const key of this.keys) this.keyChanged([key]);
         for (const observer of this.changeObservers) observer.observer.initialize();
+        this.refreshSubscriptions();
     }
 
     /**
@@ -1088,6 +1357,8 @@ class GradumModel<
             this.providedNestedModels.clear();
         }
         this.signals.clear();
+        this.subscription?.stop();
+        this.subscription = undefined;
         if (clearData) this.nestedListeners.clear();
         if (clearData) this.changeObservers.forEach(e => this.changeObservers.delete(e));
         else this.changeObservers.forEach(e => e.observer.clear());
@@ -1410,16 +1681,16 @@ class GradumModel<
     protected initializeObserverOnPath(data: any, observer: GradumObserver, keys: KeyType[], prefixKeys: KeyType[], deep: boolean = false) {
         if (keys.length === 0) {
             if (!this.isInitialized) return;
-            for (const key of this.getKeysAction(data)) {
-                const value = this.getAction(data, key);
+            for (const key of this.keysOf(data)) {
+                const value = this.read(data, key);
                 observer.keyChanged([...prefixKeys, key], value);
                 if (deep && value !== null && typeof value === "object")
                     this.initializeObserverOnPath(value, observer, [], [...prefixKeys, key], deep);
             }
-        } else if (keys[0] === GradumModel.ALL) for (const key of this.getKeysAction(data)) {
-            this.initializeObserverOnPath(this.getAction(data, key), observer, keys.slice(1), [...prefixKeys, key], deep);
+        } else if (keys[0] === GradumModel.ALL) for (const key of this.keysOf(data)) {
+            this.initializeObserverOnPath(this.read(data, key), observer, keys.slice(1), [...prefixKeys, key], deep);
         }
-        else this.initializeObserverOnPath(this.getAction(data, keys[0]), observer,
+        else this.initializeObserverOnPath(this.read(data, keys[0]), observer,
                 keys.slice(1), [...prefixKeys, keys[0]], deep);
     }
 
@@ -1488,19 +1759,6 @@ class GradumModel<
             && driven.every((key, i) => isUndefined(key) || path[i] === key);
     }
 
-    /**
-     * @protected
-     * @function hearsNestedChanges
-     * @description Whether this model already hears by itself about changes made to a container inside one of
-     * its nested models, in which case they are not relayed to it. Override this method for data that
-     * notifies every model observing it.
-     * @param {any} container - The container holding the changed entry.
-     * @returns {boolean} `false` for plain data.
-     */
-    protected hearsNestedChanges(container: any): boolean {
-        return false;
-    }
-
     private matchObserverAndNotify(observer: GradumObserver, incomingKeys: KeyType[], pattern: KeyType[],
                            prefixKeys: KeyType[], value: unknown, deleted: boolean, deep: boolean = false) {
         if (!observer.isInitialized) return;
@@ -1508,8 +1766,8 @@ class GradumModel<
         if (pattern.length === 0) {
             if (incomingKeys.length === 0) {
                 if (!deleted && value !== null && typeof value === "object") {
-                    for (const key of this.getKeysAction(value)) {
-                        observer.keyChanged([...prefixKeys, key], this.getAction(value, key), deleted);
+                    for (const key of this.keysOf(value)) {
+                        observer.keyChanged([...prefixKeys, key], this.read(value, key), deleted);
                     }
                 } else if (deleted) {
                     for (const path of observer.getPathsAt(...prefixKeys as any)) {
@@ -1523,8 +1781,8 @@ class GradumModel<
 
         if (incomingKeys.length === 0) {
             if (!deleted && value !== null && typeof value === "object") {
-                for (const key of this.getKeysAction(value))
-                    this.matchObserverAndNotify(observer, [key], pattern, prefixKeys, this.getAction(value, key), deleted, deep);
+                for (const key of this.keysOf(value))
+                    this.matchObserverAndNotify(observer, [key], pattern, prefixKeys, this.read(value, key), deleted, deep);
             }
             return;
         }
@@ -1674,6 +1932,7 @@ class GradumModel<
     public setDataWithoutInitializing(data: DataType) {
         this.clear(false);
         this._data = data;
+        this.resolvedStore = undefined;
     }
 
     /**
@@ -1690,7 +1949,9 @@ class GradumModel<
     private createNestedChild(model: GradumModel, key: KeyType, properties: GradumModelProperties): GradumModel {
         if (model.nestedModels.has(key)) return model.nestedModels.get(key);
 
-        const child = (this.modelConstructor as any).create({...properties, data: model.get(key), initialize: this.isInitialized});
+        const child = (this.modelConstructor as any).create({
+            ...properties, data: model.get(key), initialize: this.isInitialized, [nestedIn]: {model, key}
+        });
         model.nestedModels.set(key, child);
         model.linkNested(key as DataKeyType, child);
         return child;
@@ -1789,7 +2050,8 @@ class GradumModel<
         if (!provided) return false;
         if (provided.isolated || !this.data || typeof this.data !== "object") return true;
         const data = this.nestedModels.get(key).data;
-        if (this.getAction(this.data, key) !== data) this.setAction(this.data, data, key);
+        const store = this.storeFor(this.data);
+        if (store.get(this.data, key) !== data) store.set(this.data, data, key, this);
         return true;
     }
 
@@ -1825,24 +2087,33 @@ class GradumModel<
             unlinks.push(() => this.onKeyChanged.remove(followParent));
         }
 
-        const listens = (containerPath: KeyType[]) => this.enabledCallbacks && this.bubbleChanges
-            && !this.hearsNestedChanges(child.get(...containerPath));
+        const listens = () => this.enabledCallbacks && this.bubbleChanges;
         const relay: ParentRelay = {
             keyChanged: (keys, value, deleted) => {
                 const path = [key, ...keys];
-                if (listens(keys.slice(0, -1)) && !this.isDriving(path)) this.keyChanged(path, value, deleted);
+                if (listens() && !this.isDriving(path)) this.keyChanged(path, value, deleted);
             },
             shiftIndices: (basePath, fromIndex, offset) => {
                 const path = [key, ...basePath];
                 //The change being made is to an entry of the list, one level below the list that shifts.
-                if (listens(basePath) && !this.isDriving(path, this.drivenPath?.slice(0, -1)))
+                if (listens() && !this.isDriving(path, this.drivenPath?.slice(0, -1)))
                     this.shiftIndices(path, fromIndex, offset);
             }
         };
         child.parentRelays.add(relay);
         unlinks.push(() => child.parentRelays.delete(relay));
 
+        //Its data is inside this model's, so changes to it can reach it through this model's subscription.
+        if (!this.providedNestedModels.get(key)?.isolated) {
+            child.dataParents.set(this, key);
+            unlinks.push(() => {
+                child.dataParents.delete(this);
+                child.refreshSubscriptions();
+            });
+        }
+
         this.nestedLinks.set(key, () => unlinks.forEach(unlink => unlink()));
+        child.refreshSubscriptions();
     }
 }
 

@@ -1,4 +1,4 @@
-import { Doc, YEvent, Array, Map as Map$1, AbstractType } from 'yjs';
+import { Doc, AbstractType, Array, Map as Map$1, YEvent } from 'yjs';
 export { AbstractType as YAbstractType, Array as YArray, YArrayEvent, Doc as YDoc, YEvent, Map as YMap, YMapEvent, Text as YText } from 'yjs';
 
 /**
@@ -1080,6 +1080,244 @@ declare class GradumObserver<DataType = any, ComponentType extends object = any,
 }
 
 /**
+ * @type {StoreChange}
+ * @group MVC
+ * @category Store
+ *
+ * @description One change a {@link ModelStore} reports about a container it observes.
+ * - `set` / `delete`: the entry at `key` was written or removed.
+ * - `insert` / `remove`: `count` entries were inserted or removed in a list, starting at `index`. Later
+ * entries moved accordingly.
+ * @property {"set" | "delete" | "insert" | "remove"} type - What happened.
+ * @property {KeyType} [key] - The entry written or removed, for `set` and `delete`.
+ * @property {number} [index] - Where the entries were inserted or removed, for `insert` and `remove`.
+ * @property {number} [count] - How many entries were inserted or removed, for `insert` and `remove`.
+ */
+type StoreChange = {
+    type: "set" | "delete";
+    key: KeyType;
+} | {
+    type: "insert" | "remove";
+    index: number;
+    count: number;
+};
+/**
+ * @callback StoreChangeCallback
+ * @group MVC
+ * @category Store
+ *
+ * @description What a {@link ModelStore} calls when data it observes changes.
+ * @param {KeyType[]} path - Where the changed container is, from the observed data.
+ * @param {StoreChange[]} changes - What changed in that container, in order.
+ * @param {unknown} origin - Who made the change: the model that wrote it, or `undefined` for a change made
+ * outside any model, such as a remote edit.
+ */
+type StoreChangeCallback = (path: KeyType[], changes: StoreChange[], origin: unknown) => void;
+/**
+ * @type {StoreMapping}
+ * @group MVC
+ * @category Store
+ *
+ * @template Type - The type the model holds.
+ * @template Raw - What the data holds instead.
+ * @description How a {@link ModelStore} stores values of a type its data can't hold as they are.
+ * @property {abstract new (...args: any[]) => Type} type - The type to convert.
+ * @property {(value: Type) => Raw} encode - Turns a value into what is stored.
+ * @property {(raw: Raw) => Type} decode - Turns a stored value back into the type.
+ */
+type StoreMapping<Type = any, Raw = any> = {
+    type: abstract new (...args: any[]) => Type;
+    encode: (value: Type) => Raw;
+    decode: (raw: Raw) => Type;
+};
+/**
+ * @type {StoreClass}
+ * @group MVC
+ * @category Store
+ *
+ * @template {ModelStore} Store - The store the class builds.
+ * @description A {@link ModelStore} class, as given to {@link GradumModel.register}.
+ */
+type StoreClass<Store extends ModelStore = ModelStore> = (new () => Store) & {
+    claims(data: unknown): boolean;
+};
+/**
+ * @type {StoreRegistrationOptions}
+ * @group MVC
+ * @category Store
+ *
+ * @description Options for {@link GradumModel.register}.
+ * @property {number} [priority] - Rank among registered stores: the highest that claims some data is used
+ * for it. Defaults to ten more than the highest priority registered so far.
+ */
+type StoreRegistrationOptions = {
+    priority?: number;
+};
+
+/**
+ * @class ModelStore
+ * @group MVC
+ * @category Store
+ *
+ * @description Where a {@link GradumModel}'s data lives, and how it is read, written and watched. A model
+ * doesn't choose its store by its class: it asks the registry for the highest-priority store that
+ * {@link ModelStore.claims} its data. So the same model works over plain objects or over Y.js types, and
+ * moving a component between the two changes its data, not its code.
+ *
+ * A store holds no data of its own: every method takes the container it acts on. One instance serves every
+ * model that resolves to it.
+ *
+ * To support another kind of data, extend this class, then register it with {@link GradumModel.register}.
+ *
+ * @example
+ * ```ts
+ * class LoggedStore extends PlainStore {
+ *   public set(data: any, value: any, key: KeyType, origin?: unknown) {
+ *     console.log("set", key, value);
+ *     super.set(data, value, key, origin);
+ *   }
+ * }
+ *
+ * GradumModel.register(LoggedStore);   // outranks PlainStore everywhere
+ * ```
+ */
+declare abstract class ModelStore {
+    private static classMappings;
+    private readonly instanceMappings;
+    /**
+     * @static
+     * @description Whether this store can hold the given data. Asked before an instance is chosen, so it
+     * looks at the data only.
+     * @param {unknown} data - The data a model was given.
+     * @returns {boolean} `true` if the store handles it.
+     */
+    static claims(data: unknown): boolean;
+    /**
+     * @readonly
+     * @description Whether this store reports changes to its data, wherever they come from. When it does,
+     * several models over the same data stay consistent with each other, and changes made outside any model
+     * (directly on the data, or from another client) reach them. When it doesn't, only changes made through a
+     * model are announced, and only by that model.
+     */
+    readonly notifies: boolean;
+    /**
+     * @description Read one entry of a container.
+     * @param {any} data - The container.
+     * @param {KeyType} key - The entry's key, or index in a list.
+     * @returns {any} The value, or `undefined` if there is none.
+     */
+    abstract get(data: any, key: KeyType): any;
+    /**
+     * @description Write one entry of a container. In a list, replaces the entry at that index.
+     * @param {any} data - The container.
+     * @param {any} value - The value to store.
+     * @param {KeyType} key - The entry's key, or index in a list.
+     * @param {unknown} [origin] - Who is writing, reported back with the change by {@link ModelStore.observe}.
+     */
+    abstract set(data: any, value: any, key: KeyType, origin?: unknown): void;
+    /**
+     * @description Insert an entry in a list, moving the later entries one index up.
+     * @param {any} data - The list.
+     * @param {any} value - The value to insert.
+     * @param {number} [index] - Where to insert it. Appended when missing or past the end.
+     * @param {unknown} [origin] - Who is writing, reported back with the change by {@link ModelStore.observe}.
+     * @returns {number} The index the value was inserted at.
+     */
+    abstract insert(data: any, value: any, index?: number, origin?: unknown): number;
+    /**
+     * @description Whether a container has an entry at a key.
+     * @param {any} data - The container.
+     * @param {KeyType} key - The entry's key, or index in a list.
+     * @returns {boolean} `true` if the entry exists.
+     */
+    abstract has(data: any, key: KeyType): boolean;
+    /**
+     * @description Remove one entry of a container. In a list, the later entries move one index down.
+     * @param {any} data - The container.
+     * @param {KeyType} key - The entry's key, or index in a list.
+     * @param {unknown} [origin] - Who is writing, reported back with the change by {@link ModelStore.observe}.
+     */
+    abstract delete(data: any, key: KeyType, origin?: unknown): void;
+    /**
+     * @description The keys of a container: its indices, for a list.
+     * @param {any} data - The container.
+     * @returns {KeyType[]} The keys, in order. Empty for anything that isn't a container.
+     */
+    abstract keys(data: any): KeyType[];
+    /**
+     * @description Whether a container is a list, whose entries are addressed by position.
+     * @param {any} data - The container.
+     * @returns {boolean} `true` for lists.
+     */
+    abstract isList(data: any): boolean;
+    /**
+     * @description An empty container this store can hold, for an entry that doesn't exist yet.
+     * @param {boolean} [isList=false] - Whether to create a list rather than a map.
+     * @returns {unknown} The new container.
+     */
+    abstract createContainer(isList?: boolean): unknown;
+    /**
+     * @description Whether a model can move from one data container to another in place, keeping its nested
+     * models and signals, rather than starting over.
+     * @param {any} oldData - The data being replaced.
+     * @param {any} newData - The new data.
+     * @returns {boolean} `false` by default.
+     */
+    canSwap(oldData: any, newData: any): boolean;
+    /**
+     * @description Start reporting the changes made to some data and everything inside it. Stores that
+     * don't {@link ModelStore.notifies | notify} report nothing.
+     * @param {any} data - The data to watch.
+     * @param {StoreChangeCallback} callback - Called with each change, its path from `data`, and its origin.
+     * @returns {() => void} A function that stops reporting.
+     */
+    observe(data: any, callback: StoreChangeCallback): () => void;
+    /**
+     * @static
+     * @description Store a type in a converted form in the data of every instance of this store class, and
+     * of the classes extending it. See {@link ModelStore.addMapping}.
+     * @param {StoreMapping} mapping - The type and its conversions.
+     */
+    static addMapping<Type, Raw>(mapping: StoreMapping<Type, Raw>): void;
+    /**
+     * @description Store a type in a converted form, in the data of this store only. Values are encoded as
+     * they are written. They are decoded where a field says what type it holds, as
+     * `@dataSignal({type: Point})` does, since the stored form alone doesn't say.
+     * @param {StoreMapping} mapping - The type and its conversions.
+     * @returns {this} Itself, allowing for method chaining.
+     *
+     * @example
+     * ```ts
+     * YStore.addMapping({
+     *   type: Point,
+     *   encode: (point: Point) => ({x: point.x, y: point.y}),
+     *   decode: (raw) => new Point(raw.x, raw.y)
+     * });
+     *
+     * class LineModel extends GradumModel {
+     *   @dataSignal({type: Point}) public start: Point;
+     * }
+     * ```
+     */
+    addMapping<Type, Raw>(mapping: StoreMapping<Type, Raw>): this;
+    /**
+     * @description Convert a value into the form this store keeps it in.
+     * @param {any} value - The value to store.
+     * @param {Function} [type] - The type the value is declared as. Otherwise, it is matched by `instanceof`.
+     * @returns {any} The encoded value, or the value itself when no mapping applies.
+     */
+    encode(value: any, type?: abstract new (...args: any[]) => any): any;
+    /**
+     * @description Convert a stored value back into the type it was declared as.
+     * @param {any} raw - The stored value.
+     * @param {Function} [type] - The type to convert it into.
+     * @returns {any} The decoded value, or the stored value when it needs no conversion.
+     */
+    decode(raw: any, type?: abstract new (...args: any[]) => any): any;
+    private findMapping;
+}
+
+/**
  * @type {GradumModelProxy}
  * @group MVC
  * @category Model
@@ -1105,6 +1343,11 @@ type GradumModelProxy<DataType extends object = any, IdType extends KeyType = an
  * @property {DataType} [data] - Initial data.
  * @property {boolean} [initialize] - If true, {@link GradumModel.initialize} is called immediately after
  * construction.
+ * @property {boolean} [enabledCallbacks=true] - Whether change callbacks and observers run.
+ * @property {boolean} [bubbleChanges=false] - Whether changes in nested models are announced by this one too.
+ * @property {boolean} [makeSignals] - If true, a signal is made for every entry of the data.
+ * @property {StoreClass | ModelStore} [store] - The {@link ModelStore} to hold the data in, whatever it is.
+ * By default, the store is picked from the data among the registered ones.
  */
 type GradumModelProperties<DataType = any, IdType extends KeyType = any> = {
     id?: IdType;
@@ -1113,6 +1356,7 @@ type GradumModelProperties<DataType = any, IdType extends KeyType = any> = {
     enabledCallbacks?: boolean;
     bubbleChanges?: boolean;
     makeSignals?: boolean;
+    store?: StoreClass | ModelStore;
 };
 /**
  * @type {GradumObserverProperties}
@@ -1252,6 +1496,18 @@ type SignalBox<Type> = Type & SignalEntry<Type> & {
     value: Type;
     [Symbol.toPrimitive](hint: "default" | "number" | "string"): string | number;
 };
+/**
+ * @type {DataSignalOptions}
+ * @group Decorators
+ * @category Signal
+ *
+ * @description Options for {@link dataSignal}, given after its key path.
+ * @property {Function} [type] - The type the field holds. Its value is read back as that type when its store
+ * keeps it in another form, through a mapping added with {@link ModelStore.addMapping}.
+ */
+type DataSignalOptions = {
+    type?: abstract new (...args: any[]) => any;
+};
 
 /**
  * @class GradumHandler
@@ -1350,8 +1606,23 @@ type ListenerData = {
  * @template ComponentType - The type of instances managed by attached observers.
  * @template DataEntryType - The type of data associated with each observer instance.
  *
- * @description Wrapper around a plain JS container (object, Array, or Map) that exposes a
- * consistent API for reads/writes, signals, and {@link GradumObserver}s.
+ * @description Wrapper around some data that exposes a consistent API for reads and writes, signals, and
+ * {@link GradumObserver}s.
+ *
+ * Where the data lives is decided by its {@link ModelStore}, picked from the data itself: plain objects,
+ * arrays and `Map`s use {@link PlainStore}, Y.js types use {@link YStore}, and other stores can be
+ * registered with {@link GradumModel.register}. The same model class works over any of them, so moving a
+ * component from local to synchronized data changes the data it is given, not its code.
+ *
+ * @example
+ * ```ts
+ * class LineModel extends GradumModel {
+ *   @dataSignal() public thickness: number = 1;
+ * }
+ *
+ * LineModel.create({data: {thickness: 2}});            // in memory
+ * LineModel.create({data: doc.getMap("line")});        // synchronized through Y.js
+ * ```
  */
 declare class GradumModel<DataType = any, DataKeyType extends KeyType = any, IdType extends KeyType = any, ComponentType extends object = any, DataEntryType = any> {
     /**
@@ -1376,8 +1647,7 @@ declare class GradumModel<DataType = any, DataKeyType extends KeyType = any, IdT
      * @function create
      * @static
      * @description Instantiate a model, then optionally initialize it and make its signals. The return type
-     * follows the class it is called on, so `GradumYModel.create(...)` yields a {@link GradumYModel} with its
-     * Y-specific members intact.
+     * follows the class it is called on, so `NoteModel.create(...)` yields a `NoteModel`.
      *
      * *Note: the callee is read through `this["prototype"]` rather than `InstanceType<this>`. The latter
      * instantiates this class' generics with their constraints (`object`, `KeyType`, `unknown`) instead of
@@ -1389,6 +1659,152 @@ declare class GradumModel<DataType = any, DataKeyType extends KeyType = any, IdT
     static create<This extends {
         prototype: GradumModel;
     }>(this: This, properties?: GradumModelProperties): This["prototype"];
+    /**
+     * @static
+     * @description Register a {@link ModelStore} for every model. Its one instance is built here and shared by
+     * every model it is picked for. A model uses the highest-priority store that claims its data, so a store
+     * registered without a priority outranks those registered before it.
+     *
+     * Models pick their store as they are given data, so register stores before creating the models that
+     * should use them.
+     * @param {StoreClass} store - The store class.
+     * @param {StoreRegistrationOptions} [options] - Its priority. Defaults to ten more than the highest so far.
+     * @returns {ModelStore} The instance built for the registration.
+     *
+     * @example
+     * ```ts
+     * GradumModel.register(VersionedYStore);                  // outranks YStore from now on
+     * GradumModel.register(DraftStore, {priority: 5});        // between PlainStore (0) and YStore (10)
+     * ```
+     */
+    static register<Store extends ModelStore>(store: StoreClass<Store>, options?: StoreRegistrationOptions): Store;
+    /**
+     * @static
+     * @description Remove a store registered with {@link GradumModel.register}. Models already using it keep
+     * it until they are given other data.
+     * @param {StoreClass} store - The store class.
+     * @returns {boolean} Whether it was registered.
+     */
+    static unregister(store: StoreClass): boolean;
+    /**
+     * @static
+     * @description Change the priority of a store registered with {@link GradumModel.register}.
+     * @param {StoreClass} store - The store class.
+     * @param {number} priority - The new priority.
+     * @returns {boolean} Whether it was registered.
+     */
+    static setPriority(store: StoreClass, priority: number): boolean;
+    /**
+     * @static
+     * @description The registered instance of a store class, to configure it, e.g. with
+     * {@link ModelStore.addMapping}.
+     * @param {StoreClass} store - The store class.
+     * @returns {ModelStore} The instance, or `undefined` if the class isn't registered.
+     */
+    static getStore<Store extends ModelStore>(store: StoreClass<Store>): Store;
+    private pinnedStore;
+    private localStores;
+    private resolvedStore;
+    /**
+     * @private
+     * @description The model this one was nested in by {@link GradumModel.nest}, and the key it sits at. Its
+     * stores registered with {@link GradumModel.register} apply here too.
+     */
+    private nestParent;
+    /**
+     * @private
+     * @description The models this one is nested in with its data inside theirs, with the key it sits at.
+     */
+    private readonly dataParents;
+    private subscription;
+    /**
+     * @description The {@link ModelStore} holding this model's data. It is picked from the data, among the
+     * stores registered on this model, then on the models it is nested in, then globally. Assign a store
+     * class or instance to use it whatever the data, and `undefined` to pick again.
+     */
+    get store(): ModelStore;
+    set store(store: StoreClass | ModelStore | undefined);
+    /**
+     * @description Register a {@link ModelStore} for this model and the models nested in it only. These are
+     * asked before the global ones, so this model can use a store nothing else uses. The model picks its store
+     * again right away, and moves its data's subscriptions to it.
+     * @param {StoreClass} store - The store class.
+     * @param {StoreRegistrationOptions} [options] - Its priority among this model's own stores.
+     * @returns {ModelStore} The instance built for the registration.
+     *
+     * @example
+     * ```ts
+     * this.model.register(DraftStore);     // from now on, this model's data goes through DraftStore
+     * this.model.unregister(DraftStore);   // and back
+     * ```
+     */
+    register<Store extends ModelStore>(store: StoreClass<Store>, options?: StoreRegistrationOptions): Store;
+    /**
+     * @description Remove a store registered with {@link GradumModel.register} on this model. The model picks
+     * its store again right away.
+     * @param {StoreClass} store - The store class.
+     * @returns {boolean} Whether it was registered on this model.
+     */
+    unregister(store: StoreClass): boolean;
+    /**
+     * @description Change the priority of a store registered with {@link GradumModel.register} on this model.
+     * @param {StoreClass} store - The store class.
+     * @param {number} priority - The new priority.
+     * @returns {boolean} Whether it was registered on this model.
+     */
+    setPriority(store: StoreClass, priority: number): boolean;
+    /**
+     * @description The {@link ModelStore} holding the container at a key path, which can differ from this
+     * model's own when Y.js data sits inside plain data, or the other way around.
+     * @param {...KeyType[]} keys - The path of an entry. Its container is the one looked at.
+     * @returns {ModelStore} The store of the container holding the entry.
+     */
+    storeAt(...keys: KeyType[]): ModelStore;
+    /**
+     * @protected
+     * @description The store to use for a container met while walking this model's data.
+     * @param {any} data - The container.
+     * @returns {ModelStore} This model's store if the container is its data or the store claims it, otherwise
+     * the store picked for that container.
+     */
+    protected storeFor(data: any): ModelStore;
+    private resolveStore;
+    /**
+     * @private
+     * @description Pick the store again, here and in the nested models that inherit this one's registrations,
+     * then move the subscriptions accordingly.
+     */
+    private storesChanged;
+    /**
+     * @private
+     * @description Whether changes to this model's data reach it through its store: because it subscribes
+     * itself, or because a model it is nested in covers its data and passes them on.
+     */
+    private hearsStore;
+    /**
+     * @private
+     * @description The model that hears about this model's data on its behalf: one it is nested in, using the
+     * same store, holding this model's data in its own, and hearing about its own data.
+     * @returns {GradumModel} That model, or `undefined` if this model is the top of its storage region.
+     */
+    private coveringParent;
+    /**
+     * @private
+     * @description Subscribe to this model's data if it is the top of its storage region, and stop otherwise.
+     * Within a region, only the top subscribes, and passes each change on to the nested model at its path.
+     * Then does the same for the nested models.
+     */
+    private refreshSubscriptions;
+    /**
+     * @private
+     * @description Pass a change reported by the store on to the model it concerns: the deepest nested model
+     * whose data holds it, or this one. A change the model made itself is already announced, so only moves its
+     * observed entries when entries of a list moved.
+     * @param {KeyType[]} path - The changed container's path from this model's data.
+     * @param {StoreChange[]} changes - What changed in it.
+     * @param {unknown} origin - The model that made the change, if any.
+     */
+    private storeChanged;
     /**
      * @description The default constructor used to create nested {@link GradumModel} instances.
      */
@@ -1536,15 +1952,6 @@ declare class GradumModel<DataType = any, DataKeyType extends KeyType = any, IdT
      */
     protected setup(): void;
     /**
-     * @protected
-     * @function getAction
-     * @description Read a single key from a data container. Override this method to support other datatypes.
-     * @param {any} data - The container to read from.
-     * @param {KeyType} key - The key to read.
-     * @returns {any} The value at the key, or `undefined` if not found.
-     */
-    protected getAction(data: any, key: KeyType): any;
-    /**
      * @function get
      * @description Retrieve the value at the given key.
      * @param {KeyType} key - The key to read.
@@ -1596,15 +2003,6 @@ declare class GradumModel<DataType = any, DataKeyType extends KeyType = any, IdT
     getFlatKeys(value: any): FlatKeyType[];
     /**
      * @protected
-     * @function setAction
-     * @description Write a single key to a data container. Override this method to support other datatypes.
-     * @param {any} data - The container to write to.
-     * @param {KeyType} key - The key to write.
-     * @param {any} value - The value to set.
-     */
-    protected setAction(data: any, value: any, key: KeyType): void;
-    /**
-     * @protected
      * @function internalSet
      * @description Write a value at a key, propagating the change to a nested model if one exists,
      * and firing {@link keyChanged} if the value actually changed.
@@ -1640,7 +2038,8 @@ declare class GradumModel<DataType = any, DataKeyType extends KeyType = any, IdT
     /**
      * @protected
      * @function internalAdd
-     * @description Insert a value into a container via {@link addAction} and fire {@link keyChanged}.
+     * @description Insert a value into a container: in a list, at the given index, moving the later entries;
+     * elsewhere, as {@link GradumModel.set} would.
      * @param {GradumModel} model - The owning model for change notification, or `undefined` for non-root containers.
      * @param {any} data - The container to insert into.
      * @param {any} value - The value to insert.
@@ -1648,26 +2047,6 @@ declare class GradumModel<DataType = any, DataKeyType extends KeyType = any, IdT
      * @returns {KeyType} The index or key where the value was stored.
      */
     protected internalAdd(model: GradumModel, data: any, value: any, key: KeyType): KeyType;
-    /**
-     * @protected
-     * @function isListAction
-     * @description Whether a container is an ordered list (indexed by position). Override this method to
-     * support other datatypes.
-     * @param {any} data - The container to test.
-     * @returns {boolean} `true` for arrays.
-     */
-    protected isListAction(data: any): boolean;
-    /**
-     * @protected
-     * @function addAction
-     * @description Perform the raw insertion. Override this method to support other datatypes.
-     * @param {GradumModel} model - The owning model.
-     * @param {any} data - The container to insert into.
-     * @param {any} value - The value to insert.
-     * @param {KeyType} key - The target index or key. Clamped to valid array bounds for array containers.
-     * @returns {KeyType} The index or key where the value was stored.
-     */
-    protected addAction(model: GradumModel, data: any, value: any, key: KeyType): KeyType;
     /**
      * @function add
      * @description Push a value to the end of an array-backed model. For non-array models, forwards to {@link set}.
@@ -1717,15 +2096,6 @@ declare class GradumModel<DataType = any, DataKeyType extends KeyType = any, IdT
      */
     addFlat(value: unknown, flatKey: FlatKeyType, depth?: number): KeyType;
     /**
-     * @protected
-     * @function hasAction
-     * @description Check whether a key exists in a container. Override this method to support other datatypes.
-     * @param {any} data - The container to check.
-     * @param {KeyType} key - The key to check.
-     * @returns {boolean} `true` if the key is present.
-     */
-    protected hasAction(data: any, key: KeyType): boolean;
-    /**
      * @function has
      * @description Check whether the given key exists in the model.
      * @param {KeyType} key - The key to check.
@@ -1747,14 +2117,6 @@ declare class GradumModel<DataType = any, DataKeyType extends KeyType = any, IdT
      * @returns {boolean} `true` if an entry exists at that flat key.
      */
     hasFlat(flatKey: FlatKeyType, depth?: number): boolean;
-    /**å
-     * @protected
-     * @function deleteAction
-     * @description Remove a single key from a container. Override this method to support other datatypes.
-     * @param {any} data - The container to remove from.
-     * @param {KeyType} key - The key to remove.
-     */
-    protected deleteAction(data: any, key: KeyType): void;
     /**
      * @protected
      * @function internalDelete
@@ -1795,7 +2157,24 @@ declare class GradumModel<DataType = any, DataKeyType extends KeyType = any, IdT
      * @param {number} [depth] - Required when `flatKey` is a numeric index. The depth of the key path.
      */
     deleteFlat(flatKey: FlatKeyType, depth?: number): void;
-    protected getKeysAction(data: any): KeyType[];
+    /**
+     * @private
+     * @description Before writing into a model created by {@link GradumModel.nest} for an entry that doesn't
+     * exist yet, create that entry in the model it is nested in, as an empty container of the store holding
+     * it, so the write lands in the data rather than in a detached default.
+     * @param {boolean} isList - Whether the write needs a list rather than a map.
+     */
+    private createEntryInParent;
+    /**
+     * @private
+     * @description Read one entry of a container, through the store holding it.
+     */
+    private read;
+    /**
+     * @private
+     * @description The keys of a container, through the store holding it.
+     */
+    private keysOf;
     /**
      * @readonly
      * @description All keys currently present in the model.
@@ -1822,8 +2201,8 @@ declare class GradumModel<DataType = any, DataKeyType extends KeyType = any, IdT
      * @protected
      * @function diffCheck
      * @description Whether two data containers are similar enough to be swapped in place by
-     * {@link GradumModel.diffAction} rather than triggering a full clear and re-initialize. True for two plain
-     * objects, two arrays, or two Maps.
+     * {@link GradumModel.diffAction} rather than triggering a full clear and re-initialize. Decided by the store,
+     * when both are held by the same one: see {@link ModelStore.canSwap}.
      * @param {DataType} oldData - The data being replaced.
      * @param {DataType} newData - The data to adopt.
      * @returns {boolean} `true` if the swap can be done in place.
@@ -2048,16 +2427,6 @@ declare class GradumModel<DataType = any, DataKeyType extends KeyType = any, IdT
      * @returns {boolean} Whether the path is the one being changed, or lies below it.
      */
     private isDriving;
-    /**
-     * @protected
-     * @function hearsNestedChanges
-     * @description Whether this model already hears by itself about changes made to a container inside one of
-     * its nested models, in which case they are not relayed to it. Override this method for data that
-     * notifies every model observing it.
-     * @param {any} container - The container holding the changed entry.
-     * @returns {boolean} `false` for plain data.
-     */
-    protected hearsNestedChanges(container: any): boolean;
     private matchObserverAndNotify;
     private static flattenSize;
     /**
@@ -7368,8 +7737,8 @@ declare function signal<Type extends object, Value>(value: ((initial: Value) => 
  * @category Signal
  *
  * @description Stage-3 decorator that turns a field into a reactive property stored in a model's data,
- * rather than on the instance. Use it for state that must be persisted or synced: on a {@link GradumYModel}
- * the value lives in the underlying Y.js structure. Use `@signal` instead for state that should stay in memory.
+ * rather than on the instance. Use it for state that must be persisted or synced: on a model over Y.js data,
+ * the value lives in the Y.js structure. Use `@signal` instead for state that should stay in memory.
  *
  * Where the value lives depends on what declares it:
  * - **On a {@link GradumModel}**: in that model's own data.
@@ -7379,13 +7748,18 @@ declare function signal<Type extends object, Value>(value: ((initial: Value) => 
  *
  * Either way, effects reading the property re-run whenever that key path of the model's data changes,
  * whoever changed it.
- * @param {...KeyType[]} keys - The key path into the model's data. Defaults to the decorated member name if omitted.
+ *
+ * Pass `{type}` for a value whose store keeps it in another form, through a mapping added with
+ * {@link ModelStore.addMapping}: the field then reads back that type, not the stored form.
+ * @param {...(KeyType | DataSignalOptions)[]} keys - The key path into the model's data, optionally followed by
+ * `{type}`. Defaults to the decorated member name if omitted.
  *
  * @example
  * ```ts
  * class TodoModel extends GradumModel {
  *   @dataSignal() title = "";
  *   @dataSignal("meta", "author") author = "";
+ *   @dataSignal({type: Point}) start = new Point();
  * }
  *
  * //No model needed: one is created and attached on first use.
@@ -7404,7 +7778,7 @@ declare function signal<Type extends object, Value>(value: ((initial: Value) => 
  * }
  * ```
  */
-declare function dataSignal(...keys: KeyType[]): <Type extends object, Value>(value: ((initial: Value) => Value) | ((this: Type) => Value) | ((this: Type, v: Value) => void) | {
+declare function dataSignal(...keysAndOptions: (KeyType | DataSignalOptions)[]): <Type extends object, Value>(value: ((initial: Value) => Value) | ((this: Type) => Value) | ((this: Type, v: Value) => void) | {
     get?: (this: Type) => Value;
     set?: (this: Type, value: Value) => void;
 }, context: ClassFieldDecoratorContext<Type, Value> | ClassGetterDecoratorContext<Type, Value> | ClassSetterDecoratorContext<Type, Value> | ClassAccessorDecoratorContext<Type, Value>) => any;
@@ -7469,7 +7843,7 @@ declare function nestedModelSignal(...keys: string[]): <Type extends object, Val
  *
  * @example
  * ```ts
- * class CardModel extends GradumYModel {
+ * class CardModel extends GradumModel {
  *   // Foreign YMap managed elsewhere in the Y.js document — must not be written into this
  *   // model's data tree.
  *   @isolatedModelSignal() cardData: CardDataModel;
@@ -7477,7 +7851,7 @@ declare function nestedModelSignal(...keys: string[]): <Type extends object, Val
  * ```
  * Is equivalent to:
  * ```ts
- * class CardModel extends GradumYModel {
+ * class CardModel extends GradumModel {
  *   @signal get cardData() { return this.nest("cardData"); }
  *   set cardData(value) { this.nest("cardData").data = value; }
  * }
@@ -12248,6 +12622,35 @@ type ApplyDefaultsOptions = {
     removeDuplicates?: boolean;
 };
 
+/**
+ * @class PlainStore
+ * @group MVC
+ * @category Store
+ *
+ * @extends ModelStore
+ * @description The default {@link ModelStore}: data held in memory, as plain objects, arrays and `Map`s. It
+ * claims those, with the lowest priority, and is also used for any data no store claims.
+ *
+ * It doesn't {@link ModelStore.notifies | notify}: a change is announced by the model it was made through.
+ * Several models over the same object don't hear each other's changes, so share the model instead.
+ */
+declare class PlainStore extends ModelStore {
+    static claims(data: unknown): boolean;
+    get(data: any, key: KeyType): any;
+    set(data: any, value: any, key: KeyType): void;
+    insert(data: any, value: any, index?: number): number;
+    has(data: any, key: KeyType): boolean;
+    delete(data: any, key: KeyType): void;
+    keys(data: any): KeyType[];
+    isList(data: any): boolean;
+    createContainer(isList?: boolean): unknown;
+    /**
+     * @description Two arrays, two `Map`s or two plain objects can be swapped in place.
+     * @inheritDoc
+     */
+    canSwap(oldData: any, newData: any): boolean;
+}
+
 declare module "yjs" {
     interface Map<MapType = any> {
     }
@@ -12280,98 +12683,58 @@ type YDocumentProperties<ViewType extends GradumView = GradumView<any, any>, Dat
 };
 
 /**
- * @class GradumYModel
+ * @class YStore
  * @group MVC
- * @category Model
+ * @category Store
  *
- * @extends GradumModel
- * @template DataType - The type of the data held in the model.
- * @template {KeyType} DataKeyType - The type of the data's keys.
- * @template {KeyType} IdType - The type of the data's ID.
- * @template {object} ComponentType - The type of instances managed by attached observers.
- * @template DataEntryType - The type of data associated with each observer instance.
- * @description A {@link GradumModel} whose data lives in a Y.js structure, so edits propagate to every other
- * client sharing the document. Reads and writes go through the same API as a plain model; changes arriving
- * from Y.js — local or remote — are turned into the usual signal and observer notifications.
+ * @extends ModelStore
+ * @description The {@link ModelStore} for Y.js data: `YMap`s and `YArray`s, which are synchronized or
+ * persisted through their document. It claims any Y.js type, so a model given one uses it with no other
+ * setup.
+ *
+ * It {@link ModelStore.notifies | notifies}: local edits, remote edits and direct Y.js calls all reach every
+ * model over the data. Several models can wrap the same `YMap` and stay consistent.
+ *
+ * Values must be ones Y.js can store. Register a mapping for the others with {@link ModelStore.addMapping}.
  */
-declare class GradumYModel<DataType = any, DataKeyType extends KeyType = any, IdType extends KeyType = any, ComponentType extends object = any, DataEntryType = any> extends GradumModel<DataType, DataKeyType, IdType, ComponentType, DataEntryType> {
-    private readonly observer;
-    private readonly observedYTypes;
+declare class YStore extends ModelStore {
+    readonly notifies: boolean;
+    static claims(data: unknown): boolean;
+    get(data: any, key: KeyType): any;
+    set(data: any, value: any, key: KeyType, origin?: unknown): void;
+    insert(data: any, value: any, index?: number, origin?: unknown): number;
+    has(data: any, key: KeyType): boolean;
+    delete(data: any, key: KeyType, origin?: unknown): void;
+    keys(data: any): KeyType[];
+    isList(data: any): boolean;
+    createContainer(isList?: boolean): unknown;
     /**
+     * @description Reports every change made inside `data`, from its document's transactions. The origin is
+     * the model that wrote the change, if any.
      * @inheritDoc
      */
-    modelConstructor: new (...args: any[]) => GradumModel;
-    /**
-     * @inheritDoc
-     */
-    set enabledCallbacks(value: boolean);
-    /**
-     * @inheritDoc
-     */
-    protected getAction(data: any, key: KeyType): any;
-    /**
-     * @inheritDoc
-     */
-    protected setAction(data: any, value: any, key: KeyType): void;
-    /**
-     * @inheritDoc
-     */
-    protected isListAction(data: any): boolean;
-    /**
-     * @inheritDoc
-     */
-    protected addAction(model: GradumModel, data: any, value: any, key: KeyType): KeyType;
-    /**
-     * @inheritDoc
-     */
-    protected hasAction(data: any, key: KeyType): boolean;
-    /**
-     * @inheritDoc
-     */
-    protected deleteAction(data: any, key: KeyType): void;
-    /**
-     * @inheritDoc
-     */
-    protected getKeysAction(data: any): KeyType[];
-    /**
-     * @inheritDoc
-     */
-    initialize(): void;
-    /**
-     * @inheritDoc
-     */
-    clear(clearData?: boolean): void;
-    /**
-     * @inheritDoc
-     */
-    protected diffCheck(oldData: DataType, newData: DataType): boolean;
-    protected observeChanges(event: YEvent, transaction: any): void;
+    observe(data: any, callback: StoreChangeCallback): () => void;
     /**
      * @protected
-     * @function attachNestedObservers
-     * @description Start observing a Y.js type and everything nested inside it, so changes anywhere in the
-     * subtree reach this model. Types already being observed are skipped, so repeated calls are cheap.
-     * @param {any} value - The Y.js type to observe. Non-Y values are ignored.
+     * @description Run a write in a transaction of the data's document, tagged with its origin. Types not in a
+     * document yet are written directly.
+     * @param {YAbstractType} data - The type being written.
+     * @param {() => void} write - The write.
+     * @param {unknown} origin - Who is writing.
      */
-    protected attachNestedObservers(value: any): void;
+    protected transact(data: AbstractType<any>, write: () => void, origin: unknown): void;
     /**
      * @protected
-     * @function detachNestedObservers
-     * @description Stop observing a Y.js type and everything nested inside it, releasing the observers
-     * attached by {@link GradumYModel.attachNestedObservers}.
-     * @param {any} value - The Y.js type to stop observing. Non-Y values are ignored.
+     * @description The path from a type to one inside it.
+     *
+     * *Note: `event.path` isn't used, as it is wrong in all but one handler when several deep observers hear
+     * the same event.*
+     * @param {any} target - The inner type.
+     * @param {any} root - The outer type.
+     * @returns {KeyType[]} The keys and indices leading from `root` to `target`.
      */
-    protected detachNestedObservers(value: any): void;
-    /**
-     * @protected
-     * @function hearsNestedChanges
-     * @override
-     * @description Whether this model observes the given Y.js container itself.
-     * @param {any} container - The container holding the changed entry.
-     * @returns {boolean} `true` if its changes already reach this model through Y.js.
-     */
-    protected hearsNestedChanges(container: any): boolean;
-    private getPathToTarget;
+    protected pathTo(target: any, root: any): KeyType[];
+    private changesOf;
 }
 
 /**
@@ -13249,8 +13612,8 @@ type FontProperties = {
  */
 declare function loadLocalFont(font: FontProperties): void;
 
-export { $, AccessLevel, ActionMode, Anchor, AnchorPoint, ApplyDefaultsMergeProperties, BasicInputEvents, ClickMode, ClosestOrigin, Color, ContentSwitchMode, DefaultClickEventName, DefaultDragEventName, DefaultEventName, DefaultKeyEventName, DefaultMoveEventName, DefaultWheelEventName, Delegate, Direction, GradumBaseElement, GradumButton, GradumButtonPopup, GradumClickEventName, GradumConstrainer, GradumContentSwitch, GradumContextManager, GradumDragEvent, GradumDragEventName, GradumDrawer, GradumDropdown, GradumElement, GradumEmitter, GradumEvent, GradumEventManager, GradumEventName, GradumGrid, GradumHandler, GradumHeadlessElement, GradumIcon, GradumIconSwitch, GradumIconToggle, GradumInput, GradumInteractEventName, GradumInteractor, GradumKeyEvent, GradumKeyEventName, GradumLabelElement, GradumMap, GradumMarkingMenu, GradumModel, GradumMovable, GradumMoveEventName, GradumNestedMap, GradumNodeList, GradumNumericalInput, GradumObserver, GradumOperator, GradumPopup, GradumProxiedElement, GradumQueue, GradumRect, GradumRichElement, GradumSelect, GradumSelectElement, GradumSelectInputEvent, GradumSelectWheel, GradumSelector, GradumTool, GradumView, GradumWeakSet, GradumWheelEvent, GradumWheelEventName, GradumYModel, InOut, InputDevice, Listener, ListenerSet, MathMLNamespace, MathMLTags, NonPassiveEvents, OnOff, Open, Point, PopupFallbackMode, Propagation, Range, RegistryCategory, Reifect, Shown, Side, SideH, SideV, StatefulReifect, SvgNamespace, SvgTags, a, aabbCorners, addInYArray, addInYMap, addRegistryCategory, alphabeticalSorting, areEqual, areSimilar, attachListenersAndBehaviors, auto, behavior, blindElement, blobToUrl, button, cache, callOnce, callOncePerInstance, camelToKebabCase, camelToSentenceCase, canvas, checker, clearCache, clearCacheEntry, clearUrlParams, closestPointOnAabb, closestPointOnEdge, closestPointOnSegment, constrainer, createProxy, createYArray, createYDoc, createYMap, css, dataSignal, deepObserveAll, deepObserveAny, define, detachListenersAndBehaviors, disposeEffect, div, drawer, eachEqualToAny, effect, element, equalToAny, expose, fetchSvg, findRegistered, flexCol, flexColCenter, flexRow, flexRowCenter, form, formatHHMMSS, formatMMSS, formatMmSs, g, generateTagFunction, getAllRegistered, getConstructorChain, getDeclaringPrototype, getEventPosition, getFileExtension, getFirstDescriptorInChain, getFirstPrototypeInChainWith, getPrototypeChain, getRegisteredByCategories, getRegisteredElements, getRegisteredEntry, getRegisteredMvc, getSignal, getSuperDescriptor, getSuperMethod, getUrlParam, getVideoDuration, gr, gradum, gradumify, h1, h2, h3, h4, h5, h6, handler, hasPropertyInChain, hasSeparatingAxisForPolygons, hashBySize, hashString, img, initializeEffects, input, interactor, intersectSegments, isNull, isPointInConvexPolygon, isUndefined, isolatedModelSignal, jsonToYjs, kebabToCamelCase, linearInterpolation, link, listener, loadLocalFont, markDirty, markDirtyPath, mod, mutator, nestedModelSignal, observe, operator, p, parse, pointInsideRect, polygonsIntersect, projectPolygonOntoAxis, pushUrlParams, randomFromRange, randomId, randomString, reattachListenersAndBehaviors, removeFromYArray, replaceUrlParams, segmentIntersectsPolygon, setSignal, signal, solver, spacer, span, stringify, style, stylesheet, textToElement, textarea, tool, toolSignal, trackSignal, trim, untrack, urlToBlob, video };
-export type { ApplyDefaultsOptions, AutoOptions, BasicPropertyConfig, BlockStoreType, CacheOptions, ChildHandler, CloneElementOptions, ConstrainerAddCallbackProperties, ConstrainerCallbackProperties, ConstrainerChecker, ConstrainerMutator, ConstrainerMutatorProperties, ConstrainerSolver, Coordinate, CurryToolProperties, DefaultEventNameEntry, DefaultEventNameKey, DefineOptions, ElementTagDefinition, ElementTagMap, EnabledGradumEventTypes, FeedforwardProperties, FlatKeyType, FlexRect, FontProperties, Gradum, GradumButtonPopupProperties, GradumConstrainerProperties, GradumContentSwitchProperties, GradumDragEventProperties, GradumDrawerProperties, GradumDropdownProperties, GradumElementDefaultInterface, GradumElementMvcInterface, GradumElementProperties, GradumElementPropertiesMap, GradumElementTagNameMap, GradumElementUiInterface, GradumEventManagerLockStateProperties, GradumEventManagerProperties, GradumEventManagerStateProperties, GradumEventNameEntry, GradumEventNameKey, GradumEventProperties, GradumHeadlessProperties, GradumIconProperties, GradumIconSwitchProperties, GradumIconToggleProperties, GradumInputProperties, GradumInteractorProperties, GradumKeyEventProperties, GradumLabelElementProperties, GradumMarkingMenuProperties, GradumModelProperties, GradumModelProxy, GradumNestedModelOptions, GradumNumericalInputProperties, GradumObserverProperties, GradumOperatorProperties, GradumPopupProperties, GradumProperties, GradumProxiedProperties, GradumRawEventProperties, GradumRectProperties, GradumRichElementProperties, GradumSelectElementProperties, GradumSelectInputEventProperties, GradumSelectProperties, GradumSelectWheelProperties, GradumSelectWheelStylingProperties, GradumToolProperties, GradumViewProperties, GradumWheelEventProperties, GradumifyOptions, HTMLElementMutableFields, HTMLElementNonFunctions, HTMLTag, HitResolver, KeyType, ListenerCallback, ListenerOptions, ListenerProperties, MakeConstrainerOptions, MakeToolOptions, MatchListenerProperties, MathMLTag, MvcBlockKeyType, MvcBlocksType, MvcFlatKeyType, MvcGenerationProperties, MvcProperties, NodeListSlot, NodeListType, PartialRecord, PreventDefaultOptions, PreventDefaultsSetting, PropertyConfig, RegistryEntry, ReifectAppliedOptions, ReifectEnabledObject, ReifectInterpolator, ReifectObjectData, ReifectOnSwitchCallback, SVGTag, SVGTagMap, ScopedKey, SetToolOptions, SignalBox, SignalEntry, StateInterpolator, StateSpecificProperty, StatefulReifectCoreProperties, StatefulReifectProperties, StatelessPropertyConfig, StatelessReifectCoreProperties, StatelessReifectProperties, StylesRoot, StylesType, ToolBehaviorCallback, ToolBehaviorOptions, ValidElement, ValidHTMLElement, ValidMathMLElement, ValidNode, ValidSVGElement, ValidTag, YDocumentProperties };
+export { $, AccessLevel, ActionMode, Anchor, AnchorPoint, ApplyDefaultsMergeProperties, BasicInputEvents, ClickMode, ClosestOrigin, Color, ContentSwitchMode, DefaultClickEventName, DefaultDragEventName, DefaultEventName, DefaultKeyEventName, DefaultMoveEventName, DefaultWheelEventName, Delegate, Direction, GradumBaseElement, GradumButton, GradumButtonPopup, GradumClickEventName, GradumConstrainer, GradumContentSwitch, GradumContextManager, GradumDragEvent, GradumDragEventName, GradumDrawer, GradumDropdown, GradumElement, GradumEmitter, GradumEvent, GradumEventManager, GradumEventName, GradumGrid, GradumHandler, GradumHeadlessElement, GradumIcon, GradumIconSwitch, GradumIconToggle, GradumInput, GradumInteractEventName, GradumInteractor, GradumKeyEvent, GradumKeyEventName, GradumLabelElement, GradumMap, GradumMarkingMenu, GradumModel, GradumMovable, GradumMoveEventName, GradumNestedMap, GradumNodeList, GradumNumericalInput, GradumObserver, GradumOperator, GradumPopup, GradumProxiedElement, GradumQueue, GradumRect, GradumRichElement, GradumSelect, GradumSelectElement, GradumSelectInputEvent, GradumSelectWheel, GradumSelector, GradumTool, GradumView, GradumWeakSet, GradumWheelEvent, GradumWheelEventName, InOut, InputDevice, Listener, ListenerSet, MathMLNamespace, MathMLTags, ModelStore, NonPassiveEvents, OnOff, Open, PlainStore, Point, PopupFallbackMode, Propagation, Range, RegistryCategory, Reifect, Shown, Side, SideH, SideV, StatefulReifect, SvgNamespace, SvgTags, YStore, a, aabbCorners, addInYArray, addInYMap, addRegistryCategory, alphabeticalSorting, areEqual, areSimilar, attachListenersAndBehaviors, auto, behavior, blindElement, blobToUrl, button, cache, callOnce, callOncePerInstance, camelToKebabCase, camelToSentenceCase, canvas, checker, clearCache, clearCacheEntry, clearUrlParams, closestPointOnAabb, closestPointOnEdge, closestPointOnSegment, constrainer, createProxy, createYArray, createYDoc, createYMap, css, dataSignal, deepObserveAll, deepObserveAny, define, detachListenersAndBehaviors, disposeEffect, div, drawer, eachEqualToAny, effect, element, equalToAny, expose, fetchSvg, findRegistered, flexCol, flexColCenter, flexRow, flexRowCenter, form, formatHHMMSS, formatMMSS, formatMmSs, g, generateTagFunction, getAllRegistered, getConstructorChain, getDeclaringPrototype, getEventPosition, getFileExtension, getFirstDescriptorInChain, getFirstPrototypeInChainWith, getPrototypeChain, getRegisteredByCategories, getRegisteredElements, getRegisteredEntry, getRegisteredMvc, getSignal, getSuperDescriptor, getSuperMethod, getUrlParam, getVideoDuration, gr, gradum, gradumify, h1, h2, h3, h4, h5, h6, handler, hasPropertyInChain, hasSeparatingAxisForPolygons, hashBySize, hashString, img, initializeEffects, input, interactor, intersectSegments, isNull, isPointInConvexPolygon, isUndefined, isolatedModelSignal, jsonToYjs, kebabToCamelCase, linearInterpolation, link, listener, loadLocalFont, markDirty, markDirtyPath, mod, mutator, nestedModelSignal, observe, operator, p, parse, pointInsideRect, polygonsIntersect, projectPolygonOntoAxis, pushUrlParams, randomFromRange, randomId, randomString, reattachListenersAndBehaviors, removeFromYArray, replaceUrlParams, segmentIntersectsPolygon, setSignal, signal, solver, spacer, span, stringify, style, stylesheet, textToElement, textarea, tool, toolSignal, trackSignal, trim, untrack, urlToBlob, video };
+export type { ApplyDefaultsOptions, AutoOptions, BasicPropertyConfig, BlockStoreType, CacheOptions, ChildHandler, CloneElementOptions, ConstrainerAddCallbackProperties, ConstrainerCallbackProperties, ConstrainerChecker, ConstrainerMutator, ConstrainerMutatorProperties, ConstrainerSolver, Coordinate, CurryToolProperties, DataSignalOptions, DefaultEventNameEntry, DefaultEventNameKey, DefineOptions, ElementTagDefinition, ElementTagMap, EnabledGradumEventTypes, FeedforwardProperties, FlatKeyType, FlexRect, FontProperties, Gradum, GradumButtonPopupProperties, GradumConstrainerProperties, GradumContentSwitchProperties, GradumDragEventProperties, GradumDrawerProperties, GradumDropdownProperties, GradumElementDefaultInterface, GradumElementMvcInterface, GradumElementProperties, GradumElementPropertiesMap, GradumElementTagNameMap, GradumElementUiInterface, GradumEventManagerLockStateProperties, GradumEventManagerProperties, GradumEventManagerStateProperties, GradumEventNameEntry, GradumEventNameKey, GradumEventProperties, GradumHeadlessProperties, GradumIconProperties, GradumIconSwitchProperties, GradumIconToggleProperties, GradumInputProperties, GradumInteractorProperties, GradumKeyEventProperties, GradumLabelElementProperties, GradumMarkingMenuProperties, GradumModelProperties, GradumModelProxy, GradumNestedModelOptions, GradumNumericalInputProperties, GradumObserverProperties, GradumOperatorProperties, GradumPopupProperties, GradumProperties, GradumProxiedProperties, GradumRawEventProperties, GradumRectProperties, GradumRichElementProperties, GradumSelectElementProperties, GradumSelectInputEventProperties, GradumSelectProperties, GradumSelectWheelProperties, GradumSelectWheelStylingProperties, GradumToolProperties, GradumViewProperties, GradumWheelEventProperties, GradumifyOptions, HTMLElementMutableFields, HTMLElementNonFunctions, HTMLTag, HitResolver, KeyType, ListenerCallback, ListenerOptions, ListenerProperties, MakeConstrainerOptions, MakeToolOptions, MatchListenerProperties, MathMLTag, MvcBlockKeyType, MvcBlocksType, MvcFlatKeyType, MvcGenerationProperties, MvcProperties, NodeListSlot, NodeListType, PartialRecord, PreventDefaultOptions, PreventDefaultsSetting, PropertyConfig, RegistryEntry, ReifectAppliedOptions, ReifectEnabledObject, ReifectInterpolator, ReifectObjectData, ReifectOnSwitchCallback, SVGTag, SVGTagMap, ScopedKey, SetToolOptions, SignalBox, SignalEntry, StateInterpolator, StateSpecificProperty, StatefulReifectCoreProperties, StatefulReifectProperties, StatelessPropertyConfig, StatelessReifectCoreProperties, StatelessReifectProperties, StoreChange, StoreChangeCallback, StoreClass, StoreMapping, StoreRegistrationOptions, StylesRoot, StylesType, ToolBehaviorCallback, ToolBehaviorOptions, ValidElement, ValidHTMLElement, ValidMathMLElement, ValidNode, ValidSVGElement, ValidTag, YDocumentProperties };
 
 // Flattened from relative module augmentations
 interface GradumSelector {

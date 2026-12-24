@@ -10,10 +10,11 @@ export class ImportedFilesModel extends GradumModel<Map<string, PluginEntry>> {
         super.clear(clearData);
     }
 
-    protected deleteAction(data: any, key: string) {
-        const entry = this.getAction(data, key);
-        if (!entry) return;
-        URL.revokeObjectURL(entry.blobUrl);
-        super.deleteAction(data, key);
+    public delete(...keys: any[]) {
+        if (keys.length === 1) {
+            const entry = this.get(keys[0]);
+            if (entry) URL.revokeObjectURL(entry.blobUrl);
+        }
+        super.delete(...keys);
     }
 }

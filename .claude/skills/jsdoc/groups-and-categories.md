@@ -25,7 +25,7 @@ One category per component or data structure:
 `Point` · `Delegate` · `Listener` · `AnchorPoint` · `GradumRect` · `GradumMap` · `GradumQueue` · `GradumWeakSet` · `GradumNodeList` · `GradumNestedMap` · `GradumNestedStore` · `GradumIcon` · `GradumIconSwitch` · `GradumIconToggle` · `GradumRichElement` · `GradumButton` · `GradumButtonPopup` · `GradumInput` · `GradumNumericalInput` · `GradumLabelElement` · `GradumSelect` · `GradumSelectElement` · `GradumSelectWheel` · `GradumDropdown` · `GradumContentSwitch` · `GradumDrawer` · `GradumPopup` · `GradumMarkingMenu` · `GradumMovable` · `GradumGrid` · `StatefulReifect` · `Reifect`
 
 ### `@group MVC`
-`MVC` · `Model` · `View` · `Emitter` · `Handler` · `Operator` · `Interactor` · `Tool` · `Constrainer`
+`MVC` · `Model` · `Store` · `View` · `Emitter` · `Handler` · `Operator` · `Interactor` · `Tool` · `Constrainer`
 
 ### `@group GradumElement`
 `GradumElement` · `GradumBaseElement` · `GradumHeadlessElement` · `GradumProxiedElement`
