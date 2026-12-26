@@ -1,0 +1,10 @@
+/* The copy carried under the pointer. Fixed, so its position is the pointer's in the viewport. */
+.drag-copy {
+    position: fixed;
+    top: 0;
+    left: 0;
+    z-index: 1000;
+    pointer-events: none;
+    opacity: 0.9;
+    filter: drop-shadow(0 6px 12px rgb(0 0 0 / 18%));
+}

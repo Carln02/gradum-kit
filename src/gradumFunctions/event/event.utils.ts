@@ -6,6 +6,7 @@ import {Listener} from "../../gradumComponents/datatypes/listener/listener";
 import {MatchListenerProperties} from "../../gradumComponents/datatypes/listener/listener.types";
 import {ListenerSet} from "../../gradumComponents/datatypes/listener/listenerSet";
 import {HitResolver} from "./event.types";
+import {parentOf} from "../hierarchy/hierarchy.virtual";
 
 /**
  * @internal
@@ -20,8 +21,7 @@ type ObjectListeners = {
     boundListeners: ListenerSet,
     preventDefaultListeners: Record<string, (e: Event) => boolean>,
     preventDefaults?: boolean | ((type: string, e: Event) => boolean),
-    hitResolver?: HitResolver,
-    hitParent?: WeakRef<object>
+    hitResolver?: HitResolver
 };
 
 /**
@@ -68,19 +68,13 @@ export class EventFunctionsUtils {
 
     /**
      * @function parentOf
-     * @description One step up the tree, for a DOM node or a virtual hit target alike. Tries the DOM
-     * relationships first and falls back to an explicitly assigned {@link GradumSelector.hitParent}, which is
-     * how an object painted inside a canvas reaches the element that drew it.
+     * @description One step up the tree, for a DOM node or a virtual object alike. See
+     * {@link GradumSelector.parent}.
      * @param {object} node - The node or object to climb from.
      * @returns {object} The parent, or `undefined` at the top of the chain.
      */
     public parentOf(node: any): object | undefined {
-        if (!node || typeof node !== "object") return undefined;
-        //Window is not a Node, and its `parent` is the parent *window* — itself, at top level. Following that
-        //would never terminate, and nothing sits above it in a dispatch anyway.
-        if (typeof Window !== "undefined" && node instanceof Window) return undefined;
-        if (node instanceof Node) return node.parentElement ?? node.parentNode ?? this.peek(node)?.hitParent?.deref();
-        return node.parent ?? this.peek(node)?.hitParent?.deref();
+        return parentOf(node);
     }
 
     public getBoundListenersSet(element: object): ListenerSet {

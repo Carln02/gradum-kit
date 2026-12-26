@@ -153,7 +153,8 @@ export function setupElementFunctions() {
             }
         }
 
-        if (parent) gradum(element).addToParent(parent);
+        //A virtual object has no element to place: it is added to its parent as a virtual child.
+        if (parent) gradum(element ?? this.element, true).addToParent(parent);
 
         if (initialize === undefined || initialize) {
             if ("initialize" in this.element && typeof this.element.initialize === "function") {
@@ -441,9 +442,10 @@ export function setupElementFunctions() {
         // parent re-appends the whole subtree each call — custom-element disconnect/reconnect
         // churn and forced reflows. Strip parent when the element is already inside it.
         const stripUnchangedParent = (props: any) => {
-            if (!props?.parent || !(saved instanceof Node)) return props;
+            if (!props?.parent || !saved) return props;
             const parentNode = props.parent instanceof GradumSelector ? props.parent.element : props.parent;
-            if (saved.parentNode === parentNode) return {...props, parent: undefined};
+            const current = saved instanceof Node ? saved.parentNode : gradum(saved, true).parent;
+            if (current === parentNode) return {...props, parent: undefined};
             return props;
         };
 

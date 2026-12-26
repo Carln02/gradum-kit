@@ -4,6 +4,11 @@ import {trim} from "../../../utils/computations/misc";
 import {ModelStore} from "./store";
 import {StoreChange, StoreChangeCallback} from "./store.types";
 
+//Where a transaction records, for each type the store wrote to, who wrote it.
+const writersKey = Symbol("writers");
+//Recorded for a type written by more than one writer in the same transaction.
+const severalWriters = Symbol("severalWriters");
+
 /**
  * @class YStore
  * @group MVC
@@ -77,14 +82,18 @@ class YStore extends ModelStore {
 
     /**
      * @description Reports every change made inside `data`, from its document's transactions. The origin is
-     * the model that wrote the change, if any.
+     * the model that wrote the change, if any, even inside a transaction opened by someone else.
      * @inheritDoc
      */
     public observe(data: any, callback: StoreChangeCallback): () => void {
         if (!(data instanceof YAbstractType)) return () => {};
         const handler = (events: YEvent<any>[], transaction: any) => {
-            for (const event of events)
-                callback(this.pathTo(event.target, data), this.changesOf(event), transaction?.origin ?? undefined);
+            const writers: Map<unknown, unknown> = transaction?.meta?.get(writersKey);
+            for (const event of events) {
+                const writer = writers?.get(event.target);
+                const origin = writer === undefined ? transaction?.origin : writer === severalWriters ? undefined : writer;
+                callback(this.pathTo(event.target, data), this.changesOf(event), origin ?? undefined);
+            }
         };
         data.observeDeep(handler);
         //Y.js can drop the handlers of a type it deleted, and complains when asked to remove one it no longer has.
@@ -97,13 +106,23 @@ class YStore extends ModelStore {
      * @protected
      * @description Run a write in a transaction of the data's document, tagged with its origin. Types not in a
      * document yet are written directly.
+     *
+     * The writer is also recorded against the type in the transaction, because a write made inside a transaction
+     * someone else opened carries that transaction's origin, not the writer's. The changes it reports are then
+     * still recognised as the writer's own. *Note: a type also changed directly through Y.js in the same
+     * transaction as a model writes to it is reported as that model's change.*
      * @param {YAbstractType} data - The type being written.
      * @param {() => void} write - The write.
      * @param {unknown} origin - Who is writing.
      */
     protected transact(data: YAbstractType<any>, write: () => void, origin: unknown): void {
-        if (data.doc) data.doc.transact(write, origin);
-        else write();
+        if (!data.doc) return write();
+        data.doc.transact(transaction => {
+            let writers: Map<unknown, unknown> = transaction.meta.get(writersKey);
+            if (!writers) transaction.meta.set(writersKey, writers = new Map());
+            writers.set(data, writers.has(data) && writers.get(data) !== origin ? severalWriters : origin);
+            write();
+        }, origin);
     }
 
     /**

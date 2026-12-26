@@ -31,6 +31,7 @@ type GradumMarkingMenuProperties<
     semiMinor?: number,
     angleSkew?: number,
     minDragDistance?: number,
+    maxAngleFromEntry?: number,
     hideDelay?: number
 }
 

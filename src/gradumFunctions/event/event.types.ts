@@ -134,6 +134,10 @@ declare module "../gradumSelector" {
          * dispatch as if it were a child of it: capture reaches it last, bubble reaches it first, and it can
          * carry listeners, tools, and constrainers like any element.
          *
+         * An element with virtual children (see {@link GradumSelector.virtualChildren}) and no resolver of its own
+         * reports the ones under the position, topmost first, each child's own children before it. A child's
+         * `containsPoint(position)` decides if it has one; otherwise its {@link GradumRect} does, rotation included.
+         *
          * *Note: the objects are looked up once per event, so keep the resolver cheap — test bounding boxes
          * before exact shapes.*
          *
@@ -143,28 +147,6 @@ declare module "../gradumSelector" {
          * ```
          */
         hitResolver: HitResolver;
-
-        /**
-         * @category Events
-         * @description The object to treat as this one's parent when it has no DOM parent, letting a virtual
-         * hit target still be found by {@link GradumEvent.closest} and still trigger the constrainers of the
-         * element that drew it. Held weakly, so naming a parent never keeps it alive.
-         *
-         * *Note: objects returned by a {@link HitResolver} get the resolving element as their parent
-         * automatically. Assign this only for a scene that nests, where the real parent is another object.*
-         */
-        hitParent: object;
-
-        /**
-         * @function getParent
-         * @category Events
-         * @description One step up the tree, for a DOM node and a virtual hit target alike: the DOM parent
-         * when there is one, otherwise the {@link GradumSelector.hitParent}. This is the climb
-         * {@link GradumEvent.closest} and the constrainer checks follow, so an object painted inside a canvas
-         * still reaches the element that drew it and everything above that.
-         * @returns {object} The parent, or `undefined` at the top of the chain.
-         */
-        getParent(): object;
 
         /**
          * @function on

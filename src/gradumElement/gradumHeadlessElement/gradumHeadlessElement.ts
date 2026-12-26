@@ -71,6 +71,14 @@ class GradumHeadlessElement<
         return obj;
     }
 
+    /**
+     * @description Take the element out of its virtual parent (see {@link GradumSelector.virtualParent}). Override it
+     * to release anything else the element holds, calling `super.remove()`.
+     */
+    public remove(): void {
+        gradum(this, true).remove();
+    }
+
     public declare readonly properties: GradumHeadlessProperties<ViewType, DataType, ModelType, EmitterType>;
 }
 

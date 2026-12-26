@@ -17,10 +17,15 @@ const showTransition = new StatefulReifect({
     styles: (state) => `visibility: ${state}`
 });
 
-const displayTransition = new StatefulReifect({
-    states: [Shown.visible, Shown.hidden],
-    styles: (state) => `display: ${state === Shown.visible ? "" : "none"}`
-});
+function makeDisplayTransition(display: string = ""): StatefulReifect<Shown> {
+    return new StatefulReifect<Shown>({
+        states: [Shown.visible, Shown.hidden],
+        //As an object: written as a string, an empty value would be dropped rather than clear the display.
+        styles: (state) => ({display: state === Shown.visible ? display : "none"})
+    });
+}
+
+const displayTransition = makeDisplayTransition();
 
 /**
  * @internal
@@ -67,6 +72,12 @@ export function setupReifectFunctions() {
         configurable: true,
         enumerable: true
     });
+
+    GradumSelector.prototype.makeDisplayTransition = function _makeDisplayTransition(
+        this: GradumSelector, display: string = ""
+    ): StatefulReifect<Shown> {
+        return makeDisplayTransition(display);
+    };
 
     /**
      * @description Boolean indicating whether the node is shown or not, based on its showTransition.

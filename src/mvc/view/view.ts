@@ -4,7 +4,7 @@ import {GradumModel} from "../model/model";
 import {GradumEmitter} from "../emitter/emitter";
 import {GradumViewProperties} from "./view.types";
 import {addRegistryCategory, define} from "../../decorators/define/define";
-import {OwnedDisposable, runWithDisposableOwner, runWithOwner} from "../operator/operator.ownership";
+import {OwnedDisposable, removeOwnedNode, runWithDisposableOwner, runWithOwner} from "../operator/operator.ownership";
 
 /**
  * @class GradumView
@@ -115,7 +115,7 @@ class GradumView<
      * @readonly
      * @description The nodes this view added to the DOM during its UI phases, removed by {@link detach}.
      */
-    protected readonly ownedNodes: Set<Node> = new Set();
+    protected readonly ownedNodes: Set<object> = new Set();
 
     /**
      * @readonly
@@ -135,13 +135,13 @@ class GradumView<
 
     /**
      * @function own
-     * @description Mark a node as belonging to this view, so {@link detach} removes it. Only needed for nodes added
+     * @description Mark a node or virtual object as belonging to this view, so {@link detach} removes it. Only needed for nodes added
      * outside the UI phases: everything added through `gradum(...).addChild` while they run is recorded already.
-     * @template {Node} Type - The node's type.
+     * @template {object} Type - The node's type.
      * @param {Type} node - The node.
      * @returns {Type} The same node, for chaining.
      */
-    public own<Type extends Node>(node: Type): Type {
+    public own<Type extends object>(node: Type): Type {
         if (node) this.ownedNodes.add(node);
         return node;
     }
@@ -159,7 +159,7 @@ class GradumView<
         disposeEffect(this);
         this.ownedDisposables.forEach(disposable => disposable.destroy());
         this.ownedDisposables.clear();
-        this.ownedNodes.forEach(node => node.parentNode?.removeChild(node));
+        this.ownedNodes.forEach(removeOwnedNode);
         this.ownedNodes.clear();
         this.uiStage = 0;
     }

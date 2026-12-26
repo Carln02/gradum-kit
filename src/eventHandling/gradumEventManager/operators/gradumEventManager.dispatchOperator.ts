@@ -91,8 +91,8 @@ export class GradumEventManagerDispatchOperator extends GradumOperator<GradumEve
      * of it. Hits land at lower indices than the element that reported them, which is what gives them the
      * right position in both passes: capture descends into them last, bubble reaches them first.
      *
-     * Each hit is given the reporting element as its {@link GradumSelector.hitParent} unless it already names
-     * one, so climbing back out works without the scene having to track parentage.
+     * A hit with no parent yet becomes a virtual child of the reporting element (see
+     * {@link GradumSelector.virtualChildren}), so climbing back out works without the scene tracking parentage.
      * @param {EventTarget[]} path - The path to expand, from {@link Event.composedPath} or a z-stack.
      * @param {Event} event - The event being dispatched, passed on to the resolvers.
      * @returns {object} The expanded path, and the set of entries that were contributed. Returns `path`
@@ -131,7 +131,7 @@ export class GradumEventManagerDispatchOperator extends GradumOperator<GradumEve
                 //Wrapped raw: gradum() otherwise unwraps any object carrying an `element` field, which is
                 //right for an MVC piece but would silently bind a scene object's parentage to whatever it
                 //happens to keep under that name.
-                if (!gradum(hit, true).hitParent) gradum(hit, true).hitParent = entry;
+                if (!gradum(hit, true).parent) gradum(entry).addChild(hit);
                 hits.push(hit);
                 expanded.push(hit);
             }

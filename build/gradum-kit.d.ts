@@ -1044,6 +1044,14 @@ declare class GradumObserver<DataType = any, ComponentType extends object = any,
      */
     detach(...keys: DataKeyType[]): void;
     /**
+     * @internal
+     * @function relocate
+     * @description Move instances to new key paths, with the last value each was given, as when the entries of a
+     * list move after an insertion or a removal. All are taken out before any is put back, so paths can swap.
+     * @param {[KeyType[], KeyType[]][]} moves - Each instance's current path and its new one.
+     */
+    relocate(moves: [DataKeyType[], DataKeyType[]][]): void;
+    /**
      * @readonly
      * @description Whether the observer has been initialized (i.e. {@link initialize} has been called).
      */
@@ -1718,6 +1726,12 @@ declare class GradumModel<DataType = any, DataKeyType extends KeyType = any, IdT
     private readonly dataParents;
     private subscription;
     /**
+     * @private
+     * @description For data whose store doesn't report changes, the subscriptions to the containers directly
+     * inside it whose store does, such as a `YArray` in a plain array.
+     */
+    private readonly entrySubscriptions;
+    /**
      * @description The {@link ModelStore} holding this model's data. It is picked from the data, among the
      * stores registered on this model, then on the models it is nested in, then globally. Assign a store
      * class or instance to use it whatever the data, and `undefined` to pick again.
@@ -1797,9 +1811,19 @@ declare class GradumModel<DataType = any, DataKeyType extends KeyType = any, IdT
     private refreshSubscriptions;
     /**
      * @private
+     * @description When this model's data doesn't report its changes, subscribe to the containers directly inside
+     * it that do, and stop for those no longer there. Without it, a `YArray` held in a plain array would only be
+     * heard when changed through this model, never through Y.js, another client, or another model wrapping it.
+     *
+     * A change is reported under the container's key at the time it arrives, so it is right even after the
+     * entries around it moved. A nested model over the container subscribes for itself, and gets it instead.
+     */
+    private refreshEntrySubscriptions;
+    /**
+     * @private
      * @description Pass a change reported by the store on to the model it concerns: the deepest nested model
-     * whose data holds it, or this one. A change the model made itself is already announced, so only moves its
-     * observed entries when entries of a list moved.
+     * whose data holds it, or this one. A change the model made itself was already announced, and its entries
+     * already moved, so it is skipped.
      * @param {KeyType[]} path - The changed container's path from this model's data.
      * @param {StoreChange[]} changes - What changed in it.
      * @param {unknown} origin - The model that made the change, if any.
@@ -1823,7 +1847,8 @@ declare class GradumModel<DataType = any, DataKeyType extends KeyType = any, IdT
     accessor enabledCallbacks: boolean;
     /**
      * @description Whether changes made in nested models are also announced by this model, under the full path
-     * from this model: changing `x` in the model nested at `a` is announced as `a`, `x`.
+     * from this model: changing `x` in the model nested at `a` is announced as `a`, `x`. Observers of this model
+     * that reach into a nested model's data hear its changes either way.
      */
     accessor bubbleChanges: boolean;
     /**
@@ -2151,6 +2176,16 @@ declare class GradumModel<DataType = any, DataKeyType extends KeyType = any, IdT
      */
     protected shiftIndices(basePath: KeyType[], fromIndex: number, offset: number): void;
     /**
+     * @private
+     * @function shiftNestedModels
+     * @description Move the nested models of this model's list entries along with the entries, so each keeps
+     * following its own entry rather than whatever comes to sit at its old index. Models of removed entries
+     * are unlinked.
+     * @param {number} fromIndex - The first index that moved.
+     * @param {number} offset - How far the entries moved: positive after an insertion, negative after a removal.
+     */
+    private shiftNestedModels;
+    /**
      * @function deleteFlat
      * @description Remove the entry at the given flat key.
      * @param {FlatKeyType} flatKey - A flat key produced by {@link flattenKey}.
@@ -2408,6 +2443,17 @@ declare class GradumModel<DataType = any, DataKeyType extends KeyType = any, IdT
      * @param {boolean} [deleted=false] - Whether the entry was removed.
      */
     protected keyChanged(keys: KeyType[], value?: unknown, deleted?: boolean): void;
+    /**
+     * @private
+     * @function notifyObservers
+     * @description Tell the observers of this model, and of the models it is nested in, about a change made in a
+     * nested model's data, without announcing it. An observer reaching into a nested model's data has to see its
+     * changes whether or not this model bubbles them: they are changes to its own data.
+     * @param {KeyType[]} keys - The key path that changed, from this model.
+     * @param {unknown} value - The new value.
+     * @param {boolean} deleted - Whether the entry was removed.
+     */
+    private notifyObservers;
     /**
      * @private
      * @function drive
@@ -2802,7 +2848,7 @@ declare class GradumView<ElementType extends object = object, ModelType extends 
      * @readonly
      * @description The nodes this view added to the DOM during its UI phases, removed by {@link detach}.
      */
-    protected readonly ownedNodes: Set<Node>;
+    protected readonly ownedNodes: Set<object>;
     /**
      * @readonly
      * @description The observers this view created while setting itself up, destroyed by {@link detach}.
@@ -2817,13 +2863,13 @@ declare class GradumView<ElementType extends object = object, ModelType extends 
     private runOwned;
     /**
      * @function own
-     * @description Mark a node as belonging to this view, so {@link detach} removes it. Only needed for nodes added
+     * @description Mark a node or virtual object as belonging to this view, so {@link detach} removes it. Only needed for nodes added
      * outside the UI phases: everything added through `gradum(...).addChild` while they run is recorded already.
-     * @template {Node} Type - The node's type.
+     * @template {object} Type - The node's type.
      * @param {Type} node - The node.
      * @returns {Type} The same node, for chaining.
      */
-    own<Type extends Node>(node: Type): Type;
+    own<Type extends object>(node: Type): Type;
     /**
      * @function detach
      * @description Take the view off its element: stop its listeners, emitter subscriptions and effects, destroy
@@ -2956,7 +3002,7 @@ declare class GradumOperator<ElementType extends object = object, ViewType exten
     /**
      * @description The nodes this operator added to the DOM, removed when it is detached.
      */
-    protected readonly ownedNodes: Set<Node>;
+    protected readonly ownedNodes: Set<object>;
     /**
      * @readonly
      * @description The observers this operator created while setting itself up, destroyed by {@link detach}.
@@ -2996,7 +3042,7 @@ declare class GradumOperator<ElementType extends object = object, ViewType exten
      * @param {Type} node - The node to own.
      * @returns {Type} The node, for chaining.
      */
-    own<Type extends Node>(node: Type): Type;
+    own<Type extends object>(node: Type): Type;
     /**
      * @function detach
      * @description Undoes {@link initialize}: the operator stops hearing about anything. Every `@listener`
@@ -4313,13 +4359,14 @@ declare class GradumConstrainer<ElementType extends object = object, ViewType ex
     priority: number;
     /**
      * @description The list of objects constrained by the constrainer. To manipulate, check {@link GradumNodeList}.
-     * Defaults to the children of the element the constrainer is attached to.
+     * Defaults to the children of the element the constrainer is attached to: see {@link createObjectList}.
      */
     objectList: GradumNodeList;
     /**
      * @description The list of objects that trigger the constrainer to resolve.
      * Interacting with any of these objects would typically lead to the solving of the given constrainer.
-     * To manipulate, check {@link GradumNodeList}. Defaults to the objects in this.objectList.
+     * To manipulate, check {@link GradumNodeList}. Defaults to the objects in this.objectList: see
+     * {@link createTriggerList}.
      */
     triggerList: GradumNodeList;
     /**
@@ -4347,12 +4394,30 @@ declare class GradumConstrainer<ElementType extends object = object, ViewType ex
     get queue(): GradumQueue<object>;
     /**
      * @constructor
-     * @description Create a constrainer bound to an element. If no object list is supplied, it defaults to the
-     * element's children, and the trigger list defaults to that same object list.
+     * @description Create a constrainer bound to an element. Its object list comes from {@link createObjectList},
+     * and its trigger list from {@link createTriggerList}.
      * @param {GradumConstrainerProperties} properties - The element to attach to, plus the constrainer name,
      * priority, active state, and activation callbacks.
      */
     constructor(properties: GradumConstrainerProperties<ElementType, ViewType, ModelType, EmitterType>);
+    /**
+     * @function createObjectList
+     * @protected
+     * @description The objects the constrainer applies to, as it starts. Override it when they are not the
+     * element's own children, such as when the element wraps them in a content layer, or keeps only its painted
+     * ones. Called from the constructor, so it can rely on {@link element} but not on the subclass's fields.
+     * @returns {GradumNodeList} The element's children, virtual ones included, followed as they change.
+     */
+    protected createObjectList(): GradumNodeList;
+    /**
+     * @function createTriggerList
+     * @protected
+     * @description The objects whose events start a solve, as the constrainer starts. Override it when others
+     * should wake it, such as a line that moves what it holds. Called from the constructor, after
+     * {@link createObjectList}.
+     * @returns {GradumNodeList} A list following {@link objectList}.
+     */
+    protected createTriggerList(): GradumNodeList;
     /**
      * @function initialize
      * @override
@@ -6418,7 +6483,7 @@ declare class GradumEvent extends Event {
      * @private
      * @function findClosestPiece
      * @description The nearest object holding a piece of the given class, with that piece. Shared by
-     * {@link closest} and {@link closestPiece}. Climbs with getParent, so a hit target reaches the element that drew
+     * {@link closest} and {@link closestPiece}. Climbs with `parent`, so a hit target reaches the element that drew
      * it and carries on up.
      * @param {new (...args: any[]) => object} type - The piece class to match.
      * @param {Element | boolean} strict - Whether, or against what, to test the event position.
@@ -6507,8 +6572,8 @@ declare class GradumEventManagerDispatchOperator extends GradumOperator<GradumEv
      * of it. Hits land at lower indices than the element that reported them, which is what gives them the
      * right position in both passes: capture descends into them last, bubble reaches them first.
      *
-     * Each hit is given the reporting element as its {@link GradumSelector.hitParent} unless it already names
-     * one, so climbing back out works without the scene having to track parentage.
+     * A hit with no parent yet becomes a virtual child of the reporting element (see
+     * {@link GradumSelector.virtualChildren}), so climbing back out works without the scene tracking parentage.
      * @param {EventTarget[]} path - The path to expand, from {@link Event.composedPath} or a z-stack.
      * @param {Event} event - The event being dispatched, passed on to the resolvers.
      * @returns {object} The expanded path, and the set of entries that were contributed. Returns `path`
@@ -11396,6 +11461,25 @@ declare class GradumRect extends DOMRect {
      */
     static fromDOMRect(rect: DOMRect, properties?: GradumRectProperties): GradumRect;
     /**
+     * @function of
+     * @static
+     * @description Where an object is and which way it faces, whatever kind of object it is:
+     * - what its `getBoundingClientRect()` returns, if that is a {@link GradumRect}, since it already carries
+     *   its rotation;
+     * - otherwise, a rectangle built from its `position`, `size` (or `width` and `height`), `rotation` and
+     *   `anchor` (top-left by default). Read inside an `@effect`, these subscribe it when they are signals,
+     *   which a plain `getBoundingClientRect()` doesn't;
+     * - otherwise, its painted box, unrotated.
+     * @param {any} object - The element or object to measure.
+     * @returns {GradumRect} The rectangle, or `undefined` for something with no position or no area.
+     *
+     * @example
+     * ```ts
+     * GradumRect.of(square).overlaps(GradumRect.of(line));
+     * ```
+     */
+    static of(object: any): GradumRect;
+    /**
      * @function render
      * @description Create a translucent red `div` matching this rectangle's position, size, and rotation.
      * Meant for debugging geometry — append the result to the document to see where the rect actually is.
@@ -11708,6 +11792,7 @@ type GradumMarkingMenuProperties<ValueType = string, SecondaryValueType = string
     semiMinor?: number;
     angleSkew?: number;
     minDragDistance?: number;
+    maxAngleFromEntry?: number;
     hideDelay?: number;
 };
 
@@ -11745,6 +11830,13 @@ declare class GradumMarkingMenu<ValueType = string, SecondaryValueType = string,
      * rather than a stray movement.
      */
     minDragDistance: number;
+    /**
+     * @description How far from an entry's direction the pointer can be, in radians, and still choose it. Leave it
+     * `undefined` for half the gap to the neighbouring entry: on a full ring every direction then chooses one,
+     * and on a partial arc the directions more than half a gap past its ends choose none. A smaller value asks for
+     * precise aim, a larger one forgives more.
+     */
+    maxAngleFromEntry: number | undefined;
     /**
      * @description The radius of the ring the entries are arranged on, along its wider axis, in pixels.
      */
@@ -11802,9 +11894,20 @@ declare class GradumMarkingMenu<ValueType = string, SecondaryValueType = string,
      * @description The enabled entry lying in the direction of a point, seen from the {@link center} of the menu.
      * @param {Point} position - The point, in viewport coordinates.
      * @returns {EntryType | null} The entry, or `null` if the point is closer than
-     * {@link minDragDistance} to the menu's {@link position}.
+     * {@link minDragDistance} to the menu's {@link position}, or further than {@link maxAngleFromEntry} from
+     * every entry's direction.
      */
     getEntryInDirection(position: Point): EntryType | null;
+    /**
+     * @protected
+     * @description How far from its direction an entry can be chosen, on the side of a given direction.
+     * @param {number} index - The entry's position among the enabled entries.
+     * @param {number} angle - The direction the pointer is in, in radians.
+     * @param {number[]} angles - The directions of all the enabled entries, in radians.
+     * @returns {number} The largest angle, in radians.
+     */
+    protected catchmentOf(index: number, angle: number, angles: number[]): number;
+    private angleBetween;
     /**
      * @description Select the entry lying in the direction of a point, if any. See {@link getEntryInDirection}.
      * @param {Point} position - The point, in viewport coordinates.
@@ -12259,6 +12362,11 @@ declare class GradumHeadlessElement<ViewType extends GradumView = GradumView<any
      * @returns {object} The created instance.
      */
     protected static customCreate(properties: object): object;
+    /**
+     * @description Take the element out of its virtual parent (see {@link GradumSelector.virtualParent}). Override it
+     * to release anything else the element holds, calling `super.remove()`.
+     */
+    remove(): void;
     readonly properties: GradumHeadlessProperties<ViewType, DataType, ModelType, EmitterType>;
 }
 
@@ -12602,6 +12710,15 @@ declare const gradumify: (options?: GradumifyOptions) => void;
  */
 type ChildHandler = Node | ShadowRoot;
 /**
+ * @type {HierarchyReferenceList}
+ * @group GradumSelector
+ * @category Hierarchy
+ *
+ * @description A list of children or siblings that an index is counted in, such as
+ * {@link GradumSelector.childrenArray} or {@link GradumSelector.childElements}.
+ */
+type HierarchyReferenceList = ArrayLike<any> | Iterable<any>;
+/**
  * @constant
  * @group GradumSelector
  * @category Misc
@@ -12710,7 +12827,7 @@ declare class YStore extends ModelStore {
     createContainer(isList?: boolean): unknown;
     /**
      * @description Reports every change made inside `data`, from its document's transactions. The origin is
-     * the model that wrote the change, if any.
+     * the model that wrote the change, if any, even inside a transaction opened by someone else.
      * @inheritDoc
      */
     observe(data: any, callback: StoreChangeCallback): () => void;
@@ -12718,6 +12835,11 @@ declare class YStore extends ModelStore {
      * @protected
      * @description Run a write in a transaction of the data's document, tagged with its origin. Types not in a
      * document yet are written directly.
+     *
+     * The writer is also recorded against the type in the transaction, because a write made inside a transaction
+     * someone else opened carries that transaction's origin, not the writer's. The changes it reports are then
+     * still recognised as the writer's own. *Note: a type also changed directly through Y.js in the same
+     * transaction as a model writes to it is reported as that model's change.*
      * @param {YAbstractType} data - The type being written.
      * @param {() => void} write - The write.
      * @param {unknown} origin - Who is writing.
@@ -13272,9 +13394,11 @@ declare function fetchSvg(path: string, logError?: boolean): Promise<SVGElement>
  * to resolve it. The element and any temporary object URL are cleaned up before the promise settles.
  * @param {Blob | string} input - The video to measure, as a blob or a URL. URLs are fetched anonymously, so
  * a remote server must allow cross-origin reads.
- * @returns {Promise<number>} The duration in seconds. Rejects if the metadata cannot be loaded.
+ * @param {number} [timeout=10000] - Milliseconds to wait for a length before giving up. `0` waits forever.
+ * @returns {Promise<number>} The duration in seconds, always a finite number. Rejects if the metadata cannot
+ * be loaded, if the video reports no usable length (such as `NaN`), or if none is found within `timeout`.
  */
-declare function getVideoDuration(input: Blob | string): Promise<number>;
+declare function getVideoDuration(input: Blob | string, timeout?: number): Promise<number>;
 
 /**
  * @function createYDoc
@@ -13613,7 +13737,7 @@ type FontProperties = {
 declare function loadLocalFont(font: FontProperties): void;
 
 export { $, AccessLevel, ActionMode, Anchor, AnchorPoint, ApplyDefaultsMergeProperties, BasicInputEvents, ClickMode, ClosestOrigin, Color, ContentSwitchMode, DefaultClickEventName, DefaultDragEventName, DefaultEventName, DefaultKeyEventName, DefaultMoveEventName, DefaultWheelEventName, Delegate, Direction, GradumBaseElement, GradumButton, GradumButtonPopup, GradumClickEventName, GradumConstrainer, GradumContentSwitch, GradumContextManager, GradumDragEvent, GradumDragEventName, GradumDrawer, GradumDropdown, GradumElement, GradumEmitter, GradumEvent, GradumEventManager, GradumEventName, GradumGrid, GradumHandler, GradumHeadlessElement, GradumIcon, GradumIconSwitch, GradumIconToggle, GradumInput, GradumInteractEventName, GradumInteractor, GradumKeyEvent, GradumKeyEventName, GradumLabelElement, GradumMap, GradumMarkingMenu, GradumModel, GradumMovable, GradumMoveEventName, GradumNestedMap, GradumNodeList, GradumNumericalInput, GradumObserver, GradumOperator, GradumPopup, GradumProxiedElement, GradumQueue, GradumRect, GradumRichElement, GradumSelect, GradumSelectElement, GradumSelectInputEvent, GradumSelectWheel, GradumSelector, GradumTool, GradumView, GradumWeakSet, GradumWheelEvent, GradumWheelEventName, InOut, InputDevice, Listener, ListenerSet, MathMLNamespace, MathMLTags, ModelStore, NonPassiveEvents, OnOff, Open, PlainStore, Point, PopupFallbackMode, Propagation, Range, RegistryCategory, Reifect, Shown, Side, SideH, SideV, StatefulReifect, SvgNamespace, SvgTags, YStore, a, aabbCorners, addInYArray, addInYMap, addRegistryCategory, alphabeticalSorting, areEqual, areSimilar, attachListenersAndBehaviors, auto, behavior, blindElement, blobToUrl, button, cache, callOnce, callOncePerInstance, camelToKebabCase, camelToSentenceCase, canvas, checker, clearCache, clearCacheEntry, clearUrlParams, closestPointOnAabb, closestPointOnEdge, closestPointOnSegment, constrainer, createProxy, createYArray, createYDoc, createYMap, css, dataSignal, deepObserveAll, deepObserveAny, define, detachListenersAndBehaviors, disposeEffect, div, drawer, eachEqualToAny, effect, element, equalToAny, expose, fetchSvg, findRegistered, flexCol, flexColCenter, flexRow, flexRowCenter, form, formatHHMMSS, formatMMSS, formatMmSs, g, generateTagFunction, getAllRegistered, getConstructorChain, getDeclaringPrototype, getEventPosition, getFileExtension, getFirstDescriptorInChain, getFirstPrototypeInChainWith, getPrototypeChain, getRegisteredByCategories, getRegisteredElements, getRegisteredEntry, getRegisteredMvc, getSignal, getSuperDescriptor, getSuperMethod, getUrlParam, getVideoDuration, gr, gradum, gradumify, h1, h2, h3, h4, h5, h6, handler, hasPropertyInChain, hasSeparatingAxisForPolygons, hashBySize, hashString, img, initializeEffects, input, interactor, intersectSegments, isNull, isPointInConvexPolygon, isUndefined, isolatedModelSignal, jsonToYjs, kebabToCamelCase, linearInterpolation, link, listener, loadLocalFont, markDirty, markDirtyPath, mod, mutator, nestedModelSignal, observe, operator, p, parse, pointInsideRect, polygonsIntersect, projectPolygonOntoAxis, pushUrlParams, randomFromRange, randomId, randomString, reattachListenersAndBehaviors, removeFromYArray, replaceUrlParams, segmentIntersectsPolygon, setSignal, signal, solver, spacer, span, stringify, style, stylesheet, textToElement, textarea, tool, toolSignal, trackSignal, trim, untrack, urlToBlob, video };
-export type { ApplyDefaultsOptions, AutoOptions, BasicPropertyConfig, BlockStoreType, CacheOptions, ChildHandler, CloneElementOptions, ConstrainerAddCallbackProperties, ConstrainerCallbackProperties, ConstrainerChecker, ConstrainerMutator, ConstrainerMutatorProperties, ConstrainerSolver, Coordinate, CurryToolProperties, DataSignalOptions, DefaultEventNameEntry, DefaultEventNameKey, DefineOptions, ElementTagDefinition, ElementTagMap, EnabledGradumEventTypes, FeedforwardProperties, FlatKeyType, FlexRect, FontProperties, Gradum, GradumButtonPopupProperties, GradumConstrainerProperties, GradumContentSwitchProperties, GradumDragEventProperties, GradumDrawerProperties, GradumDropdownProperties, GradumElementDefaultInterface, GradumElementMvcInterface, GradumElementProperties, GradumElementPropertiesMap, GradumElementTagNameMap, GradumElementUiInterface, GradumEventManagerLockStateProperties, GradumEventManagerProperties, GradumEventManagerStateProperties, GradumEventNameEntry, GradumEventNameKey, GradumEventProperties, GradumHeadlessProperties, GradumIconProperties, GradumIconSwitchProperties, GradumIconToggleProperties, GradumInputProperties, GradumInteractorProperties, GradumKeyEventProperties, GradumLabelElementProperties, GradumMarkingMenuProperties, GradumModelProperties, GradumModelProxy, GradumNestedModelOptions, GradumNumericalInputProperties, GradumObserverProperties, GradumOperatorProperties, GradumPopupProperties, GradumProperties, GradumProxiedProperties, GradumRawEventProperties, GradumRectProperties, GradumRichElementProperties, GradumSelectElementProperties, GradumSelectInputEventProperties, GradumSelectProperties, GradumSelectWheelProperties, GradumSelectWheelStylingProperties, GradumToolProperties, GradumViewProperties, GradumWheelEventProperties, GradumifyOptions, HTMLElementMutableFields, HTMLElementNonFunctions, HTMLTag, HitResolver, KeyType, ListenerCallback, ListenerOptions, ListenerProperties, MakeConstrainerOptions, MakeToolOptions, MatchListenerProperties, MathMLTag, MvcBlockKeyType, MvcBlocksType, MvcFlatKeyType, MvcGenerationProperties, MvcProperties, NodeListSlot, NodeListType, PartialRecord, PreventDefaultOptions, PreventDefaultsSetting, PropertyConfig, RegistryEntry, ReifectAppliedOptions, ReifectEnabledObject, ReifectInterpolator, ReifectObjectData, ReifectOnSwitchCallback, SVGTag, SVGTagMap, ScopedKey, SetToolOptions, SignalBox, SignalEntry, StateInterpolator, StateSpecificProperty, StatefulReifectCoreProperties, StatefulReifectProperties, StatelessPropertyConfig, StatelessReifectCoreProperties, StatelessReifectProperties, StoreChange, StoreChangeCallback, StoreClass, StoreMapping, StoreRegistrationOptions, StylesRoot, StylesType, ToolBehaviorCallback, ToolBehaviorOptions, ValidElement, ValidHTMLElement, ValidMathMLElement, ValidNode, ValidSVGElement, ValidTag, YDocumentProperties };
+export type { ApplyDefaultsOptions, AutoOptions, BasicPropertyConfig, BlockStoreType, CacheOptions, ChildHandler, CloneElementOptions, ConstrainerAddCallbackProperties, ConstrainerCallbackProperties, ConstrainerChecker, ConstrainerMutator, ConstrainerMutatorProperties, ConstrainerSolver, Coordinate, CurryToolProperties, DataSignalOptions, DefaultEventNameEntry, DefaultEventNameKey, DefineOptions, ElementTagDefinition, ElementTagMap, EnabledGradumEventTypes, FeedforwardProperties, FlatKeyType, FlexRect, FontProperties, Gradum, GradumButtonPopupProperties, GradumConstrainerProperties, GradumContentSwitchProperties, GradumDragEventProperties, GradumDrawerProperties, GradumDropdownProperties, GradumElementDefaultInterface, GradumElementMvcInterface, GradumElementProperties, GradumElementPropertiesMap, GradumElementTagNameMap, GradumElementUiInterface, GradumEventManagerLockStateProperties, GradumEventManagerProperties, GradumEventManagerStateProperties, GradumEventNameEntry, GradumEventNameKey, GradumEventProperties, GradumHeadlessProperties, GradumIconProperties, GradumIconSwitchProperties, GradumIconToggleProperties, GradumInputProperties, GradumInteractorProperties, GradumKeyEventProperties, GradumLabelElementProperties, GradumMarkingMenuProperties, GradumModelProperties, GradumModelProxy, GradumNestedModelOptions, GradumNumericalInputProperties, GradumObserverProperties, GradumOperatorProperties, GradumPopupProperties, GradumProperties, GradumProxiedProperties, GradumRawEventProperties, GradumRectProperties, GradumRichElementProperties, GradumSelectElementProperties, GradumSelectInputEventProperties, GradumSelectProperties, GradumSelectWheelProperties, GradumSelectWheelStylingProperties, GradumToolProperties, GradumViewProperties, GradumWheelEventProperties, GradumifyOptions, HTMLElementMutableFields, HTMLElementNonFunctions, HTMLTag, HierarchyReferenceList, HitResolver, KeyType, ListenerCallback, ListenerOptions, ListenerProperties, MakeConstrainerOptions, MakeToolOptions, MatchListenerProperties, MathMLTag, MvcBlockKeyType, MvcBlocksType, MvcFlatKeyType, MvcGenerationProperties, MvcProperties, NodeListSlot, NodeListType, PartialRecord, PreventDefaultOptions, PreventDefaultsSetting, PropertyConfig, RegistryEntry, ReifectAppliedOptions, ReifectEnabledObject, ReifectInterpolator, ReifectObjectData, ReifectOnSwitchCallback, SVGTag, SVGTagMap, ScopedKey, SetToolOptions, SignalBox, SignalEntry, StateInterpolator, StateSpecificProperty, StatefulReifectCoreProperties, StatefulReifectProperties, StatelessPropertyConfig, StatelessReifectCoreProperties, StatelessReifectProperties, StoreChange, StoreChangeCallback, StoreClass, StoreMapping, StoreRegistrationOptions, StylesRoot, StylesType, ToolBehaviorCallback, ToolBehaviorOptions, ValidElement, ValidHTMLElement, ValidMathMLElement, ValidNode, ValidSVGElement, ValidTag, YDocumentProperties };
 
 // Flattened from relative module augmentations
 interface GradumSelector {
@@ -13647,6 +13771,10 @@ interface GradumSelector {
          * dispatch as if it were a child of it: capture reaches it last, bubble reaches it first, and it can
          * carry listeners, tools, and constrainers like any element.
          *
+         * An element with virtual children (see {@link GradumSelector.virtualChildren}) and no resolver of its own
+         * reports the ones under the position, topmost first, each child's own children before it. A child's
+         * `containsPoint(position)` decides if it has one; otherwise its {@link GradumRect} does, rotation included.
+         *
          * *Note: the objects are looked up once per event, so keep the resolver cheap — test bounding boxes
          * before exact shapes.*
          *
@@ -13656,26 +13784,6 @@ interface GradumSelector {
          * ```
          */
         hitResolver: HitResolver;
-        /**
-         * @category Events
-         * @description The object to treat as this one's parent when it has no DOM parent, letting a virtual
-         * hit target still be found by {@link GradumEvent.closest} and still trigger the constrainers of the
-         * element that drew it. Held weakly, so naming a parent never keeps it alive.
-         *
-         * *Note: objects returned by a {@link HitResolver} get the resolving element as their parent
-         * automatically. Assign this only for a scene that nests, where the real parent is another object.*
-         */
-        hitParent: object;
-        /**
-         * @function getParent
-         * @category Events
-         * @description One step up the tree, for a DOM node and a virtual hit target alike: the DOM parent
-         * when there is one, otherwise the {@link GradumSelector.hitParent}. This is the climb
-         * {@link GradumEvent.closest} and the constrainer checks follow, so an object painted inside a canvas
-         * still reaches the element that drew it and everything above that.
-         * @returns {object} The parent, or `undefined` at the top of the chain.
-         */
-        getParent(): object;
         /**
          * @function on
          * @category Events
@@ -15146,42 +15254,99 @@ interface GradumSelector {
         childHandler: ChildHandler;
         /**
          * @category Hierarchy
-         * @description Static array of all the child nodes of the node.
+         * @description The parent, of whatever kind: the DOM parent of a node, or the virtual parent of a virtual
+         * object (see {@link virtualParent}). This is the climb {@link closest} and {@link GradumEvent.closest}
+         * follow, so an object painted inside a canvas still reaches the canvas and everything above it.
+         */
+        readonly parent: object;
+        /**
+         * @category Hierarchy
+         * @description The parent a virtual object was added to with {@link addChild}. Held weakly, so naming a
+         * parent never keeps it alive. Assigning one adds the object to it; assigning `undefined` takes it out.
+         *
+         * *Note: objects returned by a {@link HitResolver} that have no parent yet become virtual children of
+         * the element that reported them.*
+         */
+        virtualParent: object;
+        /**
+         * @category Hierarchy
+         * @description A live list of every child: virtual children first, then child elements. The end of the
+         * list is the top: DOM children always stay over virtual ones.
+         */
+        readonly children: GradumNodeList<object>;
+        /**
+         * @category Hierarchy
+         * @description A live list of the child elements.
+         */
+        readonly childElements: GradumNodeList<Element>;
+        /**
+         * @category Hierarchy
+         * @description A live list of the virtual children: objects that are children without being DOM nodes,
+         * such as shapes painted on a canvas. Bottom first. The parent holds them, as the DOM holds its nodes.
+         */
+        readonly virtualChildren: GradumNodeList<object>;
+        /**
+         * @category Hierarchy
+         * @description Static array of every child: virtual children first, then child elements.
+         */
+        readonly childrenArray: object[];
+        /**
+         * @category Hierarchy
+         * @description Static array of the child elements.
+         */
+        readonly childElementsArray: Element[];
+        /**
+         * @category Hierarchy
+         * @description Static array of the child nodes, text included.
          */
         readonly childNodesArray: Node[];
         /**
          * @category Hierarchy
-         * @description Static array of all the child elements of the node.
+         * @description Static array of the virtual children, bottom first.
          */
-        readonly childrenArray: Element[];
+        readonly virtualChildrenArray: object[];
         /**
          * @category Hierarchy
-         * @description Static array of all the sibling nodes (including the node itself) of the node.
+         * @description Static array of every child of the {@link parent}, this one included.
+         */
+        readonly siblings: object[];
+        /**
+         * @category Hierarchy
+         * @description Static array of the elements under the parent element, this one included if it is one.
+         */
+        readonly siblingElements: Element[];
+        /**
+         * @category Hierarchy
+         * @description Static array of the nodes under the parent node, this one included.
          */
         readonly siblingNodes: Node[];
         /**
          * @category Hierarchy
-         * @description Static array of all the sibling elements (including the element itself, if it is one) of the node.
+         * @description Static array of the virtual children of the {@link virtualParent}, this one included.
          */
-        readonly siblings: Element[];
+        readonly virtualSiblings: object[];
         /**
          * @function bringToFront
          * @category Hierarchy
-         * @description Brings the element to the front amongst its siblings in the DOM.
+         * @description Moves the object just above the last entry of a list of its siblings: to the top of them
+         * all by default. A virtual object never goes above DOM children.
+         * @param {HierarchyReferenceList} [referenceList=this.siblings] - The siblings to bring it in front of.
          * @returns {this} Itself for chaining.
          */
-        bringToFront(): this;
+        bringToFront(referenceList?: HierarchyReferenceList): this;
         /**
          * @function sendToBack
          * @category Hierarchy
-         * @description Sends the element to the back amongst its siblings in the DOM.
+         * @description Moves the object just below the first entry of a list of its siblings: to the bottom of
+         * them all by default. A DOM child never goes below virtual children.
+         * @param {HierarchyReferenceList} [referenceList=this.siblings] - The siblings to send it behind.
          * @returns {this} Itself for chaining.
          */
-        sendToBack(): this;
+        sendToBack(referenceList?: HierarchyReferenceList): this;
         /**
          * @function remove
          * @category Hierarchy
-         * @description Removes the node from the document.
+         * @description Takes the node out of its parent, or the virtual object out of its virtual parent.
          * @returns {this} Itself, allowing for method chaining.
          */
         remove(): this;
@@ -15189,118 +15354,118 @@ interface GradumSelector {
          * @function addToParent
          * @category Hierarchy
          * @description Add the element to the given parent node
-         * @param {Node} parent - The parent node to attach the element to.
+         * @param {object} parent - The parent to attach the element to.
          * @param {number} [index] - The position at which to add the element relative to the parent's child list.
          * Leave undefined to add the element at the end.
-         * @param {Node[] | NodeListOf<Node>} [referenceList=parent.childrenArray] - The child list to
+         * @param {HierarchyReferenceList} [referenceList=parent.childrenArray] - The child list to
          * use as computation reference for index placement. Defaults to the parent's `childrenArray`.
          * @returns {this} Itself, allowing for method chaining.
          */
-        addToParent(parent: Node, index?: number, referenceList?: Node[] | NodeListOf<Node>): this;
+        addToParent(parent: object, index?: number, referenceList?: HierarchyReferenceList): this;
         /**
          * @function addChild
          * @category Hierarchy
          * @description Add one or more children to the element.
-         * @param {Node | Node[]} [children] - Array of (or single) child nodes.
+         * @param {object | object[]} [children] - Array of (or single) child nodes.
          * @param {number} [index] - The position at which to add the child relative to the parent's child list.
          * Leave undefined to add the child at the end.
-         * @param {Node[] | NodeListOf<Node>} [referenceList=this.childrenArray] - The child list to
+         * @param {HierarchyReferenceList} [referenceList=this.childrenArray] - The child list to
          * use as computation reference for index placement. Defaults to the node's `childrenArray`.
          * @returns {this} Itself, allowing for method chaining.
          */
-        addChild(children?: Node | Node[], index?: number, referenceList?: Node[] | NodeListOf<Node>): this;
+        addChild(children?: object | object[], index?: number, referenceList?: HierarchyReferenceList): this;
         /**
          * @function remChild
          * @category Hierarchy
          * @description Remove one or more children from the element.
-         * @param {Node | Node[]} [children] - Array of (or single) child nodes.
+         * @param {object | object[]} [children] - Array of (or single) child nodes.
          * @returns {this} Itself, allowing for method chaining.
          */
-        remChild(children?: Node | Node[]): this;
+        remChild(children?: object | object[]): this;
         /**
          * @function addChildBefore
          * @category Hierarchy
          * @description Add one or more children to the element before the provided sibling. If the
          * sibling is not found in the parent's children, the nodes will be added to the end of the parent's child list.
-         * @param {Node | Node[]} [children] - Array of (or single) child nodes to insert before sibling.
-         * @param {Node} [sibling] - The sibling node to insert the children before.
+         * @param {object | object[]} [children] - Array of (or single) child nodes to insert before sibling.
+         * @param {object} [sibling] - The sibling node to insert the children before.
          * @returns {this} Itself, allowing for method chaining.
          */
-        addChildBefore(children?: Node | Node[], sibling?: Node): this;
+        addChildBefore(children?: object | object[], sibling?: object): this;
         /**
          * @function removeChildAt
          * @category Hierarchy
          * @description Remove one or more child nodes from the element.
          * @param {number} [index] - The index of the child(ren) to remove.
          * @param {number} [count=1] - The number of children to remove.
-         * @param {Node[] | NodeListOf<Node>} [referenceList=this.childrenArray] - The child list to
+         * @param {HierarchyReferenceList} [referenceList=this.childrenArray] - The child list to
          * use as computation reference for index placement and count. Defaults to the node's `childrenArray`.
          * @returns {this} Itself, allowing for method chaining.
          */
-        removeChildAt(index?: number, count?: number, referenceList?: Node[] | NodeListOf<Node>): this;
+        removeChildAt(index?: number, count?: number, referenceList?: HierarchyReferenceList): this;
         /**
          * @function removeAllChildren
          * @category Hierarchy
          * @description Remove all children of the node.
-         * @param {Node[] | NodeListOf<Node>} [referenceList=this.childrenArray] - The child list to
+         * @param {HierarchyReferenceList} [referenceList=this.childrenArray] - The child list to
          * representing all the nodes to remove. Defaults to the node's `childrenArray`.
          * @returns {this} Itself, allowing for method chaining.
          */
-        removeAllChildren(referenceList?: Node[] | NodeListOf<Node>): this;
+        removeAllChildren(referenceList?: HierarchyReferenceList): this;
         /**
          * @function childAt
          * @category Hierarchy
          * @description Returns the child of the parent node at the given index. Any number inputted (including
          * negatives) will be reduced modulo length of the list size.
          * @param {number} [index] - The index of the child to retrieve.
-         * @param {Node[] | NodeListOf<Node>} [referenceList=this.childrenArray] - The child list to
+         * @param {HierarchyReferenceList} [referenceList=this.childrenArray] - The child list to
          * use as computation reference for index placement. Defaults to the node's `childrenArray`.
-         * @returns {Node} The child at the given index, or `null` if the index is invalid.
+         * @returns {object} The child at the given index, or `null` if the index is invalid.
          */
-        childAt(index?: number, referenceList?: Node[] | NodeListOf<Node>): Node;
+        childAt(index?: number, referenceList?: HierarchyReferenceList): any;
         /**
          * @function indexOfChild
          * @category Hierarchy
          * @description Returns the index of the given child.
-         * @param {Node} [child] - The child element to find.
-         * @param {Node[] | NodeListOf<Node>} [referenceList=this.childrenArray] - The child list to
+         * @param {object} [child] - The child element to find.
+         * @param {HierarchyReferenceList} [referenceList=this.childrenArray] - The child list to
          * use as computation reference for index placement. Defaults to the node's `childrenArray`.
          * @returns {number} The index of the child node in the provided list, or -1 if the child is not found.
          */
-        indexOfChild(child?: Node, referenceList?: Node[] | NodeListOf<Node>): number;
+        indexOfChild(child?: object, referenceList?: HierarchyReferenceList): number;
         /**
          * @function hasChild
          * @category Hierarchy
          * @description Identify whether one or more children belong to this parent node.
-         * @param {Node | Node[]} [children] - Array of (or single) child nodes.
+         * @param {object | object[]} [children] - Array of (or single) child nodes.
          * @returns {boolean} A boolean indicating whether the provided nodes belong to the parent or not.
          */
-        hasChild(children?: Node | Node[]): boolean;
+        hasChild(children?: object | object[]): boolean;
         /**
          * @function findInSubTree
          * @category Hierarchy
          * @description Finds whether one or more children belong to this node.
-         * @param {Node | Node[]} [children] - The child or children to check.
+         * @param {object | object[]} [children] - The child or children to check.
          * @returns {boolean} True if the children belong to the node, false otherwise.
          */
-        findInSubTree(children?: Node | Node[]): boolean;
+        findInSubTree(children?: object | object[]): boolean;
         /**
          * @function findInParents
          * @category Hierarchy
          * @description Finds whether this node is within the given parent(s).
-         * @param {Node | Node[]} [parents] - The parent(s) to check.
+         * @param {object | object[]} [parents] - The parent(s) to check.
          * @returns {boolean} True if the node is within the given parents, false otherwise.
          */
-        findInParents(parents?: Node | Node[]): boolean;
+        findInParents(parents?: object | object[]): boolean;
         /**
          * @function indexInParent
          * @category Hierarchy
          * @description Finds whether one or more children belong to this node.
-         * @param {Node[]} [referenceList=this.siblings] - The siblings list to use as computation
+         * @param {HierarchyReferenceList} [referenceList=this.siblings] - The siblings list to use as computation
          * reference for index placement. Defaults to the node's `siblings`.
          * @returns {boolean} True if the children belong to the node, false otherwise.
          */
-        indexInParent(referenceList?: Node[]): number;
+        indexInParent(referenceList?: HierarchyReferenceList): number;
         /**
          * @overload
          * @function closest
@@ -15331,14 +15496,14 @@ interface GradumSelector {
          * @param {new (...args: any[]) => Type} type - The class to match.
          * @returns {Element} The matching ancestor element, or null if no match is found.
          */
-        closest<Type extends Element>(type: new (...args: any[]) => Type): Type;
+        closest<Type extends object>(type: new (...args: any[]) => Type): Type;
         /**
          * @overload
          * @function closest
          * @category Hierarchy
          * @description Finds the nearest element — the current one or an ancestor — holding a piece of the given
          * class: a view, operator, interactor, tool, constrainer, or handler. Matches by class, whatever key the piece
-         * is attached under, and climbs through hit parents too, so it works from an object that is painted rather
+         * is attached under, and climbs through virtual parents too, so it works from an object that is painted rather
          * than placed in the DOM. For the piece itself, use {@link closestPiece}.
          * @param {new (...args: any[]) => GradumView | GradumOperator | GradumHandler} type - The piece class to match.
          * @returns {Element} The element holding the matching piece, or null if no match is found.
@@ -15455,6 +15620,24 @@ interface GradumSelector {
          * It modifies the CSS display of the element.
          */
         readonly displayTransition: StatefulReifect<Shown>;
+        /**
+         * @function makeDisplayTransition
+         * @category Reifects
+         * @description Create a new transition for {@link GradumSelector.showTransition} that shows and hides
+         * through the CSS `display`, setting it to `none` when hidden and to the given value when shown. Each call
+         * gives a new transition, so assigning it changes only the elements it is assigned to.
+         * @param {string} [display=""] - The `display` value when shown, such as `"block"` or `"flex"`. The default
+         * removes the inline value, so the element's stylesheet, or its tag's default, decides.
+         * @returns {StatefulReifect<Shown>} The transition.
+         *
+         * @example
+         * ```ts
+         * gradum(this).showTransition = gradum().makeDisplayTransition("flex");
+         * gradum(this).show(false);   // display: none
+         * gradum(this).show(true);    // display: flex
+         * ```
+         */
+        makeDisplayTransition(display?: string): StatefulReifect<Shown>;
         /**
          * @category Reifects
          * @description Boolean indicating whether the element is shown or not, based on its showTransition.

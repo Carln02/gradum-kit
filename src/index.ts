@@ -197,8 +197,8 @@ import {Gradum, GradumifyOptions} from "./gradumFunctions/gradumFunctions.types"
 export {Gradum, GradumifyOptions};
 import {GradumSelector} from "./gradumFunctions/gradumSelector";
 export {GradumSelector};
-import {ChildHandler} from "./gradumFunctions/hierarchy/hierarchy.types";
-export {ChildHandler};
+import {ChildHandler, HierarchyReferenceList} from "./gradumFunctions/hierarchy/hierarchy.types";
+export {ChildHandler, HierarchyReferenceList};
 import {ApplyDefaultsOptions, ApplyDefaultsMergeProperties} from "./gradumFunctions/misc/misc.types";
 export {ApplyDefaultsOptions, ApplyDefaultsMergeProperties};
 import {MvcProperties, MvcGenerationProperties} from "./gradumFunctions/mvc/mvc.types";

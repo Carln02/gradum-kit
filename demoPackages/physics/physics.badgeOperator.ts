@@ -1,0 +1,47 @@
+import {div, effect, gradum, GradumOperator} from "gradum-kit";
+import "./physics.badgeOperator.css";
+import {isPusher, isSpacer} from "./physics.roles";
+
+/** @description The key a role badge is attached under. */
+export const PhysicsBadgeKey = "physicsBadge";
+
+/**
+ * @description Shows in the object's corner that it pushes or spaces, which otherwise looks exactly
+ * like any other card.
+ *
+ * A letter rather than an icon: there is no pusher or spacer in the icon set, and a borrowed one
+ * would say less than the initial does.
+ *
+ * Nothing lists this operator: the physics substrate puts one on everything it holds and takes it
+ * off what leaves, so anything that can be given a role can show one.
+ */
+export class PhysicsBadgeOperator extends GradumOperator<Element> {
+    public keyName = PhysicsBadgeKey;
+
+    private badges: HTMLElement;
+    private pusher: HTMLElement;
+    private spacer: HTMLElement;
+
+    protected setupUIElements() {
+        super.setupUIElements();
+        this.pusher = div({classes: "pusher", text: "P", title: "Pusher: pushes what it meets"});
+        this.spacer = div({classes: "spacer", text: "S", title: "Spacer: keeps what it meets away"});
+        this.badges = div({classes: "physics-badges"});
+    }
+
+    protected setupUILayout() {
+        super.setupUILayout();
+        gradum(this).addChild(this.badges);
+        gradum(this.badges).addChild([this.pusher, this.spacer]);
+    }
+
+    @effect private updateBadges() {
+        //Both read before either is shown, and it has to stay that way: `show` ends this run's
+        //tracking, so asking for the second role after showing the first leaves this effect never
+        //listening for it, and that badge then never appears.
+        const pusher = isPusher(this.element);
+        const spacer = isSpacer(this.element);
+        gradum(this.pusher).show(pusher);
+        gradum(this.spacer).show(spacer);
+    }
+}

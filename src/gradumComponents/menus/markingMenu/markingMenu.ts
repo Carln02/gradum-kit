@@ -61,6 +61,14 @@ class GradumMarkingMenu<
     public minDragDistance: number = 20;
 
     /**
+     * @description How far from an entry's direction the pointer can be, in radians, and still choose it. Leave it
+     * `undefined` for half the gap to the neighbouring entry: on a full ring every direction then chooses one,
+     * and on a partial arc the directions more than half a gap past its ends choose none. A smaller value asks for
+     * precise aim, a larger one forgives more.
+     */
+    public maxAngleFromEntry: number | undefined = undefined;
+
+    /**
      * @description The radius of the ring the entries are arranged on, along its wider axis, in pixels.
      */
     @signal public semiMajor: number = 50;
@@ -169,16 +177,50 @@ class GradumMarkingMenu<
      * @description The enabled entry lying in the direction of a point, seen from the {@link center} of the menu.
      * @param {Point} position - The point, in viewport coordinates.
      * @returns {EntryType | null} The entry, or `null` if the point is closer than
-     * {@link minDragDistance} to the menu's {@link position}.
+     * {@link minDragDistance} to the menu's {@link position}, or further than {@link maxAngleFromEntry} from
+     * every entry's direction.
      */
     public getEntryInDirection(position: Point): EntryType | null {
         if (!position || Point.dist(position, this.position) < this.minDragDistance) return null;
         const {x, y} = position.sub(this.center);
         const angle = Math.atan2(y, x);
         const entries = this.enabledEntries;
-        //The cosine of the angle between two directions is highest when they are the closest.
-        const closeness = entries.map((_, index) => Math.cos(this.computeAngle(index, entries.length) - angle));
-        return entries[closeness.indexOf(Math.max(...closeness))] ?? null;
+        const count = entries.length;
+        if (!count) return null;
+
+        const angles = entries.map((_, index) => this.computeAngle(index, count));
+        const offsets = angles.map(entryAngle => this.angleBetween(angle, entryAngle));
+        const index = offsets.indexOf(Math.min(...offsets));
+        return offsets[index] <= this.catchmentOf(index, angle, angles) ? entries[index] : null;
+    }
+
+    /**
+     * @protected
+     * @description How far from its direction an entry can be chosen, on the side of a given direction.
+     * @param {number} index - The entry's position among the enabled entries.
+     * @param {number} angle - The direction the pointer is in, in radians.
+     * @param {number[]} angles - The directions of all the enabled entries, in radians.
+     * @returns {number} The largest angle, in radians.
+     */
+    protected catchmentOf(index: number, angle: number, angles: number[]): number {
+        if (this.maxAngleFromEntry !== undefined) return this.maxAngleFromEntry;
+        const count = angles.length;
+        if (count < 2) return Math.PI;
+        const isRing = this.totalAngle >= Math.PI * 2;
+        //Which neighbour lies on the pointer's side: angles grow clockwise, toward the next entry.
+        const towardNext = Math.sin(angle - angles[index]) > 0;
+        const neighbourOf = (step: number) => {
+            const next = index + step;
+            return isRing ? angles[(next + count) % count] : angles[next];
+        };
+        //The ends of an arc have no neighbour outside it: they reach as far out as they do in.
+        const neighbour = neighbourOf(towardNext ? 1 : -1) ?? neighbourOf(towardNext ? -1 : 1);
+        return this.angleBetween(angles[index], neighbour) / 2;
+    }
+
+    private angleBetween(a: number, b: number): number {
+        const difference = Math.abs(a - b) % (Math.PI * 2);
+        return Math.min(difference, Math.PI * 2 - difference);
     }
 
     /**

@@ -5,7 +5,7 @@ import {GradumModel} from "../model/model";
 import {GradumEmitter} from "../emitter/emitter";
 import {addRegistryCategory, define} from "../../decorators/define/define";
 import {GradumOperatorProperties} from "./operator.types";
-import {OwnedDisposable, runWithDisposableOwner, runWithOwner} from "./operator.ownership";
+import {OwnedDisposable, removeOwnedNode, runWithDisposableOwner, runWithOwner} from "./operator.ownership";
 
 /**
  * @class GradumOperator
@@ -105,7 +105,7 @@ class GradumOperator<
     /**
      * @description The nodes this operator added to the DOM, removed when it is detached.
      */
-    protected readonly ownedNodes: Set<Node> = new Set();
+    protected readonly ownedNodes: Set<object> = new Set();
 
     /**
      * @readonly
@@ -171,7 +171,7 @@ class GradumOperator<
      * @param {Type} node - The node to own.
      * @returns {Type} The node, for chaining.
      */
-    public own<Type extends Node>(node: Type): Type {
+    public own<Type extends object>(node: Type): Type {
         if (node) this.ownedNodes.add(node);
         return node;
     }
@@ -197,7 +197,7 @@ class GradumOperator<
         disposeEffect(this);
         this.ownedDisposables.forEach(disposable => disposable.destroy());
         this.ownedDisposables.clear();
-        this.ownedNodes.forEach(node => node.parentNode?.removeChild(node));
+        this.ownedNodes.forEach(removeOwnedNode);
         this.ownedNodes.clear();
     }
 

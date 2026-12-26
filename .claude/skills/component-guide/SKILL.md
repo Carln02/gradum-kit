@@ -1166,7 +1166,7 @@ view, operator or other piece it targets the **element**, so `gradum(this)` work
 
 | Area | Members |
 |---|---|
-| Hierarchy | `addChild`, `addChildBefore`, `addToParent`, `remChild`, `removeAllChildren`, `remove`, `childAt`, `childrenArray`, `siblings`, `indexInParent`, `closest`, `findInParents`, `findInSubTree`, `hitParent`, `bringToFront`, `sendToBack`, `childHandler` |
+| Hierarchy | `parent`, `children`, `childrenArray`, `siblings` (and their `Element`, `Node` and `virtual` forms), `addChild`, `addChildBefore`, `addToParent`, `remChild`, `removeAllChildren`, `remove`, `childAt`, `indexOfChild`, `hasChild`, `indexInParent`, `closest`, `findInParents`, `findInSubTree`, `bringToFront`, `sendToBack`, `childHandler` |
 | Style, class | `setStyle`, `setStyles`, `appendStyle`, `closestRoot`, `addClass`, `removeClass`, `toggleClass`, `hasClass` |
 | Selection | `selected`, `onSelected`, `defaultSelectedClasses` |
 | Events | `on`, `onTool`, `removeListener`, `removeAllListeners`, `hasListener`, `executeAction`, `preventDefaults`, `bypassManagerOn`, `hitResolver` |
@@ -1174,7 +1174,7 @@ view, operator or other piece it targets the **element**, so `gradum(this)` work
 | Pieces | `model`, `view`, `emitter`, `metadata`, `data`, `dataId`, `dataIndex`, and `add*` / `replace*` / `get*` / `remove*` per role |
 | Tools | `makeTool`, `unmakeTool`, `isTool`, `applyTool`, `embedTool`, `getToolNames`, `toolIsCurryOf`, `ignoreTool`, `ignoreAllTools`, `isToolIgnored`, `addToolBehavior`, `onToolActivate`, `onToolEngage` |
 | Constrainers | `makeConstrainer`, `addSolver`, `addChecker`, `addMutator`, `solveConstrainer`, `checkConstrainer`, `mutate`, `activateConstrainer`, `getConstrainerObjectList` |
-| Transitions | `show(bool)`, `isShown`, `showTransition`, `applyReifect`, `toggleReifect` |
+| Transitions | `show(bool)`, `isShown`, `showTransition`, `makeDisplayTransition(display?)`, `applyReifect`, `toggleReifect` |
 | Objects | `apply`, `applyDefaults`, `extract`, `getDifference`, `getIntersection` |
 
 `closest` also takes the class of a piece, and returns the nearest element holding one:
@@ -1184,10 +1184,28 @@ parent. `GradumEvent` and the context manager have both too, and the context man
 piece class as well.
 
 `childHandler` redirects children to an inner node, so `addChild` on a component can fill its content
-area. Use `show()` in preference to toggling `display`, so transitions apply.
+area. Use `show()` in preference to toggling `display`, so transitions apply. To show and hide through `display`,
+assign `gradum(el).showTransition = gradum().makeDisplayTransition("flex")`, with the value it should show with.
 
-`feedforward()` gives a temporary copy of an element, for previewing a result. `hitResolver` lets objects
-that are painted, and have no DOM node, take part in event dispatch.
+`feedforward()` gives a temporary copy of an element, for previewing a result.
+
+**Painted objects are children too.** An object with no DOM node, such as a shape drawn on a canvas, becomes a
+*virtual child* with `gradum(canvas).addChild(shape)`, and every hierarchy member above handles it:
+
+| | Everything | Elements | Nodes | Virtual objects |
+|---|---|---|---|---|
+| Parent | `parent` | `parentElement` | `parentNode` | `virtualParent` |
+| Live children | `children` | `childElements` | `childNodes` | `virtualChildren` |
+| Children array | `childrenArray` | `childElementsArray` | `childNodesArray` | `virtualChildrenArray` |
+| Siblings | `siblings` | `siblingElements` | `siblingNodes` | `virtualSiblings` |
+
+- Virtual children come first in `children`, and DOM children always stay over them.
+- Members taking an index (`addChild`, `childAt`, `indexOfChild`, `removeChildAt`, `indexInParent`,
+  `bringToFront`, `sendToBack`...) accept the list to count in, all children by default.
+- Drawing them stays the app's job, for example by walking `virtualChildrenArray`.
+- An element with virtual children gets a default `hitResolver`: the children under the pointer take part in
+  event dispatch, topmost first, using their own `containsPoint(position)` or else `GradumRect.of`.
+- A constrainer's default object list includes them, and `closest` climbs out of them through `parent`.
 
 ### 18.2 Events
 

@@ -15,8 +15,44 @@ import {GradumSelector} from "../gradumSelector";
 import {Listener} from "../../gradumComponents/datatypes/listener/listener";
 import {ListenerCallback, ListenerOptions} from "../../gradumComponents/datatypes/listener/listener.types";
 import {ListenerSet} from "../../gradumComponents/datatypes/listener/listenerSet";
+import {GradumRect} from "../../gradumComponents/datatypes/rect/rect";
+import {Point} from "../../gradumComponents/datatypes/point/point";
+import {virtualTree} from "../hierarchy/hierarchy.virtual";
 
 const utils = new EventFunctionsUtils();
+
+/**
+ * @internal
+ * @function containsPoint
+ * @description Whether a virtual object covers a screen position: its own `containsPoint` if it has one, otherwise
+ * its {@link GradumRect}, rotation taken into account.
+ */
+function containsPoint(object: any, position: Point): boolean {
+    if (typeof object?.containsPoint === "function") return !!object.containsPoint(position);
+    const rect = GradumRect.of(object);
+    if (!rect) return false;
+    const local = position.sub(rect.center).rotate(-(rect.angleRad ?? 0));
+    return Math.abs(local.x) <= rect.width / 2 && Math.abs(local.y) <= rect.height / 2;
+}
+
+/**
+ * @internal
+ * @function virtualHitsAt
+ * @description The virtual descendants of an object covering a screen position, topmost first: the last child
+ * before the first, and a child's own children before the child. Feedforward copies are only shown, so they are
+ * skipped.
+ */
+function virtualHitsAt(parent: object, position: Point): object[] {
+    const hits: object[] = [];
+    const children = virtualTree.childrenOf(parent);
+    for (let index = children.length - 1; index >= 0; index--) {
+        const child = children[index];
+        if (gradum(child, true).isFeedforward) continue;
+        hits.push(...virtualHitsAt(child, position));
+        if (containsPoint(child, position)) hits.push(child);
+    }
+    return hits;
+}
 
 /**
  * @internal
@@ -56,11 +92,14 @@ export function setupEventFunctions() {
 
     /**
      * @description Lets an element contribute dispatch targets the DOM cannot see, by reporting the objects
-     * it is displaying at a given position. See {@link HitResolver}.
+     * it is displaying at a given position. See {@link HitResolver}. An element with virtual children and no
+     * resolver of its own reports those under the position.
      */
     Object.defineProperty(GradumSelector.prototype, "hitResolver", {
         get: function (): HitResolver {
-            return utils.data(this)?.hitResolver;
+            const resolver = utils.peek(this.element)?.hitResolver;
+            if (resolver || !virtualTree.childrenOf(this.element).length) return resolver;
+            return (position: Point) => virtualHitsAt(this.element, position);
         },
         set: function (value: HitResolver) {
             utils.data(this).hitResolver = value;
@@ -68,30 +107,6 @@ export function setupEventFunctions() {
         configurable: true,
         enumerable: true
     });
-
-    /**
-     * @description The object standing in as this one's parent when it has no DOM parent, so a virtual hit
-     * target can still be climbed out of. Held weakly: naming a parent never keeps it alive.
-     */
-    Object.defineProperty(GradumSelector.prototype, "hitParent", {
-        get: function (): object {
-            return utils.peek(this)?.hitParent?.deref();
-        },
-        set: function (value: object) {
-            utils.data(this).hitParent = value ? new WeakRef(value) : undefined;
-        },
-        configurable: true,
-        enumerable: true
-    });
-
-    /**
-     * @description One step up the tree, whether this is a DOM node or an object contributed by a hit
-     * resolver. Falls back to {@link GradumSelector.hitParent} when there is no DOM parent.
-     * @returns {object} The parent, or `undefined` at the top of the chain.
-     */
-    GradumSelector.prototype.getParent = function _getParent(this: GradumSelector): object {
-        return utils.parentOf(this.element);
-    };
 
     /**
      * @description Adds an event listener to the element.

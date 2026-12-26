@@ -208,10 +208,10 @@ class GradumEvent extends Event {
                     return match;
                 continue;
             }
-            // Climbs with getParent, so a hit target reaches the element that drew it and carries on up.
+            // Climbs with `parent`, so a hit target reaches the element that drew it and carries on up.
             while (element && !((element instanceof ctor)
                 && (!isStrict || this.isPositionInsideElement(this.position, strictElement ?? element))
-            )) element = gradum(element, true).getParent();
+            )) element = gradum(element, true).parent;
             if (element) return element;
         }
         return null;
@@ -242,7 +242,7 @@ class GradumEvent extends Event {
      * @private
      * @function findClosestPiece
      * @description The nearest object holding a piece of the given class, with that piece. Shared by
-     * {@link closest} and {@link closestPiece}. Climbs with getParent, so a hit target reaches the element that drew
+     * {@link closest} and {@link closestPiece}. Climbs with `parent`, so a hit target reaches the element that drew
      * it and carries on up.
      * @param {new (...args: any[]) => object} type - The piece class to match.
      * @param {Element | boolean} strict - Whether, or against what, to test the event position.
@@ -256,7 +256,7 @@ class GradumEvent extends Event {
         const isStrict = strict === true || strictElement !== null;
 
         for (let element of this.closestOrigins(from)) {
-            for (; element; element = gradum(element, true).getParent()) {
+            for (; element; element = gradum(element, true).parent) {
                 const piece = gradum(element, true).findPiece(type);
                 if (piece && (!isStrict || this.isPositionInsideElement(this.position, strictElement ?? element)))
                     return [element, piece];

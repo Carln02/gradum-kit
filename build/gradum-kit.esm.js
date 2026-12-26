@@ -1449,6 +1449,15 @@
  */
 
 /**
+ * @typedef {Object} HierarchyReferenceList
+ * @group GradumSelector
+ * @category Hierarchy
+ *
+ * @description A list of children or siblings that an index is counted in, such as
+ * {@link GradumSelector.childrenArray} or {@link GradumSelector.childElements}.
+ */
+
+/**
  * @typedef {Object} ApplyDefaultsOptions
  * @group GradumSelector
  * @category Misc
@@ -1990,13 +1999,41 @@ let currentOwner;
 /**
  * @internal
  * @function recordOwnedNode
- * @description Record a node just added to the DOM as belonging to the operator whose UI phases are running.
+ * @description Record a node or virtual object just added as a child as belonging to the operator whose UI
+ * phases are running.
  * Called by {@link GradumSelector.addChild} and {@link GradumSelector.addChildBefore}; does nothing outside
  * those phases.
- * @param {Node} node - The node that was added.
+ * @param {object} node - The node or virtual object that was added.
  */
 function recordOwnedNode(node) {
     currentOwner?.add(node);
+}
+/**
+ * @internal
+ * @function removeOwnedNode
+ * @description Take an owned node out of its parent, or an owned virtual object out of its virtual parent.
+ * @param {object} node - The node or object.
+ */
+function removeOwnedNode(node) {
+    if (node instanceof Node)
+        node.parentNode?.removeChild(node);
+    else
+        ownedNodeRemover?.(node);
+}
+/**
+ * @internal
+ * @description How {@link removeOwnedNode} takes a virtual object out of its parent. Set by the hierarchy
+ * functions, so this module stays free of imports.
+ */
+let ownedNodeRemover;
+/**
+ * @internal
+ * @function setOwnedNodeRemover
+ * @description Tell {@link removeOwnedNode} how to take a virtual object out of its parent.
+ * @param {(node: object) => void} remover - Takes the object out.
+ */
+function setOwnedNodeRemover(remover) {
+    ownedNodeRemover = remover;
 }
 /**
  * @internal
@@ -2005,7 +2042,7 @@ function recordOwnedNode(node) {
  * Nests: the previous owner is restored afterwards, whether the work returns or throws. Pass `undefined` to
  * run work whose additions belong to no operator, such as a view's phases.
  * @template Type - What the work returns.
- * @param {Set<Node> | undefined} owner - The set to collect into.
+ * @param {Set<object> | undefined} owner - The set to collect into.
  * @param {() => Type} work - The work to run.
  * @returns {Type} Whatever the work returned.
  */
@@ -2055,14 +2092,890 @@ function runWithDisposableOwner(owner, work) {
     }
 }
 
+/******************************************************************************
+Copyright (c) Microsoft Corporation.
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
+REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY
+AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
+INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
+LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR
+OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
+PERFORMANCE OF THIS SOFTWARE.
+***************************************************************************** */
+/* global Reflect, Promise, SuppressedError, Symbol, Iterator */
+
+
+function __esDecorate(ctor, descriptorIn, decorators, contextIn, initializers, extraInitializers) {
+    function accept(f) { if (f !== void 0 && typeof f !== "function") throw new TypeError("Function expected"); return f; }
+    var kind = contextIn.kind, key = kind === "getter" ? "get" : kind === "setter" ? "set" : "value";
+    var target = !descriptorIn && ctor ? contextIn["static"] ? ctor : ctor.prototype : null;
+    var descriptor = descriptorIn || (target ? Object.getOwnPropertyDescriptor(target, contextIn.name) : {});
+    var _, done = false;
+    for (var i = decorators.length - 1; i >= 0; i--) {
+        var context = {};
+        for (var p in contextIn) context[p] = p === "access" ? {} : contextIn[p];
+        for (var p in contextIn.access) context.access[p] = contextIn.access[p];
+        context.addInitializer = function (f) { if (done) throw new TypeError("Cannot add initializers after decoration has completed"); extraInitializers.push(accept(f || null)); };
+        var result = (0, decorators[i])(kind === "accessor" ? { get: descriptor.get, set: descriptor.set } : descriptor[key], context);
+        if (kind === "accessor") {
+            if (result === void 0) continue;
+            if (result === null || typeof result !== "object") throw new TypeError("Object expected");
+            if (_ = accept(result.get)) descriptor.get = _;
+            if (_ = accept(result.set)) descriptor.set = _;
+            if (_ = accept(result.init)) initializers.unshift(_);
+        }
+        else if (_ = accept(result)) {
+            if (kind === "field") initializers.unshift(_);
+            else descriptor[key] = _;
+        }
+    }
+    if (target) Object.defineProperty(target, contextIn.name, descriptor);
+    done = true;
+}
+function __runInitializers(thisArg, initializers, value) {
+    var useValue = arguments.length > 2;
+    for (var i = 0; i < initializers.length; i++) {
+        value = useValue ? initializers[i].call(thisArg, value) : initializers[i].call(thisArg);
+    }
+    return useValue ? value : void 0;
+}
+typeof SuppressedError === "function" ? SuppressedError : function (error, suppressed, message) {
+    var e = new Error(message);
+    return e.name = "SuppressedError", e.error = error, e.suppressed = suppressed, e;
+};
+
+/**
+ * @internal
+ * @class SimpleDelegate
+ * @template {(...args: any[]) => any} CallbackType - The type of callbacks accepted by the delegate.
+ * @description Class representing a set of callbacks that can be maintained and executed together.
+ */
+class SimpleDelegate {
+    callbacks = new Set();
+    /**
+     * @function add
+     * @description Register a callback. Adding the same callback twice has no effect.
+     * @param {CallbackType} callback - The callback to register.
+     */
+    add(callback) {
+        this.callbacks.add(callback);
+    }
+    /**
+     * @function remove
+     * @description Unregister a callback.
+     * @param {CallbackType} callback - The callback to unregister.
+     * @returns {boolean} Whether the callback was registered and has been removed.
+     */
+    remove(callback) {
+        return this.callbacks.delete(callback);
+    }
+    /**
+     * @function has
+     * @description Check whether a callback is registered.
+     * @param {CallbackType} callback - The callback to look for.
+     * @returns {boolean} Whether the callback is registered.
+     */
+    has(callback) {
+        return this.callbacks.has(callback);
+    }
+    /**
+     * @function fire
+     * @description Invoke every registered callback with the given arguments. A callback that throws is
+     * logged and skipped, so one failure does not stop the rest.
+     * @param {...Parameters<CallbackType>} args - Arguments passed to each callback.
+     * @returns {ReturnType<CallbackType>} The last value returned by a callback, ignoring those that
+     * returned `undefined`.
+     */
+    fire(...args) {
+        let returnValue;
+        for (const callback of this.callbacks) {
+            try {
+                const value = callback(...args);
+                if (!isUndefined(value))
+                    returnValue = value;
+            }
+            catch (error) {
+                console.error("Error invoking callback:", error);
+            }
+        }
+        return returnValue;
+    }
+    /**
+     * @function clear
+     * @description Unregister every callback.
+     */
+    clear() {
+        this.callbacks.clear();
+    }
+}
+/**
+ * @class Delegate
+ * @group Components
+ * @category Data Structures
+ *
+ * @template {(...args: any[]) => any} CallbackType - The type of callbacks accepted by the delegate.
+ * @description A set of callbacks kept together and fired as one, used throughout the library wherever a
+ * component announces something (`onChanged`, `onSelected`, ...). Subscribe with {@link Delegate.add} and
+ * drop the subscription with {@link Delegate.remove}. Unlike its plain counterpart, this one announces
+ * its own subscriptions through {@link Delegate.onAdded}.
+ */
+class Delegate extends SimpleDelegate {
+    /**
+     * @description Fired whenever a callback is registered on this delegate, with the new callback as its
+     * argument. Use it to react to something starting to listen.
+     */
+    onAdded = new SimpleDelegate();
+    /**
+     * @function add
+     * @description Register a callback, then fire {@link Delegate.onAdded} with it.
+     * @param {CallbackType} callback - The callback to register.
+     */
+    add(callback) {
+        super.add(callback);
+        this.onAdded.fire(callback);
+    }
+}
+
+/**
+ * @function trim
+ * @group Utilities
+ * @category Numbers
+ *
+ * @description Clamp a number into a range. Anything that is not a number comes back as the fallback rather
+ * than as `NaN`, so it is safe to pass unvalidated input straight in.
+ * *Note: the bounds are given max-first.*
+ * @param {number} value - The value to clamp.
+ * @param {number} max - Upper bound, inclusive.
+ * @param {number} [min=0] - Lower bound, inclusive.
+ * @param {number} [fallback=0] - Returned when `value` is not a number.
+ * @returns {number} The value clamped into `[min, max]`, or `fallback` if it was not a number.
+ */
+function trim(value, max, min = 0, fallback = 0) {
+    if (value === undefined || typeof value !== "number")
+        return fallback;
+    if (value < min)
+        value = min;
+    if (value > max)
+        value = max;
+    return value;
+}
+/**
+ * @function mod
+ * @group Utilities
+ * @category Numbers
+ *
+ * @description Wrap a number into `[0, modValue)`, so negative inputs come back positive — unlike the `%`
+ * operator, which keeps the sign of its left operand. Use it to cycle an index around a list.
+ * @param {number} value - The value to wrap.
+ * @param {number} modValue - The modulus. Must be non-zero.
+ * @returns {number} The wrapped value, always in `[0, modValue)`.
+ * @throws {RangeError} If `modValue` is `0`, since no value can be wrapped into an empty range. Guard the
+ * call when the modulus comes from a length that may be zero.
+ */
+function mod(value, modValue) {
+    if (modValue === 0)
+        throw new RangeError("mod: modValue must be non-zero.");
+    return ((value % modValue) + modValue) % modValue;
+}
+
+/**
+ * @class GradumNodeList
+ * @group Components
+ * @category Data Structures
+ *
+ * @template {object} Type - The type of the nodes held in the list.
+ * @description A composable, Set-like collection of nodes. A single list can mix individual nodes, live
+ * DOM collections ([HTMLCollection](https://developer.mozilla.org/en-US/docs/Web/API/HTMLCollection) or
+ * [NodeList](https://developer.mozilla.org/en-US/docs/Web/API/NodeList)), and nested
+ * {@link GradumNodeList}s. Iteration resolves all of them in order and de-duplicates, so entries added
+ * to a sub-list or to the DOM show up without re-registering anything. Entries are held weakly, so a
+ * node removed from the document drops out of the list on its own.
+ */
+let GradumNodeList = (() => {
+    let _instanceExtraInitializers = [];
+    let _set_observeDomLists_decorators;
+    return class GradumNodeList {
+        static {
+            const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(null) : void 0;
+            __esDecorate(this, null, _set_observeDomLists_decorators, { kind: "setter", name: "observeDomLists", static: false, private: false, access: { has: obj => "observeDomLists" in obj, set: (obj, value) => { obj.observeDomLists = value; } }, metadata: _metadata }, null, _instanceExtraInitializers);
+            if (_metadata) Object.defineProperty(this, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
+        }
+        slots = (__runInitializers(this, _instanceExtraInitializers), []);
+        ignoredMap = new WeakMap();
+        domListObservers = new Map();
+        subNodeListHandlers = new Map();
+        /**
+         * @description Delegate fired whenever an entry is added to or removed from the list, including entries
+         * from nested {@link GradumNodeList}s, `HTMLCollection`s, and `NodeListOf` instances.
+         */
+        onChanged = new Delegate();
+        /**
+         * @constructor
+         * @param {...(Type | NodeListType<Type>)[]} [values] - Optional initial value(s) to populate the list with.
+         */
+        constructor(...values) {
+            this.add(...values);
+        }
+        /**
+         * @description Whether to watch the live `HTMLCollection`s and `NodeList`s in the list, so that
+         * {@link onChanged} also reports the nodes the DOM adds to them or takes out of them. Holds for the collection
+         * itself, so a collection that is still empty when this is turned on is watched as well.
+         */
+        set observeDomLists(value) {
+            if (value) {
+                for (const entry of this.slots) {
+                    const obj = entry.deref();
+                    if (this.isDomList(obj))
+                        this.attachObserver(obj);
+                }
+            }
+            else {
+                for (const [, observer] of this.domListObservers)
+                    observer.disconnect();
+                this.domListObservers.clear();
+            }
+        }
+        /**
+         * @description A `Set` snapshot of all entries in this list, without duplicates.
+         */
+        get list() {
+            return new Set(this);
+        }
+        set list(value) {
+            if (!value)
+                return;
+            this.clear();
+            this.addEntry(value);
+        }
+        /**
+         * @description An array snapshot of all entries in this list, without duplicates.
+         */
+        get array() {
+            return Array.from(this);
+        }
+        /**
+         * @description The number of resolved unique entries in this list. For the number of slots, see
+         * {@link slotCount}.
+         */
+        get size() {
+            let count = 0;
+            for (const _ of this)
+                count++;
+            return count;
+        }
+        /**
+         * @description The number of slots in this list. Individual entries, `HTMLCollection`s,
+         * `NodeListOf` instances, and nested {@link GradumNodeList}s each count as one slot, regardless
+         * of how many entries they contain. For the number of resolved entries, see {@link size}.
+         */
+        get slotCount() {
+            return this.slots.length;
+        }
+        /**
+         * @function isGradumNodeList
+         * @description Type guard — returns true if the given value is a {@link GradumNodeList}.
+         * @param {any} entry - The value to check.
+         * @returns {boolean} Whether the value is a {@link GradumNodeList}.
+         * @protected
+         */
+        isGradumNodeList(entry) {
+            return entry instanceof GradumNodeList;
+        }
+        /**
+         * @function isDomList
+         * @description Type guard — returns true if the given value is an `HTMLCollection` or
+         * `NodeListOf`.
+         * @param {any} entry - The value to check.
+         * @returns {boolean} Whether the value is a DOM list.
+         * @protected
+         */
+        isDomList(entry) {
+            return entry instanceof NodeList || entry instanceof HTMLCollection;
+        }
+        /**
+         * @function isSet
+         * @description Type guard — returns true if the given value is a `Set` or an array.
+         * @param {any} entry - The value to check.
+         * @returns {boolean} Whether the value is a Set or array.
+         * @protected
+         */
+        isSet(entry) {
+            return entry instanceof Set || Array.isArray(entry);
+        }
+        /**
+         * @function isEntry
+         * @description Type guard — returns true if the given value is an individual node entry (i.e. not a
+         * {@link GradumNodeList}, DOM list, Set, array, or `WeakRef`).
+         * @param {any} entry - The value to check.
+         * @returns {boolean} Whether the value is an individual entry.
+         * @protected
+         */
+        isEntry(entry) {
+            return typeof entry === "object" && entry !== null
+                && !this.isGradumNodeList(entry)
+                && !this.isDomList(entry)
+                && !this.isSet(entry)
+                && !(entry instanceof WeakRef);
+        }
+        /**
+         * @description Iterates over all resolved unique entries in slot order, skipping ignored and duplicate
+         * entries.
+         */
+        *[(_set_observeDomLists_decorators = [auto({ cancelIfUnchanged: true })], Symbol.iterator)]() {
+            const seen = new Set();
+            for (const slot of this.slots) {
+                for (const entry of this.resolveSlot(slot)) {
+                    if (!this.ignoredMap.get(entry) && !seen.has(entry)) {
+                        seen.add(entry);
+                        yield entry;
+                    }
+                }
+            }
+        }
+        /**
+         * @function resolveSlot
+         * @description Expand a single slot into the entries it currently stands for — every entry of a
+         * sub-list or DOM list, or the one node of an individual slot. Yields nothing once the slot's
+         * referent has been garbage-collected, which is how dead entries leave the list.
+         * @param {WeakRef<NodeListSlot<Type>>} slot - The slot to resolve.
+         * @returns {IterableIterator<Type>} The entries this slot resolves to, in order.
+         * @protected
+         */
+        *resolveSlot(slot) {
+            const obj = slot.deref();
+            if (!obj)
+                return;
+            if (this.isGradumNodeList(obj))
+                yield* obj;
+            else if (this.isDomList(obj))
+                yield* Array.from(obj);
+            else
+                yield obj;
+        }
+        /**
+         * @description Run a callback for each resolved unique entry, in slot order. Ignored and duplicate
+         * entries are skipped.
+         * @param {(value: Type, set: this) => void} callback - Called once per entry.
+         * @param {any} [thisArg] - Value to bind as `this` inside the callback.
+         * @returns {this} Itself, allowing for method chaining.
+         */
+        forEach(callback, thisArg) {
+            for (const entry of this) {
+                callback.call(thisArg, entry, entry, this);
+            }
+            return this;
+        }
+        /**
+         * @function add
+         * @description Adds one or more entries to the end of the list. Entries may be individual nodes,
+         * arrays, `Set`s, `HTMLCollection`s, `NodeListOf` instances, or nested
+         * {@link GradumNodeList}s.
+         * @param {...(NodeListType<Type> | Type)[]} entries - The entries to add.
+         * @returns {this} Itself, allowing for method chaining.
+         */
+        add(...entries) {
+            entries.forEach(entry => this.addEntry(entry));
+            return this;
+        }
+        /**
+         * @function addAt
+         * @description Adds one or more entries at the given resolved size index. The index refers to the position
+         * among resolved unique entries, not slots. Arrays and `Set`s are expanded inline.
+         * @param {number} index - The resolved entry index to insert at.
+         * @param {...(NodeListType<Type> | Type)[]} entries - The entries to add.
+         * @returns {this} Itself, allowing for method chaining.
+         */
+        addAt(index, ...entries) {
+            return this.addAtSlot(this.sizeIndexToSlotIndex(index), ...entries);
+        }
+        /**
+         * @function addAtSlot
+         * @description Adds one or more entries at the given slot index. Subsequent entries are inserted
+         * consecutively after the previous one. Arrays and `Set`s are expanded inline, each item
+         * occupying the next slot index.
+         * @param {number} index - The slot index to insert at.
+         * @param {...(NodeListType<Type> | Type)[]} entries - The entries to add.
+         * @returns {this} Itself, allowing for method chaining.
+         */
+        addAtSlot(index, ...entries) {
+            entries.forEach(entry => index = this.addEntry(entry, index));
+            return this;
+        }
+        /**
+         * @function remove
+         * @description Removes one or more entries from the list. Entries may be individual nodes, arrays,
+         * `Set`s, `HTMLCollection`s, `NodeListOf` instances, or nested
+         * {@link GradumNodeList}s.
+         * @param {...(NodeListType<Type> | Type)[]} entries - The entries to remove.
+         * @returns {this} Itself, allowing for method chaining.
+         */
+        remove(...entries) {
+            entries.forEach(entry => this.removeEntry(entry));
+            return this;
+        }
+        /**
+         * @function removeAtSlot
+         * @description Removes one or more slots starting at the given slot index. Each slot removed may
+         * correspond to an individual entry, a DOM list, or a nested {@link GradumNodeList}.
+         * @param {number} index - The slot index to start removing from.
+         * @param {number} [count=1] - The number of consecutive slots to remove.
+         * @returns {this} Itself, allowing for method chaining.
+         */
+        removeAtSlot(index, count = 1) {
+            const toRemove = this.slots.slice(index, index + count)
+                .map(s => s.deref()).filter(Boolean);
+            for (const slot of toRemove)
+                this.removeEntry(slot);
+            return this;
+        }
+        /**
+         * @function move
+         * @description Moves an existing entry to the given resolved size index. If the entry is a member of a
+         * nested {@link GradumNodeList}, it is moved within that sub-list. If it belongs to a DOM list, it is
+         * repositioned in the DOM accordingly.
+         * @param {Type} entry - The entry to move.
+         * @param {number} index - The resolved entry index to move the entry to.
+         * @returns {this} Itself, allowing for method chaining.
+         */
+        move(entry, index) {
+            const currentSlotIndex = this.slots.findIndex(s => s.deref() === entry);
+            if (currentSlotIndex > -1)
+                return this.moveToSlot(entry, this.sizeIndexToSlotIndex(index));
+            const container = this.findContainingSlot(entry);
+            if (!container)
+                return this;
+            if (this.isGradumNodeList(container)) {
+                container.move(entry, index);
+                return this;
+            }
+            if (this.isDomList(container)) {
+                if (!(entry instanceof Node))
+                    return this;
+                const parent = entry.parentNode;
+                if (!parent)
+                    return this;
+                const siblings = Array.from(container).filter(n => n !== entry);
+                const ref = siblings[Math.max(0, Math.min(index, siblings.length))] ?? null;
+                parent.insertBefore(entry, ref);
+                return this;
+            }
+        }
+        /**
+         * @function moveToSlot
+         * @description Moves an existing entry to the given slot index.
+         * @param {Type} entry - The entry to move.
+         * @param {number} index - The slot index to move the entry to.
+         * @returns {this} Itself, allowing for method chaining.
+         */
+        moveToSlot(entry, index) {
+            if (!entry || !this.has(entry))
+                return this;
+            const currentSlotIndex = this.slots.findIndex(s => s.deref() === entry);
+            if (currentSlotIndex === -1)
+                return this;
+            index = trim(index, this.slots.length, 0, this.slots.length);
+            if (currentSlotIndex === index)
+                return this;
+            this.slots.splice(currentSlotIndex, 1);
+            this.slots.splice(index > currentSlotIndex ? index - 1 : index, 0, new WeakRef(entry));
+            return this;
+        }
+        /**
+         * @function has
+         * @description Checks whether the given entry or entries are present in the list.
+         * - For {@link GradumNodeList}s and DOM lists, checks if they belong to this list.
+         * - For arrays and `Set`s, returns true only if every item is present.
+         * @param {Type | NodeListType<Type>} entry - The entry or entries to check.
+         * @returns {boolean} Whether the entry or entries are present in the list.
+         */
+        has(entry) {
+            if (!entry)
+                return false;
+            if (this.isGradumNodeList(entry) || this.isDomList(entry))
+                return this.slots.some(s => s.deref() === entry);
+            if (this.isSet(entry)) {
+                const arr = Array.from(entry);
+                return arr.length > 0 && arr.every(item => this.has(item));
+            }
+            if (this.ignoredMap.get(entry))
+                return false;
+            for (const resolved of this)
+                if (resolved === entry)
+                    return true;
+            return false;
+        }
+        /**
+         * @function clear
+         * @description Clears all entries from the list, firing {@link onChanged} for every resolved entry.
+         * @returns {this} Itself, allowing for method chaining.
+         */
+        clear() {
+            for (const entry of this)
+                this.onChanged.fire(entry, "removed");
+            for (const [_, observer] of this.domListObservers)
+                observer.disconnect();
+            this.domListObservers.clear();
+            for (const [subNodeList, handler] of this.subNodeListHandlers)
+                subNodeList.onChanged.remove(handler);
+            this.subNodeListHandlers.clear();
+            this.slots = [];
+            this.ignoredMap = new WeakMap();
+            return this;
+        }
+        /**
+         * @function addEntry
+         * @description Add one value of any accepted shape. Arrays and sets are expanded so each item takes
+         * its own slot; everything else occupies a single slot. Values already present are ignored, and
+         * sub-lists and DOM lists start being watched from here.
+         * @param {Type | NodeListType<Type>} entry - The entry to add.
+         * @param {number} [index] - The slot index to insert at. Defaults to the end of the slot array.
+         * @returns {number} The next available slot index after this insertion, for consecutive chaining.
+         * @protected
+         */
+        addEntry(entry, index) {
+            if (index === undefined)
+                index = this.slots.length;
+            if (!entry)
+                return index;
+            if (this.isSet(entry)) {
+                for (const item of entry)
+                    index = this.addEntry(item, index);
+                return index;
+            }
+            if (this.isEntry(entry) && !this.has(entry)) {
+                this.ignoredMap.delete(entry);
+                return this.insertOrRemoveSlot(entry, "added", index);
+            }
+            if (this.slots.some(s => s.deref() === entry))
+                return index;
+            index = this.insertOrRemoveSlot(entry, "added", index);
+            if (this.isGradumNodeList(entry)) {
+                const handler = (subEntry, state) => {
+                    if (state === "added" && this.ignoredMap.get(subEntry))
+                        return;
+                    this.onChanged.fire(subEntry, state);
+                };
+                this.subNodeListHandlers.set(entry, handler);
+                entry.onChanged.add(handler);
+            }
+            else if (this.isDomList(entry) && this.observeDomLists)
+                this.attachObserver(entry);
+            return index;
+        }
+        /**
+         * @function removeEntry
+         * @description Remove one value of any accepted shape. Arrays and sets are expanded and removed
+         * item by item. An individual entry stays suppressed even if a sub-list or DOM list it belongs to
+         * still resolves to it, and sub-lists and DOM lists stop being watched from here.
+         * @param {Type | NodeListType<Type>} entry - The entry to remove.
+         * @protected
+         */
+        removeEntry(entry) {
+            if (!entry)
+                return;
+            if (this.isSet(entry)) {
+                for (const item of entry)
+                    this.removeEntry(item);
+                return;
+            }
+            if (this.isEntry(entry)) {
+                if (this.has(entry)) {
+                    this.ignoredMap.set(entry, true);
+                    this.insertOrRemoveSlot(entry, "removed");
+                }
+                return;
+            }
+            if (this.isGradumNodeList(entry)) {
+                const handler = this.subNodeListHandlers.get(entry);
+                if (handler) {
+                    entry.onChanged.remove(handler);
+                    this.subNodeListHandlers.delete(entry);
+                }
+            }
+            else if (this.isDomList(entry)) {
+                const observer = this.domListObservers.get(entry);
+                if (observer) {
+                    observer.disconnect();
+                    this.domListObservers.delete(entry);
+                }
+            }
+            this.insertOrRemoveSlot(entry, "removed");
+        }
+        /**
+         * @function insertOrRemoveSlot
+         * @description Insert or drop a single slot and announce it, firing {@link onChanged} once per
+         * entry the slot resolves to. An out-of-range insertion index is clamped to the ends.
+         * @param {NodeListSlot<Type>} slot - The slot value to insert or remove.
+         * @param {"added" | "removed"} state - Whether to insert or remove the slot.
+         * @param {number} [index] - Slot index for insertion. Ignored on removal.
+         * @returns {number} The next available slot index after the operation, for consecutive chaining.
+         * @protected
+         */
+        insertOrRemoveSlot(slot, state, index) {
+            if (state === "added") {
+                index = trim(index, this.slots.length, 0, this.slots.length);
+                this.slots.splice(index, 0, new WeakRef(slot));
+            }
+            else {
+                index = this.slots.findIndex(s => s.deref() === slot);
+                if (index !== -1)
+                    this.slots.splice(index, 1);
+            }
+            if (this.isEntry(slot))
+                this.onChanged.fire(slot, state);
+            else
+                for (const entry of this.isDomList(slot) ? Array.from(slot) : slot) {
+                    if (!this.ignoredMap.get(entry))
+                        this.onChanged.fire(entry, state);
+                }
+            return index + 1;
+        }
+        /**
+         * @function attachObserver
+         * @description Watch a DOM list, firing {@link onChanged} for each node it gains or loses. After every batch of
+         * DOM changes, the list's members are compared with what they were, so it works for any live collection —
+         * `children`, `childNodes`, `getElementsByClassName`... — including one that is still empty. Watches the
+         * document, and the shadow roots its nodes are in. Does nothing if the list is already watched.
+         * @param {HTMLCollection | NodeListOf<Type & Node>} domList - The DOM list to watch.
+         * @protected
+         */
+        attachObserver(domList) {
+            if (this.domListObservers.has(domList))
+                return;
+            let members = new Set(Array.from(domList));
+            const watched = new Set();
+            const watch = (nodes) => {
+                for (const node of nodes) {
+                    const root = node instanceof Node ? node.getRootNode() : undefined;
+                    if (!(root instanceof ShadowRoot) || watched.has(root))
+                        continue;
+                    watched.add(root);
+                    observer.observe(root, { childList: true, subtree: true });
+                }
+            };
+            const observer = new MutationObserver(() => {
+                const current = new Set(Array.from(domList));
+                for (const node of members) {
+                    if (!current.has(node) && !this.ignoredMap.get(node))
+                        this.onChanged.fire(node, "removed");
+                }
+                for (const node of current) {
+                    if (!members.has(node) && !this.ignoredMap.get(node))
+                        this.onChanged.fire(node, "added");
+                }
+                members = current;
+                watch(current);
+            });
+            observer.observe(document, { childList: true, subtree: true });
+            watched.add(document);
+            watch(members);
+            this.domListObservers.set(domList, observer);
+        }
+        /**
+         * @function sizeIndexToSlotIndex
+         * @description Translate a position among resolved entries into the slot index that holds it. The
+         * two differ whenever a slot resolves to more than one entry, as DOM lists and sub-lists do.
+         * @param {number} sizeIndex - The resolved entry index, clamped to the current size.
+         * @returns {number} The matching slot index.
+         * @protected
+         */
+        sizeIndexToSlotIndex(sizeIndex) {
+            const size = this.size;
+            sizeIndex = trim(sizeIndex, size, 0, size);
+            let count = 0;
+            for (let i = 0; i < this.slots.length; i++) {
+                if (count === sizeIndex)
+                    return i;
+                for (const _ of this.resolveSlot(this.slots[i])) {
+                    count++;
+                    if (count === sizeIndex)
+                        return i + 1;
+                }
+            }
+            return this.slots.length;
+        }
+        /**
+         * @function findContainingSlot
+         * @description Finds the slot that directly contains or resolves to the given entry.
+         * Returns the slot itself if the entry is a direct slot, the nested {@link GradumNodeList}
+         * that contains it, or the DOM list that contains it.
+         * @param {Type} entry - The entry to locate.
+         * @returns {NodeListSlot<Type> | undefined} The containing slot, or undefined if not found.
+         * @protected
+         */
+        findContainingSlot(entry) {
+            for (const slot of this.slots) {
+                const obj = slot.deref();
+                if (!obj)
+                    continue;
+                if (obj === entry)
+                    return obj;
+                if (this.isGradumNodeList(obj) && obj.has(entry))
+                    return obj;
+                else if (this.isDomList(obj) && Array.from(obj).includes(entry))
+                    return obj;
+            }
+        }
+    };
+})();
+
+/**
+ * @internal
+ * @class VirtualTree
+ * @description The parent and child links of virtual objects: objects that are children of something without being
+ * DOM nodes, such as shapes painted on a canvas. A parent holds its virtual children strongly, as the DOM holds its
+ * nodes, and a child holds its parent weakly, so naming a parent never keeps it alive.
+ *
+ * Read and changed through the hierarchy functions on {@link GradumSelector}: `virtualChildren`, `virtualParent`,
+ * `addChild`, `remChild` and the rest.
+ */
+class VirtualTree {
+    childrenMap = new WeakMap();
+    listMap = new WeakMap();
+    parentMap = new WeakMap();
+    /** @description A parent's virtual children, bottom first. Empty when it has none. */
+    childrenOf(parent) {
+        return (parent && this.childrenMap.get(parent)) ?? [];
+    }
+    /** @description A live list of a parent's virtual children, bottom first, created on first use. */
+    listOf(parent) {
+        let list = this.listMap.get(parent);
+        if (!list) {
+            list = new GradumNodeList(...this.childrenOf(parent));
+            this.listMap.set(parent, list);
+        }
+        return list;
+    }
+    /** @description The parent a virtual object was added to, if it is still there. */
+    parentOf(child) {
+        return (child && this.parentMap.get(child)?.deref()) ?? undefined;
+    }
+    /**
+     * @description Make an object a virtual child of a parent, taking it from its previous parent first.
+     * @param {object} parent - The parent.
+     * @param {object} child - The object. Never a DOM node.
+     * @param {number} [index] - Its place among the parent's virtual children. On top by default.
+     */
+    insert(parent, child, index) {
+        this.detach(child);
+        let children = this.childrenMap.get(parent);
+        if (!children)
+            this.childrenMap.set(parent, children = []);
+        if (index === undefined || index < 0 || index > children.length)
+            index = children.length;
+        children.splice(index, 0, child);
+        this.listMap.get(parent)?.addAt(index, child);
+        this.parentMap.set(child, new WeakRef(parent));
+    }
+    /**
+     * @description Take a virtual object from its parent.
+     * @returns {boolean} Whether it had one.
+     */
+    detach(child) {
+        const parent = this.parentOf(child);
+        this.parentMap.delete(child);
+        const children = parent && this.childrenMap.get(parent);
+        const index = children?.indexOf(child) ?? -1;
+        if (index < 0)
+            return false;
+        children.splice(index, 1);
+        this.listMap.get(parent)?.remove(child);
+        return true;
+    }
+}
+/** @internal */
+const virtualTree = new VirtualTree();
+/**
+ * @internal
+ * @function isVirtual
+ * @description Whether a child is a virtual object rather than a DOM node.
+ */
+function isVirtual(child) {
+    return !!child && typeof child === "object" && !(child instanceof Node);
+}
+/**
+ * @internal
+ * @function parentOf
+ * @description One step up the tree, for a DOM node and a virtual object alike: the DOM parent when there is one,
+ * otherwise the virtual parent, otherwise the object's own `parent` field.
+ * @param {object} node - The node or object to climb from.
+ * @returns {object} The parent, or `undefined` at the top of the chain.
+ */
+function parentOf(node) {
+    if (!node || typeof node !== "object")
+        return undefined;
+    //Window is not a Node, and its `parent` is the parent *window*: itself, at top level. Following that would
+    //never end, and nothing sits above it in a dispatch anyway.
+    if (typeof Window !== "undefined" && node instanceof Window)
+        return undefined;
+    if (node instanceof Node)
+        return node.parentElement ?? node.parentNode ?? virtualTree.parentOf(node) ?? undefined;
+    return virtualTree.parentOf(node) ?? node.parent ?? undefined;
+}
+
 const utils$c = new HierarchyFunctionsUtils();
 /**
  * @internal
+ * @function unwrap
+ * @description The object a value stands for: a selector's element, or the value itself.
+ */
+const unwrap = (value) => value instanceof GradumSelector ? value.element : value;
+/**
+ * @internal
+ * @function toArray
+ * @description A snapshot of a reference list, whatever kind it is.
+ */
+const toArray = (list) => Array.isArray(list) ? list : list ? Array.from(list) : [];
+/**
+ * @internal
+ * @function insertChild
+ * @description Put one child under a parent, before a sibling. DOM children always stay above virtual ones, so a
+ * sibling of the other kind places the child as close to it as that allows: a virtual child goes to the top of the
+ * virtual children, and a DOM child to the bottom of the DOM children. A sibling that is not a child of the parent
+ * places the child on top of its kind.
+ */
+const insertChild = (parent, child, sibling) => {
+    const parentObject = parent.element;
+    if (isVirtual(child)) {
+        //Out first, so the sibling's index is the one it has once the child is gone.
+        if (child === sibling)
+            return;
+        virtualTree.detach(child);
+        const siblings = virtualTree.childrenOf(parentObject);
+        const index = isVirtual(sibling) ? siblings.indexOf(sibling) : -1;
+        virtualTree.insert(parentObject, child, index < 0 ? undefined : index);
+        recordOwnedNode(child);
+        return;
+    }
+    const handler = parent.childHandler;
+    if (!(handler instanceof Node)) {
+        console.warn("A DOM node can only be added to a DOM node, not to", parentObject);
+        return;
+    }
+    let reference = null;
+    if (sibling instanceof Node && sibling.parentNode === handler)
+        reference = sibling;
+    else if (isVirtual(sibling) && virtualTree.parentOf(sibling) === parentObject) {
+        reference = Array.from(handler.childNodes).find(node => node.nodeType === 1 && node !== child) ?? null;
+    }
+    if (reference === child)
+        return;
+    handler.insertBefore(child, reference);
+    recordOwnedNode(child);
+};
+/**
+ * @internal
  * @function setupHierarchyFunctions
- * @description Install the DOM hierarchy functions (`addChild`, `closest`, `childHandler`, ...) onto the
+ * @description Install the hierarchy functions (`addChild`, `closest`, `childHandler`, ...) onto the
  * {@link GradumSelector} prototype. Called once by {@link gradumify}; the matching `exclude` option skips it.
  */
 function setupHierarchyFunctions() {
+    setOwnedNodeRemover(node => virtualTree.detach(node));
+    const define = (name, get, set) => Object.defineProperty(GradumSelector.prototype, name, { get, set, configurable: false, enumerable: true });
     //Readonly fields
     /**
      * @description The child handler object associated with the node. It is the node itself (if it is handling
@@ -2086,265 +2999,207 @@ function setupHierarchyFunctions() {
         configurable: false,
         enumerable: true
     });
-    /**
-     * @description Static array of all the child nodes of the node.
-     */
-    Object.defineProperty(GradumSelector.prototype, "childNodesArray", {
-        get: function () {
-            if (!this.element)
-                return [];
-            return Array.from(this.childHandler?.childNodes) || [];
-        },
-        configurable: false,
-        enumerable: true
+    //Parents
+    /** @description The parent, of whatever kind: the DOM parent of a node, the virtual parent of an object. */
+    define("parent", function () {
+        return parentOf(this.element);
     });
-    /**
-     * @description Static array of all the child elements of the node.
-     */
-    Object.defineProperty(GradumSelector.prototype, "childrenArray", {
-        get: function () {
-            return this.childNodesArray.filter((node) => node.nodeType === 1);
-        },
-        configurable: false,
-        enumerable: true
+    /** @description The parent a virtual object was added to. Assigning one adds the object to it. */
+    define("virtualParent", function () {
+        return virtualTree.parentOf(this.element);
+    }, function (value) {
+        if (!isVirtual(this.element))
+            return console.warn("Only a virtual object has a virtual parent:", this.element);
+        value = unwrap(value);
+        if (value)
+            $(value, true).addChild(this.element);
+        else
+            virtualTree.detach(this.element);
     });
-    /**
-     * @description Static array of all the sibling nodes (including the node itself) of the node.
-     */
-    Object.defineProperty(GradumSelector.prototype, "siblingNodes", {
-        get: function () {
-            const parent = this.element?.parentNode;
-            if (!parent)
-                return [];
-            return $(parent).childNodesArray || [];
-        },
-        configurable: false,
-        enumerable: true
+    //Children
+    /** @description A live list of every child, elements and virtual objects alike, virtual ones first. */
+    define("children", function () {
+        const data = utils$c.data(this.element);
+        const handler = this.childHandler;
+        if (data.children && data.childrenHandler === handler)
+            return data.children;
+        const virtual = virtualTree.listOf(this.element);
+        const elements = handler instanceof Element || handler instanceof ShadowRoot ? handler.children : undefined;
+        //Held here as well: a list holds what it is made of only weakly.
+        data.childrenSources = [virtual, elements];
+        data.childrenHandler = handler;
+        return data.children = elements ? new GradumNodeList(virtual, elements) : new GradumNodeList(virtual);
     });
-    /**
-     * @description Static array of all the sibling elements (including the element itself, if it is one) of the node.
-     */
-    Object.defineProperty(GradumSelector.prototype, "siblings", {
-        get: function () {
-            const parent = this.element?.parentElement;
-            if (!parent)
-                return [];
-            return $(parent).childrenArray || [];
-        },
-        configurable: false,
-        enumerable: true
+    /** @description A live list of the child elements. */
+    define("childElements", function () {
+        const data = utils$c.data(this.element);
+        const handler = this.childHandler;
+        if (data.childElements && data.childElementsHandler === handler)
+            return data.childElements;
+        const elements = handler instanceof Element || handler instanceof ShadowRoot ? handler.children : undefined;
+        data.childElementsSource = elements;
+        data.childElementsHandler = handler;
+        return data.childElements = elements ? new GradumNodeList(elements) : new GradumNodeList();
+    });
+    /** @description A live list of the virtual children, bottom first. */
+    define("virtualChildren", function () {
+        return virtualTree.listOf(this.element);
+    });
+    /** @description Every child, elements and virtual objects alike: virtual ones first, then elements. */
+    define("childrenArray", function () {
+        return [...this.virtualChildrenArray, ...this.childElementsArray];
+    });
+    /** @description The child elements. */
+    define("childElementsArray", function () {
+        return this.childNodesArray.filter((node) => node.nodeType === 1);
+    });
+    /** @description The child nodes, text included. */
+    define("childNodesArray", function () {
+        const nodes = this.element ? this.childHandler?.childNodes : undefined;
+        return nodes ? Array.from(nodes) : [];
+    });
+    /** @description The virtual children, bottom first. */
+    define("virtualChildrenArray", function () {
+        return [...virtualTree.childrenOf(this.element)];
+    });
+    //Siblings
+    /** @description Every child of the parent, this one included, elements and virtual objects alike. */
+    define("siblings", function () {
+        const parent = parentOf(this.element);
+        return parent ? $(parent, true).childrenArray : [];
+    });
+    /** @description The elements under the parent element, this one included if it is one. */
+    define("siblingElements", function () {
+        const parent = this.element?.parentElement;
+        return parent ? $(parent).childElementsArray : [];
+    });
+    /** @description The nodes under the parent node, this one included. */
+    define("siblingNodes", function () {
+        const parent = this.element?.parentNode;
+        return parent ? $(parent).childNodesArray : [];
+    });
+    /** @description The virtual children of the virtual parent, this one included. */
+    define("virtualSiblings", function () {
+        const parent = virtualTree.parentOf(this.element);
+        return parent ? [...virtualTree.childrenOf(parent)] : [];
     });
     //Self manipulation
-    GradumSelector.prototype.bringToFront = function _bringToFront() {
-        const parent = this.element?.parentNode;
-        if (!parent)
+    GradumSelector.prototype.bringToFront = function _bringToFront(referenceList = this.siblings) {
+        const parent = parentOf(this.element);
+        const list = toArray(referenceList);
+        const last = list[list.length - 1];
+        if (!parent || !last || last === this.element)
             return this;
-        $(parent).addChild(this.element);
+        const all = $(parent, true).childrenArray;
+        const index = all.indexOf(last);
+        if (index >= 0)
+            insertChild($(parent, true), this.element, all[index + 1]);
         return this;
     };
-    GradumSelector.prototype.sendToBack = function _sendToBack() {
-        const parent = this.element?.parentNode;
-        if (!parent)
+    GradumSelector.prototype.sendToBack = function _sendToBack(referenceList = this.siblings) {
+        const parent = parentOf(this.element);
+        const first = toArray(referenceList)[0];
+        if (!parent || !first || first === this.element)
             return this;
-        $(parent).addChild(this.element, 0);
+        if ($(parent, true).childrenArray.includes(first))
+            insertChild($(parent, true), this.element, first);
         return this;
     };
     /**
-     * @description Removes the node from the document.
+     * @description Takes the node out of its parent, or the virtual object out of its virtual parent.
      * @returns {this} Itself, allowing for method chaining.
      */
     GradumSelector.prototype.remove = function _remove() {
-        this.element?.parentNode?.removeChild(this.element);
+        const element = this.element;
+        if (element instanceof Node)
+            element.parentNode?.removeChild(element);
+        else if (element)
+            virtualTree.detach(element);
         return this;
     };
     //Child manipulation
-    /**
-     * @description Add one or more children to the referenced parent node.
-     * @param {Node | Node[]} [children] - Array of (or single) child nodes.
-     * @param {number} [index] - The position at which to add the child relative to the parent's child list.
-     * Leave undefined to add the child at the end.
-     * @param {Node[] | NodeListOf<Node>} [referenceList=this.childrenArray] - The child list to
-     * use as computation reference for index placement. Defaults to the node's `childrenArray`.
-     * @returns {this} Itself, allowing for method chaining.
-     */
     GradumSelector.prototype.addChild = function _addChild(children, index, referenceList = this.childrenArray) {
         if (!this.element || !children)
             return this;
-        if (index !== undefined && (index < 0 || index > referenceList.length))
+        const list = toArray(referenceList);
+        if (index !== undefined && (index < 0 || index > list.length))
             index = undefined;
-        if (index != undefined)
-            this.addChildBefore(children, referenceList[index]);
-        else
-            try {
-                // Try to append every provided child (according to its type)
-                if (!Array.isArray(children))
-                    children = [children];
-                children.forEach((child) => {
-                    if (!child)
-                        return;
-                    if (child instanceof GradumSelector)
-                        child = child.element;
-                    this.childHandler.appendChild(child);
-                    recordOwnedNode(child);
-                    //TODO
-                    // if (child["__outName"] && !this[child["__outName"]]) this[child["__outName"]] = child;
-                });
+        return this.addChildBefore(children, index === undefined ? undefined : list[index]);
+    };
+    GradumSelector.prototype.addChildBefore = function _addChildBefore(children, sibling) {
+        if (!this.element || !children)
+            return this;
+        sibling = unwrap(sibling);
+        try {
+            for (const child of Array.isArray(children) ? children : [children]) {
+                if (child)
+                    insertChild(this, unwrap(child), sibling);
             }
-            catch (e) {
-                console.error(e);
-            }
+        }
+        catch (e) {
+            console.error(e);
+        }
         return this;
     };
     /**
-     * @description Remove one or more children from the referenced parent node.
-     * @param {Node | Node[]} [children] - Array of (or single) child nodes.
+     * @description Remove one or more children. Anything that is not a child is left alone.
+     * @param {object | object[]} [children] - The child or children to remove.
      * @returns {this} Itself, allowing for method chaining.
      */
     GradumSelector.prototype.remChild = function _remChild(children) {
         if (!this.element || !children)
             return this;
-        // Try to remove every provided child (according to its type)
-        try {
-            if (!Array.isArray(children))
-                children = [children];
-            children.forEach(child => {
-                if (!child)
-                    return;
-                if (child instanceof GradumSelector)
-                    child = child.element;
-                this.childHandler.removeChild(child);
-            });
-        }
-        catch (e) {
-            console.error(e);
-        }
-        return this;
-    };
-    /**
-     * @description Add one or more children to the referenced parent node before the provided sibling. If the
-     * sibling is not found in the parent's children, the nodes will be added to the end of the parent's child list.
-     * @param {Node | Node[]} [children] - Array of (or single) child nodes to insert before sibling.
-     * @param {Node} [sibling] - The sibling node to insert the children before.
-     * @returns {this} Itself, allowing for method chaining.
-     */
-    GradumSelector.prototype.addChildBefore = function _addChildBefore(children, sibling) {
-        if (!this.element || !children)
-            return this;
-        if (!sibling)
-            return this.addChild(children);
-        // Try to append every provided child (according to its type)
-        try {
-            if (!Array.isArray(children))
-                children = [children];
-            children.forEach((child) => {
-                if (!child)
-                    return;
-                if (child instanceof GradumSelector)
-                    child = child.element;
-                this.childHandler.insertBefore(child, sibling);
-                recordOwnedNode(child);
-            });
-        }
-        catch (e) {
-            console.error(e);
-        }
-        return this;
-    };
-    /**
-     * @description Remove one or more child nodes from the referenced parent node.
-     * @param {number} [index] - The index of the child(ren) to remove.
-     * @param {number} [count=1] - The number of children to remove.
-     * @param {Node[] | NodeListOf<Node>} [referenceList=this.childrenArray] - The child list to
-     * use as computation reference for index placement and count. Defaults to the node's `childrenArray`.
-     * @returns {this} Itself, allowing for method chaining.
-     */
-    GradumSelector.prototype.removeChildAt = function _removeChildAt(index, count = 1, referenceList = this.childrenArray) {
-        if (!this.element || index === undefined || index < 0)
-            return this;
-        if (index >= referenceList.length)
-            return this;
-        // Try to remove every provided child (according to its type)
-        try {
-            for (let i = index + count - 1; i >= index; i--) {
-                if (i >= referenceList.length)
-                    continue;
-                this.removeChild(referenceList[i]);
+        for (let child of Array.isArray(children) ? children : [children]) {
+            child = unwrap(child);
+            if (!child)
+                continue;
+            if (child instanceof Node) {
+                if (child.parentNode === this.childHandler)
+                    this.childHandler.removeChild(child);
             }
-        }
-        catch (e) {
-            console.error(e);
+            else if (virtualTree.parentOf(child) === this.element)
+                virtualTree.detach(child);
         }
         return this;
     };
-    /**
-     * @description Remove all children of the node.
-     * @param {Node[] | NodeListOf<Node>} [referenceList=this.childrenArray] - The child list to
-     * representing all the nodes to remove. Defaults to the node's `childrenArray`.
-     * @returns {this} Itself, allowing for method chaining.
-     */
+    GradumSelector.prototype.removeChildAt = function _removeChildAt(index, count = 1, referenceList = this.childrenArray) {
+        const list = toArray(referenceList);
+        if (!this.element || index === undefined || index < 0 || index >= list.length)
+            return this;
+        return this.remChild(list.slice(index, index + count));
+    };
     GradumSelector.prototype.removeAllChildren = function _removeAllChildren(referenceList = this.childrenArray) {
         if (!this.element)
             return this;
-        try {
-            for (let i = 0; i < referenceList.length; i++)
-                this.removeChild(referenceList[i]);
-        }
-        catch (e) {
-            console.error(e);
-        }
-        return this;
+        return this.remChild(toArray(referenceList));
     };
     //Child identification
-    /**
-     * @description Returns the child of the parent node at the given index. Any number inputted (including negatives)
-     * will be reduced modulo length of the list size.
-     * @param {number} [index] - The index of the child to retrieve.
-     * @param {Node[] | NodeListOf<Node>} [referenceList=this.childrenArray] - The child list to
-     * use as computation reference for index placement. Defaults to the node's `childrenArray`.
-     * @returns {Node | Element | null} The child at the given index, or `null` if the index is invalid.
-     */
     GradumSelector.prototype.childAt = function _childAt(index, referenceList = this.childrenArray) {
-        if (!this.element || index === undefined)
+        const list = toArray(referenceList);
+        if (!this.element || index === undefined || list.length === 0)
             return null;
-        if (index >= referenceList.length)
-            index = referenceList.length - 1;
+        if (index >= list.length)
+            index = list.length - 1;
         while (index < 0)
-            index += referenceList.length;
-        return referenceList[index];
+            index += list.length;
+        return list[index];
     };
-    /**
-     * @description Returns the index of the given child.
-     * @param {Node} [child] - The child element to find.
-     * @param {Node[] | Element[] | NodeListOf<Node>} [referenceList=this.childrenArray] - The child list to
-     * use as computation reference for index placement. Defaults to the node's `childrenArray`.
-     * @returns {number} The index of the child node in the provided list, or -1 if the child is not found.
-     */
     GradumSelector.prototype.indexOfChild = function _indexOfChild(child, referenceList = this.childrenArray) {
         if (!this.element || !child)
             return -1;
-        if (!(referenceList instanceof Array))
-            referenceList = Array.from(referenceList);
-        return referenceList.indexOf(child);
+        return toArray(referenceList).indexOf(unwrap(child));
     };
-    /**
-     * @description Identify whether one or more children belong to this parent node.
-     * @param {Node | Node[]} [children] - Array of (or single) child nodes.
-     * @returns {boolean} A boolean indicating whether the provided nodes belong to the parent or not.
-     */
     GradumSelector.prototype.hasChild = function _hasChild(children) {
         if (!this.element || !children)
             return false;
-        const nodesArray = Array.from(this.element?.childNodes);
-        if (children instanceof Node)
-            return nodesArray.includes(children);
-        for (const child of children) {
-            if (!nodesArray.includes(child))
-                return false;
-        }
-        return true;
+        const nodes = this.element instanceof Node ? Array.from(this.element.childNodes) : [];
+        return (Array.isArray(children) ? children : [children]).every(child => {
+            child = unwrap(child);
+            return isVirtual(child) ? virtualTree.parentOf(child) === this.element : nodes.includes(child);
+        });
     };
     /**
-     * @description The nearest object, from this one up through its parents and hit parents, that holds a piece of
+     * @description The nearest object, from this one up through its parents, DOM and virtual, that holds a piece of
      * the given class, with that piece. Shared by {@link GradumSelector.closest} and {@link GradumSelector.closestPiece}.
      * @param {object} start - Where to start.
      * @param {new (...args: any[]) => object} type - The piece class to match.
@@ -2353,7 +3208,7 @@ function setupHierarchyFunctions() {
     const findClosestPiece = (start, type) => {
         if (typeof type !== "function" || type === Element || type.prototype instanceof Element)
             return undefined;
-        for (let node = start; node; node = $(node, true).getParent()) {
+        for (let node = start; node; node = parentOf(node)) {
             const piece = $(node, true).findPiece(type);
             if (piece)
                 return [node, piece];
@@ -2361,118 +3216,75 @@ function setupHierarchyFunctions() {
         return undefined;
     };
     /**
-     * @description Finds the closest ancestor of the current element (or the current element itself) that matches the
-     * provided type. Accepts an element constructor (matched via `instanceof`), a string, or the class of an MVC piece.
-     * A string is first resolved to a constructor via `customElements` (so `"my-component"` matches any element that
-     * is an `instanceof MyComponent`); if no custom element is registered for that name it falls back to a native
-     * CSS-selector walk via `Element.closest()`. A piece class matches the nearest element holding a piece of that
-     * class, climbing through hit parents as well, so it can start from a painted object.
-     * @param {string | (new (...args: any[]) => object)} type - Custom-element tag name, CSS selector, element
-     * constructor, or piece class to match.
-     * @returns {Element | null} The matching ancestor element, or null if no match is found.
+     * @description Finds the closest ancestor of the current object (or the object itself) that matches the provided
+     * type, climbing through DOM and virtual parents alike. Accepts a class (matched via `instanceof`), a string, or
+     * the class of an MVC piece. A string is first resolved to a constructor via `customElements` (so
+     * `"my-component"` matches any element that is an `instanceof MyComponent`); if no custom element is registered
+     * for that name it is matched as a CSS selector. A piece class matches the nearest object holding a piece of
+     * that class.
+     * @param {string | (new (...args: any[]) => object)} type - Custom-element tag name, CSS selector, class, or
+     * piece class to match.
+     * @returns {object | null} The matching ancestor, or null if no match is found.
      */
     GradumSelector.prototype.closest = function _closest(type) {
         if (!this.element || !type)
             return null;
-        //Any other class may be a piece's. If no piece of it is found, it is matched as an element class below.
+        //Any other class may be a piece's. If no piece of it is found, it is matched as a class below.
         const holder = typeof type === "function" ? findClosestPiece(this.element, type)?.[0] : undefined;
         if (holder)
             return holder;
-        if (!(this.element instanceof Element))
-            return null;
-        if (typeof type === "string") {
-            const ctor = customElements.get(type);
-            if (ctor) {
-                let el = this.element;
-                while (el && !(el instanceof ctor))
-                    el = el.parentElement;
-                return el || null;
-            }
-            return this.element.closest(type);
-        }
-        let el = this.element;
-        while (el && !(el instanceof type))
-            el = el.parentElement;
-        return el || null;
+        const ctor = typeof type === "string" ? customElements.get(type) : type;
+        const matches = (node) => ctor ? node instanceof ctor
+            : node instanceof Element && node.matches(type);
+        for (let node = this.element; node; node = parentOf(node))
+            if (matches(node))
+                return node;
+        return null;
     };
-    /**
-     * @description Finds the nearest piece of the given class attached to the current element or one of its
-     * ancestors, climbing through hit parents as well. Same search as {@link GradumSelector.closest}, returning the
-     * piece instead of the element holding it.
-     * @param {new (...args: any[]) => object} type - The piece class to match.
-     * @returns {object | null} The matching piece, or null if no match is found.
-     */
     GradumSelector.prototype.closestPiece = function _closestPiece(type) {
         if (!this.element || !type)
             return null;
         return findClosestPiece(this.element, type)?.[1] ?? null;
     };
     //Parent identification
-    /**
-     * @description Finds whether this node is within the given parent(s).
-     * @param {Node | Node[]} [parents] - The parent(s) to check.
-     * @returns {boolean} True if the node is within the given parents, false otherwise.
-     */
     GradumSelector.prototype.findInParents = function _findInParents(parents) {
         if (!parents || !this.element)
             return false;
-        if (parents instanceof Node)
-            parents = [parents];
-        let element = this.element;
+        const wanted = (Array.isArray(parents) ? parents : [parents]).map(unwrap);
         let count = 0;
-        while (element && count < parents.length) {
-            if (parents.includes(element))
+        for (let node = this.element; node && count < wanted.length; node = parentOf(node)) {
+            if (wanted.includes(node))
                 count++;
-            element = element.parentNode;
         }
-        return count === parents.length;
+        return count === wanted.length;
     };
-    /**
-     * @description Finds whether one or more children belong to this node.
-     * @param {Node | Node[]} [children] - The child or children to check.
-     * @returns {boolean} True if the children belong to the node, false otherwise.
-     */
     GradumSelector.prototype.findInSubTree = function _findInSubTree(children) {
         if (!children || !this.element)
             return false;
-        if (children instanceof Node)
-            children = [children];
+        const wanted = (Array.isArray(children) ? children : [children]).map(unwrap);
         let count = 0;
         const recur = (node) => {
-            if (children.includes(node))
+            if (wanted.includes(node))
                 count++;
-            if (count >= children.length)
+            if (count >= wanted.length)
                 return;
-            node.childNodes.forEach(child => recur(child));
+            virtualTree.childrenOf(node).forEach(recur);
+            if (node instanceof Node)
+                node.childNodes.forEach(recur);
         };
         recur(this.element);
-        return count >= children.length;
+        return count >= wanted.length;
     };
-    /**
-     * @description Finds whether one or more children belong to this node.
-     * @param {Node[]} [referenceList=this.siblings] - The siblings list to use as computation
-     * reference for index placement. Defaults to the node's `siblings`.
-     * @returns {boolean} True if the children belong to the node, false otherwise.
-     */
     GradumSelector.prototype.indexInParent = function _indexInParent(referenceList = this.siblings) {
         if (!referenceList || !this.element)
             return -1;
-        return referenceList.indexOf(this.element);
+        return toArray(referenceList).indexOf(this.element);
     };
     //Parent manipulation
-    /**
-     * @description Add one or more children to the referenced parent node.
-     * @param {Node} [parent] - Array of (or single) child nodes.
-     * @param {number} [index] - The position at which to add the child relative to the parent's child list.
-     * Leave undefined to add the child at the end.
-     * @param {Node[] | NodeListOf<Node>} [referenceList=this.childrenArray] - The child list to
-     * use as computation reference for index placement. Defaults to the node's `childrenArray`.
-     * @returns {this} Itself, allowing for method chaining.
-     */
     GradumSelector.prototype.addToParent = function _addToParent(parent, index, referenceList) {
         if (!this.element || !parent)
             return this;
-        $(parent).addChild(this.element, index, referenceList);
+        $(unwrap(parent), true).addChild(this.element, index, referenceList);
         return this;
     };
 }
@@ -3509,62 +4321,6 @@ class ElementFunctionsUtils {
     }
 }
 
-/******************************************************************************
-Copyright (c) Microsoft Corporation.
-
-Permission to use, copy, modify, and/or distribute this software for any
-purpose with or without fee is hereby granted.
-
-THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
-REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY
-AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
-INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
-LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR
-OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
-PERFORMANCE OF THIS SOFTWARE.
-***************************************************************************** */
-/* global Reflect, Promise, SuppressedError, Symbol, Iterator */
-
-
-function __esDecorate(ctor, descriptorIn, decorators, contextIn, initializers, extraInitializers) {
-    function accept(f) { if (f !== void 0 && typeof f !== "function") throw new TypeError("Function expected"); return f; }
-    var kind = contextIn.kind, key = kind === "getter" ? "get" : kind === "setter" ? "set" : "value";
-    var target = !descriptorIn && ctor ? contextIn["static"] ? ctor : ctor.prototype : null;
-    var descriptor = descriptorIn || (target ? Object.getOwnPropertyDescriptor(target, contextIn.name) : {});
-    var _, done = false;
-    for (var i = decorators.length - 1; i >= 0; i--) {
-        var context = {};
-        for (var p in contextIn) context[p] = p === "access" ? {} : contextIn[p];
-        for (var p in contextIn.access) context.access[p] = contextIn.access[p];
-        context.addInitializer = function (f) { if (done) throw new TypeError("Cannot add initializers after decoration has completed"); extraInitializers.push(accept(f || null)); };
-        var result = (0, decorators[i])(kind === "accessor" ? { get: descriptor.get, set: descriptor.set } : descriptor[key], context);
-        if (kind === "accessor") {
-            if (result === void 0) continue;
-            if (result === null || typeof result !== "object") throw new TypeError("Object expected");
-            if (_ = accept(result.get)) descriptor.get = _;
-            if (_ = accept(result.set)) descriptor.set = _;
-            if (_ = accept(result.init)) initializers.unshift(_);
-        }
-        else if (_ = accept(result)) {
-            if (kind === "field") initializers.unshift(_);
-            else descriptor[key] = _;
-        }
-    }
-    if (target) Object.defineProperty(target, contextIn.name, descriptor);
-    done = true;
-}
-function __runInitializers(thisArg, initializers, value) {
-    var useValue = arguments.length > 2;
-    for (var i = 0; i < initializers.length; i++) {
-        value = useValue ? initializers[i].call(thisArg, value) : initializers[i].call(thisArg);
-    }
-    return useValue ? value : void 0;
-}
-typeof SuppressedError === "function" ? SuppressedError : function (error, suppressed, message) {
-    var e = new Error(message);
-    return e.name = "SuppressedError", e.error = error, e.suppressed = suppressed, e;
-};
-
 /**
  * @internal
  * @class ReactivityUtils
@@ -4412,98 +5168,6 @@ function untrack(fn) {
 
 /**
  * @internal
- * @class SimpleDelegate
- * @template {(...args: any[]) => any} CallbackType - The type of callbacks accepted by the delegate.
- * @description Class representing a set of callbacks that can be maintained and executed together.
- */
-class SimpleDelegate {
-    callbacks = new Set();
-    /**
-     * @function add
-     * @description Register a callback. Adding the same callback twice has no effect.
-     * @param {CallbackType} callback - The callback to register.
-     */
-    add(callback) {
-        this.callbacks.add(callback);
-    }
-    /**
-     * @function remove
-     * @description Unregister a callback.
-     * @param {CallbackType} callback - The callback to unregister.
-     * @returns {boolean} Whether the callback was registered and has been removed.
-     */
-    remove(callback) {
-        return this.callbacks.delete(callback);
-    }
-    /**
-     * @function has
-     * @description Check whether a callback is registered.
-     * @param {CallbackType} callback - The callback to look for.
-     * @returns {boolean} Whether the callback is registered.
-     */
-    has(callback) {
-        return this.callbacks.has(callback);
-    }
-    /**
-     * @function fire
-     * @description Invoke every registered callback with the given arguments. A callback that throws is
-     * logged and skipped, so one failure does not stop the rest.
-     * @param {...Parameters<CallbackType>} args - Arguments passed to each callback.
-     * @returns {ReturnType<CallbackType>} The last value returned by a callback, ignoring those that
-     * returned `undefined`.
-     */
-    fire(...args) {
-        let returnValue;
-        for (const callback of this.callbacks) {
-            try {
-                const value = callback(...args);
-                if (!isUndefined(value))
-                    returnValue = value;
-            }
-            catch (error) {
-                console.error("Error invoking callback:", error);
-            }
-        }
-        return returnValue;
-    }
-    /**
-     * @function clear
-     * @description Unregister every callback.
-     */
-    clear() {
-        this.callbacks.clear();
-    }
-}
-/**
- * @class Delegate
- * @group Components
- * @category Data Structures
- *
- * @template {(...args: any[]) => any} CallbackType - The type of callbacks accepted by the delegate.
- * @description A set of callbacks kept together and fired as one, used throughout the library wherever a
- * component announces something (`onChanged`, `onSelected`, ...). Subscribe with {@link Delegate.add} and
- * drop the subscription with {@link Delegate.remove}. Unlike its plain counterpart, this one announces
- * its own subscriptions through {@link Delegate.onAdded}.
- */
-class Delegate extends SimpleDelegate {
-    /**
-     * @description Fired whenever a callback is registered on this delegate, with the new callback as its
-     * argument. Use it to react to something starting to listen.
-     */
-    onAdded = new SimpleDelegate();
-    /**
-     * @function add
-     * @description Register a callback, then fire {@link Delegate.onAdded} with it.
-     * @param {CallbackType} callback - The callback to register.
-     */
-    add(callback) {
-        super.add(callback);
-        this.onAdded.fire(callback);
-    }
-}
-
-/**
- * @internal
  * @class GradumNestedMapNode
  * @description One level of a {@link GradumNestedMap}. Holds either child nodes or leaf values.
  */
@@ -5014,6 +5678,27 @@ class GradumObserver extends GradumNestedMap {
         super.remove(...keys);
     }
     /**
+     * @internal
+     * @function relocate
+     * @description Move instances to new key paths, with the last value each was given, as when the entries of a
+     * list move after an insertion or a removal. All are taken out before any is put back, so paths can swap.
+     * @param {[KeyType[], KeyType[]][]} moves - Each instance's current path and its new one.
+     */
+    relocate(moves) {
+        const taken = moves.map(([from, to]) => {
+            const entry = { to, instance: this.get(...from), value: this.prevData.get(...from), seen: this.prevData.has(...from) };
+            super.remove(...from);
+            this.prevData.remove(...from);
+            return entry;
+        });
+        for (const { to, instance, value, seen } of taken) {
+            if (instance !== undefined)
+                this.set(instance, ...to);
+            if (seen)
+                this.prevData.set(value, ...to);
+        }
+    }
+    /**
      * @readonly
      * @description Whether the observer has been initialized (i.e. {@link initialize} has been called).
      */
@@ -5070,11 +5755,12 @@ class GradumObserver extends GradumNestedMap {
         if (!instance && deleted)
             return;
         if (instance && deleted) {
-            // Model-side deletions pass value = undefined by convention; recover the last
-            // seen value so onDeleted handlers know what was removed.
+            // What was removed is the last value this instance was given. The value passed can already be the
+            // entry that moved into the removed one's place.
+            const seen = this.prevData.has(...keys);
             const prev = this.prevData.get(...keys);
             this.prevData.remove(...keys);
-            this.onDeleted.fire(value ?? prev, instance, this, ...keys);
+            this.onDeleted.fire(seen ? prev : value, instance, this, ...keys);
             return;
         }
         if (instance && this.replaceOnUpdate) {
@@ -5851,48 +6537,10 @@ class PlainStore extends ModelStore {
     }
 }
 
-/**
- * @function trim
- * @group Utilities
- * @category Numbers
- *
- * @description Clamp a number into a range. Anything that is not a number comes back as the fallback rather
- * than as `NaN`, so it is safe to pass unvalidated input straight in.
- * *Note: the bounds are given max-first.*
- * @param {number} value - The value to clamp.
- * @param {number} max - Upper bound, inclusive.
- * @param {number} [min=0] - Lower bound, inclusive.
- * @param {number} [fallback=0] - Returned when `value` is not a number.
- * @returns {number} The value clamped into `[min, max]`, or `fallback` if it was not a number.
- */
-function trim(value, max, min = 0, fallback = 0) {
-    if (value === undefined || typeof value !== "number")
-        return fallback;
-    if (value < min)
-        value = min;
-    if (value > max)
-        value = max;
-    return value;
-}
-/**
- * @function mod
- * @group Utilities
- * @category Numbers
- *
- * @description Wrap a number into `[0, modValue)`, so negative inputs come back positive — unlike the `%`
- * operator, which keeps the sign of its left operand. Use it to cycle an index around a list.
- * @param {number} value - The value to wrap.
- * @param {number} modValue - The modulus. Must be non-zero.
- * @returns {number} The wrapped value, always in `[0, modValue)`.
- * @throws {RangeError} If `modValue` is `0`, since no value can be wrapped into an empty range. Guard the
- * call when the modulus comes from a length that may be zero.
- */
-function mod(value, modValue) {
-    if (modValue === 0)
-        throw new RangeError("mod: modValue must be non-zero.");
-    return ((value % modValue) + modValue) % modValue;
-}
-
+//Where a transaction records, for each type the store wrote to, who wrote it.
+const writersKey = Symbol("writers");
+//Recorded for a type written by more than one writer in the same transaction.
+const severalWriters = Symbol("severalWriters");
 /**
  * @class YStore
  * @group MVC
@@ -5968,15 +6616,19 @@ class YStore extends ModelStore {
     }
     /**
      * @description Reports every change made inside `data`, from its document's transactions. The origin is
-     * the model that wrote the change, if any.
+     * the model that wrote the change, if any, even inside a transaction opened by someone else.
      * @inheritDoc
      */
     observe(data, callback) {
         if (!(data instanceof AbstractType))
             return () => { };
         const handler = (events, transaction) => {
-            for (const event of events)
-                callback(this.pathTo(event.target, data), this.changesOf(event), transaction?.origin ?? undefined);
+            const writers = transaction?.meta?.get(writersKey);
+            for (const event of events) {
+                const writer = writers?.get(event.target);
+                const origin = writer === undefined ? transaction?.origin : writer === severalWriters ? undefined : writer;
+                callback(this.pathTo(event.target, data), this.changesOf(event), origin ?? undefined);
+            }
         };
         data.observeDeep(handler);
         //Y.js can drop the handlers of a type it deleted, and complains when asked to remove one it no longer has.
@@ -5989,15 +6641,25 @@ class YStore extends ModelStore {
      * @protected
      * @description Run a write in a transaction of the data's document, tagged with its origin. Types not in a
      * document yet are written directly.
+     *
+     * The writer is also recorded against the type in the transaction, because a write made inside a transaction
+     * someone else opened carries that transaction's origin, not the writer's. The changes it reports are then
+     * still recognised as the writer's own. *Note: a type also changed directly through Y.js in the same
+     * transaction as a model writes to it is reported as that model's change.*
      * @param {YAbstractType} data - The type being written.
      * @param {() => void} write - The write.
      * @param {unknown} origin - Who is writing.
      */
     transact(data, write, origin) {
-        if (data.doc)
-            data.doc.transact(write, origin);
-        else
+        if (!data.doc)
+            return write();
+        data.doc.transact(transaction => {
+            let writers = transaction.meta.get(writersKey);
+            if (!writers)
+                transaction.meta.set(writersKey, writers = new Map());
+            writers.set(data, writers.has(data) && writers.get(data) !== origin ? severalWriters : origin);
             write();
+        }, origin);
     }
     /**
      * @protected
@@ -6337,6 +6999,12 @@ let GradumModel = (() => {
         dataParents = new Map();
         subscription;
         /**
+         * @private
+         * @description For data whose store doesn't report changes, the subscriptions to the containers directly
+         * inside it whose store does, such as a `YArray` in a plain array.
+         */
+        entrySubscriptions = new Map();
+        /**
          * @description The {@link ModelStore} holding this model's data. It is picked from the data, among the
          * stores registered on this model, then on the models it is nested in, then globally. Assign a store
          * class or instance to use it whatever the data, and `undefined` to pick again.
@@ -6493,13 +7161,52 @@ let GradumModel = (() => {
                     data: this.data, store,
                     stop: store.observe(this.data, (path, changes, origin) => this.storeChanged(path, changes, origin))
                 };
+            this.refreshEntrySubscriptions();
             this.nestedModels.forEach(child => child.refreshSubscriptions());
         }
         /**
          * @private
+         * @description When this model's data doesn't report its changes, subscribe to the containers directly inside
+         * it that do, and stop for those no longer there. Without it, a `YArray` held in a plain array would only be
+         * heard when changed through this model, never through Y.js, another client, or another model wrapping it.
+         *
+         * A change is reported under the container's key at the time it arrives, so it is right even after the
+         * entries around it moved. A nested model over the container subscribes for itself, and gets it instead.
+         */
+        refreshEntrySubscriptions() {
+            const data = this.data;
+            const store = this.store;
+            const listens = this.isInitialized && !!data && typeof data === "object" && !store.notifies;
+            const present = new Set();
+            if (listens)
+                for (const key of store.keys(data)) {
+                    const entry = store.get(data, key);
+                    if (!entry || typeof entry !== "object")
+                        continue;
+                    const entryStore = this.storeFor(entry);
+                    if (entryStore === store || !entryStore.notifies)
+                        continue;
+                    present.add(entry);
+                    if (this.entrySubscriptions.has(entry))
+                        continue;
+                    this.entrySubscriptions.set(entry, entryStore.observe(entry, (path, changes, origin) => {
+                        const entryKey = store.keys(this.data ?? {}).find(key => store.get(this.data, key) === entry);
+                        if (entryKey !== undefined)
+                            this.storeChanged([entryKey, ...path], changes, origin);
+                    }));
+                }
+            this.entrySubscriptions.forEach((stop, entry) => {
+                if (present.has(entry))
+                    return;
+                stop();
+                this.entrySubscriptions.delete(entry);
+            });
+        }
+        /**
+         * @private
          * @description Pass a change reported by the store on to the model it concerns: the deepest nested model
-         * whose data holds it, or this one. A change the model made itself is already announced, so only moves its
-         * observed entries when entries of a list moved.
+         * whose data holds it, or this one. A change the model made itself was already announced, and its entries
+         * already moved, so it is skipped.
          * @param {KeyType[]} path - The changed container's path from this model's data.
          * @param {StoreChange[]} changes - What changed in it.
          * @param {unknown} origin - The model that made the change, if any.
@@ -6527,17 +7234,25 @@ let GradumModel = (() => {
                         target.keyChanged([...rest, change.key], undefined, change.type === "delete");
                     continue;
                 }
+                //The model moved the entries itself when it made the change.
+                if (own)
+                    continue;
                 const { index, count } = change;
                 if (change.type === "insert") {
                     target.shiftIndices(rest, index, count);
-                    if (!own)
-                        for (let i = 0; i < count; i++)
-                            target.keyChanged([...rest, index + i]);
+                    for (let i = 0; i < count; i++)
+                        target.keyChanged([...rest, index + i]);
                 }
                 else {
-                    if (!own)
-                        for (let i = 0; i < count; i++)
-                            target.keyChanged([...rest, index + i], undefined, true);
+                    //Unlinked first: told of the removal, a nested model would otherwise follow whatever entry now
+                    //sits at its index.
+                    if (rest.length === 0)
+                        for (let i = 0; i < count; i++) {
+                            if (target.nestedModels.has((index + i)))
+                                target.removeNested((index + i));
+                        }
+                    for (let i = 0; i < count; i++)
+                        target.keyChanged([...rest, index + i], undefined, true);
                     target.shiftIndices(rest, index + count, -count);
                 }
             }
@@ -6563,7 +7278,8 @@ let GradumModel = (() => {
         #bubbleChanges_accessor_storage = (__runInitializers(this, _enabledCallbacks_extraInitializers), __runInitializers(this, _bubbleChanges_initializers, void 0));
         /**
          * @description Whether changes made in nested models are also announced by this model, under the full path
-         * from this model: changing `x` in the model nested at `a` is announced as `a`, `x`.
+         * from this model: changing `x` in the model nested at `a` is announced as `a`, `x`. Observers of this model
+         * that reach into a nested model's data hear its changes either way.
          */
         get bubbleChanges() { return this.#bubbleChanges_accessor_storage; }
         set bubbleChanges(value) { this.#bubbleChanges_accessor_storage = value; }
@@ -6966,11 +7682,11 @@ let GradumModel = (() => {
             const changePath = lastKeyWasUndefined ? [...keys.slice(0, -1), key] : keys;
             if (isUndefined(key))
                 return key;
-            //Move the observed instances along with the later entries of a list, unless its store reports it.
+            //Move the observed instances along with the later entries of a list, now rather than when a store reports
+            //it: a report can come later, at the end of a transaction, after this change has been announced.
             const basePath = changePath.slice(0, -1);
             const container = this.get(...basePath);
-            const store = this.storeFor(container);
-            if (store.isList(container) && !store.notifies && key < this.keysOf(container).length - 1)
+            if (this.storeFor(container).isList(container) && key < this.keysOf(container).length - 1)
                 this.shiftIndices(basePath, key, 1);
             this.keyChanged(changePath);
             return key;
@@ -7082,12 +7798,11 @@ let GradumModel = (() => {
                     this.internalDelete(undefined, parentData, keys[keys.length - 1]);
                 }
             }
-            //Move the observed instances along with the later entries of a list, unless its store reports it.
+            //Move the observed instances along with the later entries of a list, now rather than when a store reports it.
             const basePath = keys.slice(0, -1);
             const index = keys[keys.length - 1];
             const container = this.get(...basePath);
-            const store = this.storeFor(container);
-            if (store.isList(container) && !store.notifies && typeof index === "number")
+            if (this.storeFor(container).isList(container) && typeof index === "number")
                 this.shiftIndices(basePath, index + 1, -1);
         }
         /**
@@ -7100,25 +7815,50 @@ let GradumModel = (() => {
          * @param {number} offset - How far to move them: positive after an insertion, negative after a removal.
          */
         shiftIndices(basePath, fromIndex, offset) {
+            if (basePath.length === 0)
+                this.shiftNestedModels(fromIndex, offset);
             const depth = basePath.length;
             Array.from(this.changeObservers).forEach(entry => {
                 const observer = entry.observer;
                 const pathsToShift = observer.paths.filter(path => path.length > depth &&
                     basePath.every((k, i) => path[i] == k) &&
                     Number(path[depth]) >= fromIndex);
-                const itemsToShift = pathsToShift
-                    .map(path => [Number(path[depth]), path, observer.get(...path)]);
-                itemsToShift.sort((a, b) => offset < 0 ? a[0] - b[0] : b[0] - a[0]);
-                pathsToShift.forEach(path => observer.detach(...path));
-                for (const [oldIndex, path, instance] of itemsToShift) {
-                    const newIndex = oldIndex + offset;
+                const moves = pathsToShift.map(path => {
+                    const newIndex = Number(path[depth]) + offset;
+                    const instance = observer.get(...path);
                     if (typeof instance === "object" && "dataId" in instance)
                         instance.dataId = String(newIndex);
-                    const newPath = [...basePath, newIndex, ...path.slice(depth + 1)];
-                    observer.set(instance, ...newPath);
-                }
+                    return [path, [...basePath, newIndex, ...path.slice(depth + 1)]];
+                });
+                observer.relocate(moves);
             });
             this.parentRelays.forEach(relay => relay.shiftIndices(basePath, fromIndex, offset));
+        }
+        /**
+         * @private
+         * @function shiftNestedModels
+         * @description Move the nested models of this model's list entries along with the entries, so each keeps
+         * following its own entry rather than whatever comes to sit at its old index. Models of removed entries
+         * are unlinked.
+         * @param {number} fromIndex - The first index that moved.
+         * @param {number} offset - How far the entries moved: positive after an insertion, negative after a removal.
+         */
+        shiftNestedModels(fromIndex, offset) {
+            const indices = Array.from(this.nestedModels.keys()).filter(key => typeof key === "number");
+            if (offset < 0)
+                indices.filter(index => index >= fromIndex + offset && index < fromIndex)
+                    .forEach(index => this.removeNested(index));
+            const moving = indices.filter(index => index >= fromIndex).sort((a, b) => offset > 0 ? b - a : a - b);
+            for (const index of moving) {
+                const child = this.nestedModels.get(index);
+                const provided = this.providedNestedModels.get(index);
+                this.removeNested(index);
+                const newIndex = (index + offset);
+                this.nestedModels.set(newIndex, child);
+                if (provided)
+                    this.providedNestedModels.set(newIndex, provided);
+                this.linkNested(newIndex, child);
+            }
         }
         /**
          * @function deleteFlat
@@ -7345,6 +8085,8 @@ let GradumModel = (() => {
             this.signals.clear();
             this.subscription?.stop();
             this.subscription = undefined;
+            this.entrySubscriptions.forEach(stop => stop());
+            this.entrySubscriptions.clear();
             if (clearData)
                 this.nestedListeners.clear();
             if (clearData)
@@ -7561,6 +8303,10 @@ let GradumModel = (() => {
             markDirtyPath(this, keys);
             if (deleted && keys.length === 1)
                 this.signals.delete(key);
+            //An entry of data that doesn't report changes may have been put in or taken out. One taken out stays
+            //subscribed until the next refresh, and its changes are ignored meanwhile, having no key any more.
+            if (keys.length === 1 && !this.store.notifies)
+                this.refreshEntrySubscriptions();
             if (!this.enabledCallbacks)
                 return;
             if (!deleted && !this.nestedModels.has(key) && this.nestedListeners.size > 0)
@@ -7568,6 +8314,22 @@ let GradumModel = (() => {
             this.onKeyChanged.fire(value, ...keys);
             this.changeObservers.forEach(({ observer, keys: pattern, deep }) => this.matchObserverAndNotify(observer, keys, pattern, [], value, deleted, deep));
             this.parentRelays.forEach(relay => relay.keyChanged(keys, value, deleted));
+        }
+        /**
+         * @private
+         * @function notifyObservers
+         * @description Tell the observers of this model, and of the models it is nested in, about a change made in a
+         * nested model's data, without announcing it. An observer reaching into a nested model's data has to see its
+         * changes whether or not this model bubbles them: they are changes to its own data.
+         * @param {KeyType[]} keys - The key path that changed, from this model.
+         * @param {unknown} value - The new value.
+         * @param {boolean} deleted - Whether the entry was removed.
+         */
+        notifyObservers(keys, value, deleted) {
+            if (!this.enabledCallbacks)
+                return;
+            this.changeObservers.forEach(({ observer, keys: pattern, deep }) => this.matchObserverAndNotify(observer, keys, pattern, [], value, deleted, deep));
+            this.parentRelays.forEach(relay => relay.notifyObservers(keys, value, deleted));
         }
         /**
          * @private
@@ -7898,17 +8660,26 @@ let GradumModel = (() => {
                 this.onKeyChanged.add(followParent);
                 unlinks.push(() => this.onKeyChanged.remove(followParent));
             }
-            const listens = () => this.enabledCallbacks && this.bubbleChanges;
             const relay = {
                 keyChanged: (keys, value, deleted) => {
                     const path = [key, ...keys];
-                    if (listens() && !this.isDriving(path))
+                    if (!this.enabledCallbacks || this.isDriving(path))
+                        return;
+                    if (this.bubbleChanges)
                         this.keyChanged(path, value, deleted);
+                    else
+                        this.notifyObservers(path, value, deleted);
+                },
+                notifyObservers: (keys, value, deleted) => {
+                    const path = [key, ...keys];
+                    if (!this.isDriving(path))
+                        this.notifyObservers(path, value, deleted);
                 },
                 shiftIndices: (basePath, fromIndex, offset) => {
                     const path = [key, ...basePath];
-                    //The change being made is to an entry of the list, one level below the list that shifts.
-                    if (listens() && !this.isDriving(path, this.drivenPath?.slice(0, -1)))
+                    //Observers keyed by position move with the entries, whether or not changes bubble. Skipped when
+                    //this model is inserting into or removing from that list itself: it moves them itself.
+                    if (!this.isDriving(path, this.drivenPath?.slice(0, -1)))
                         this.shiftIndices(path, fromIndex, offset);
                 }
             };
@@ -9582,10 +10353,10 @@ let GradumEvent = (() => {
                         return match;
                     continue;
                 }
-                // Climbs with getParent, so a hit target reaches the element that drew it and carries on up.
+                // Climbs with `parent`, so a hit target reaches the element that drew it and carries on up.
                 while (element && !((element instanceof ctor)
                     && (!isStrict || this.isPositionInsideElement(this.position, strictElement ?? element))))
-                    element = gradum(element, true).getParent();
+                    element = gradum(element, true).parent;
                 if (element)
                     return element;
             }
@@ -9610,7 +10381,7 @@ let GradumEvent = (() => {
          * @private
          * @function findClosestPiece
          * @description The nearest object holding a piece of the given class, with that piece. Shared by
-         * {@link closest} and {@link closestPiece}. Climbs with getParent, so a hit target reaches the element that drew
+         * {@link closest} and {@link closestPiece}. Climbs with `parent`, so a hit target reaches the element that drew
          * it and carries on up.
          * @param {new (...args: any[]) => object} type - The piece class to match.
          * @param {Element | boolean} strict - Whether, or against what, to test the event position.
@@ -9623,7 +10394,7 @@ let GradumEvent = (() => {
             const strictElement = strict instanceof Element ? strict : null;
             const isStrict = strict === true || strictElement !== null;
             for (let element of this.closestOrigins(from)) {
-                for (; element; element = gradum(element, true).getParent()) {
+                for (; element; element = gradum(element, true).parent) {
                     const piece = gradum(element, true).findPiece(type);
                     if (piece && (!isStrict || this.isPositionInsideElement(this.position, strictElement ?? element)))
                         return [element, piece];
@@ -9918,7 +10689,7 @@ class GradumOperator {
         disposeEffect(this);
         this.ownedDisposables.forEach(disposable => disposable.destroy());
         this.ownedDisposables.clear();
-        this.ownedNodes.forEach(node => node.parentNode?.removeChild(node));
+        this.ownedNodes.forEach(removeOwnedNode);
         this.ownedNodes.clear();
     }
     /**
@@ -10962,8 +11733,8 @@ class GradumEventManagerDispatchOperator extends GradumOperator {
      * of it. Hits land at lower indices than the element that reported them, which is what gives them the
      * right position in both passes: capture descends into them last, bubble reaches them first.
      *
-     * Each hit is given the reporting element as its {@link GradumSelector.hitParent} unless it already names
-     * one, so climbing back out works without the scene having to track parentage.
+     * A hit with no parent yet becomes a virtual child of the reporting element (see
+     * {@link GradumSelector.virtualChildren}), so climbing back out works without the scene tracking parentage.
      * @param {EventTarget[]} path - The path to expand, from {@link Event.composedPath} or a z-stack.
      * @param {Event} event - The event being dispatched, passed on to the resolvers.
      * @returns {object} The expanded path, and the set of entries that were contributed. Returns `path`
@@ -10999,8 +11770,8 @@ class GradumEventManagerDispatchOperator extends GradumOperator {
                 //Wrapped raw: gradum() otherwise unwraps any object carrying an `element` field, which is
                 //right for an MVC piece but would silently bind a scene object's parentage to whatever it
                 //happens to keep under that name.
-                if (!gradum(hit, true).hitParent)
-                    gradum(hit, true).hitParent = entry;
+                if (!gradum(hit, true).parent)
+                    gradum(entry).addChild(hit);
                 hits.push(hit);
                 expanded.push(hit);
             }
@@ -13277,6 +14048,13 @@ class GradumHeadlessElement {
         gradum(obj).setProperties(properties);
         return obj;
     }
+    /**
+     * @description Take the element out of its virtual parent (see {@link GradumSelector.virtualParent}). Override it
+     * to release anything else the element holds, calling `super.remove()`.
+     */
+    remove() {
+        gradum(this, true).remove();
+    }
 }
 (() => {
     defineDefaultProperties(GradumHeadlessElement);
@@ -13530,8 +14308,9 @@ function setupElementFunctions() {
                 }
             }
         }
+        //A virtual object has no element to place: it is added to its parent as a virtual child.
         if (parent)
-            gradum(element).addToParent(parent);
+            gradum(element ?? this.element, true).addToParent(parent);
         if (initialize === undefined || initialize) {
             if ("initialize" in this.element && typeof this.element.initialize === "function") {
                 //Adding a custom element to the document, just above, may already have initialized it.
@@ -13851,10 +14630,11 @@ function setupElementFunctions() {
         // parent re-appends the whole subtree each call — custom-element disconnect/reconnect
         // churn and forced reflows. Strip parent when the element is already inside it.
         const stripUnchangedParent = (props) => {
-            if (!props?.parent || !(saved instanceof Node))
+            if (!props?.parent || !saved)
                 return props;
             const parentNode = props.parent instanceof GradumSelector ? props.parent.element : props.parent;
-            if (saved.parentNode === parentNode)
+            const current = saved instanceof Node ? saved.parentNode : gradum(saved, true).parent;
+            if (current === parentNode)
                 return { ...props, parent: undefined };
             return props;
         };
@@ -14131,22 +14911,13 @@ class EventFunctionsUtils {
     }
     /**
      * @function parentOf
-     * @description One step up the tree, for a DOM node or a virtual hit target alike. Tries the DOM
-     * relationships first and falls back to an explicitly assigned {@link GradumSelector.hitParent}, which is
-     * how an object painted inside a canvas reaches the element that drew it.
+     * @description One step up the tree, for a DOM node or a virtual object alike. See
+     * {@link GradumSelector.parent}.
      * @param {object} node - The node or object to climb from.
      * @returns {object} The parent, or `undefined` at the top of the chain.
      */
     parentOf(node) {
-        if (!node || typeof node !== "object")
-            return undefined;
-        //Window is not a Node, and its `parent` is the parent *window* — itself, at top level. Following that
-        //would never terminate, and nothing sits above it in a dispatch anyway.
-        if (typeof Window !== "undefined" && node instanceof Window)
-            return undefined;
-        if (node instanceof Node)
-            return node.parentElement ?? node.parentNode ?? this.peek(node)?.hitParent?.deref();
-        return node.parent ?? this.peek(node)?.hitParent?.deref();
+        return parentOf(node);
     }
     getBoundListenersSet(element) {
         let set = this.data(element).boundListeners;
@@ -14321,7 +15092,1061 @@ class EventFunctionsUtils {
     }
 }
 
+/**
+ * @enum {Direction}
+ * @group Core Types
+ * @category Enums
+ *
+ * @description The axis a component lays out, scrolls, or moves along.
+ * @property {Direction.vertical} vertical - Along the y axis.
+ * @property {Direction.horizontal} horizontal - Along the x axis.
+ */
+var Direction;
+(function (Direction) {
+    Direction["vertical"] = "vertical";
+    Direction["horizontal"] = "horizontal";
+})(Direction || (Direction = {}));
+/**
+ * @enum {SideH}
+ * @group Core Types
+ * @category Enums
+ *
+ * @description One of the two horizontal sides. Use {@link Side} when vertical sides are also valid.
+ * @property {SideH.left} left - The left side.
+ * @property {SideH.right} right - The right side.
+ */
+var SideH;
+(function (SideH) {
+    SideH["left"] = "left";
+    SideH["right"] = "right";
+})(SideH || (SideH = {}));
+/**
+ * @enum {SideV}
+ * @group Core Types
+ * @category Enums
+ *
+ * @description One of the two vertical sides. Use {@link Side} when horizontal sides are also valid.
+ * @property {SideV.top} top - The top side.
+ * @property {SideV.bottom} bottom - The bottom side.
+ */
+var SideV;
+(function (SideV) {
+    SideV["top"] = "top";
+    SideV["bottom"] = "bottom";
+})(SideV || (SideV = {}));
+/**
+ * @enum {Side}
+ * @group Core Types
+ * @category Enums
+ *
+ * @description Any one of the four sides of a rectangle or element — which edge a
+ * {@link GradumDrawer} slides from, for instance.
+ * @property {Side.top} top - The top side.
+ * @property {Side.bottom} bottom - The bottom side.
+ * @property {Side.left} left - The left side.
+ * @property {Side.right} right - The right side.
+ */
+var Side;
+(function (Side) {
+    Side["top"] = "top";
+    Side["bottom"] = "bottom";
+    Side["left"] = "left";
+    Side["right"] = "right";
+})(Side || (Side = {}));
+/**
+ * @enum {InOut}
+ * @group Core Types
+ * @category Enums
+ *
+ * @description Whether a motion travels toward a centre or away from it, such as the direction of a
+ * {@link GradumMarkingMenu} gesture.
+ * @property {InOut.in} in - Inward, toward the centre.
+ * @property {InOut.out} out - Outward, away from the centre.
+ */
+var InOut;
+(function (InOut) {
+    InOut["in"] = "in";
+    InOut["out"] = "out";
+})(InOut || (InOut = {}));
+/**
+ * @enum {OnOff}
+ * @group Core Types
+ * @category Enums
+ *
+ * @description A two-state toggle, for states better named on/off than `true`/`false`.
+ * @property {OnOff.on} on - Enabled.
+ * @property {OnOff.off} off - Disabled.
+ */
+var OnOff;
+(function (OnOff) {
+    OnOff["on"] = "on";
+    OnOff["off"] = "off";
+})(OnOff || (OnOff = {}));
+/**
+ * @enum {Open}
+ * @group Core Types
+ * @category Enums
+ *
+ * @description Whether a container currently exposes its content.
+ * @property {Open.open} open - Content is exposed.
+ * @property {Open.closed} closed - Content is collapsed away.
+ */
+var Open;
+(function (Open) {
+    Open["open"] = "open";
+    Open["closed"] = "closed";
+})(Open || (Open = {}));
+/**
+ * @enum {Shown}
+ * @group Core Types
+ * @category Enums
+ *
+ * @description Whether an element is displayed. Used as the pair of states a reifect transitions
+ * between, and by {@link GradumContentSwitch} to pick the active child.
+ * @property {Shown.visible} visible - Displayed.
+ * @property {Shown.hidden} hidden - Not displayed.
+ */
+var Shown;
+(function (Shown) {
+    Shown["visible"] = "visible";
+    Shown["hidden"] = "hidden";
+})(Shown || (Shown = {}));
+/**
+ * @enum {AccessLevel}
+ * @group Core Types
+ * @category Enums
+ *
+ * @description How widely a member is exposed, mirroring the TypeScript access modifiers.
+ * @property {AccessLevel.public} public - Reachable from anywhere.
+ * @property {AccessLevel.protected} protected - Reachable from the declaring class and its subclasses.
+ * @property {AccessLevel.private} private - Reachable only from the declaring class.
+ */
+var AccessLevel;
+(function (AccessLevel) {
+    AccessLevel["public"] = "public";
+    AccessLevel["protected"] = "protected";
+    AccessLevel["private"] = "private";
+})(AccessLevel || (AccessLevel = {}));
+/**
+ * @enum {Range}
+ * @group Core Types
+ * @category Enums
+ *
+ * @description Which end of a bounded range a value refers to.
+ * @property {Range.min} min - The lower bound.
+ * @property {Range.max} max - The upper bound.
+ */
+var Range;
+(function (Range) {
+    Range["min"] = "min";
+    Range["max"] = "max";
+})(Range || (Range = {}));
+/**
+ * @enum {Anchor}
+ * @group Core Types
+ * @category Enums
+ *
+ * @description A reference point on a rectangle — the nine combinations of a vertical and a horizontal
+ * position. Used to anchor a {@link GradumRect} or an {@link AnchorPoint}.
+ * @property {Anchor.TopLeft} TopLeft - Top-left corner.
+ * @property {Anchor.TopMiddle} TopMiddle - Centre of the top edge.
+ * @property {Anchor.TopRight} TopRight - Top-right corner.
+ * @property {Anchor.CenterLeft} CenterLeft - Centre of the left edge.
+ * @property {Anchor.Center} Center - Centre of the rectangle.
+ * @property {Anchor.CenterRight} CenterRight - Centre of the right edge.
+ * @property {Anchor.BottomLeft} BottomLeft - Bottom-left corner.
+ * @property {Anchor.BottomMiddle} BottomMiddle - Centre of the bottom edge.
+ * @property {Anchor.BottomRight} BottomRight - Bottom-right corner.
+ */
+var Anchor;
+(function (Anchor) {
+    Anchor["TopLeft"] = "topLeft";
+    Anchor["TopRight"] = "topRight";
+    Anchor["TopMiddle"] = "topMiddle";
+    Anchor["BottomLeft"] = "bottomLeft";
+    Anchor["BottomMiddle"] = "bottomMiddle";
+    Anchor["BottomRight"] = "bottomRight";
+    Anchor["Center"] = "center";
+    Anchor["CenterLeft"] = "centerLeft";
+    Anchor["CenterRight"] = "centerRight";
+})(Anchor || (Anchor = {}));
+
+/**
+ * @class AnchorPoint
+ * @group Components
+ * @category Data Structures
+ *
+ * @description A position within a box, expressed either as one of the nine named {@link Anchor} values
+ * or as a free {@link Point} in percentages from `-100` to `100`. The two forms are interchangeable —
+ * assign whichever is convenient and read back whichever you need.
+ */
+let AnchorPoint = (() => {
+    let _instanceExtraInitializers = [];
+    let _set_value_decorators;
+    return class AnchorPoint {
+        static {
+            const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(null) : void 0;
+            _set_value_decorators = [auto({
+                    preprocessValue: function (value) {
+                        if (typeof value === "object" && value instanceof Point)
+                            return value;
+                        if (Object.values(Anchor).includes(value))
+                            return AnchorPoint.enumToPoint(value);
+                        return this._value;
+                    }
+                })];
+            __esDecorate(this, null, _set_value_decorators, { kind: "setter", name: "value", static: false, private: false, access: { has: obj => "value" in obj, set: (obj, value) => { obj.value = value; } }, metadata: _metadata }, null, _instanceExtraInitializers);
+            if (_metadata) Object.defineProperty(this, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
+        }
+        /**
+         * @constructor
+         * @description Create an anchor point.
+         * @param {Point | Anchor} [anchor] - The starting position, as a named anchor or a point.
+         */
+        constructor(anchor) {
+            __runInitializers(this, _instanceExtraInitializers);
+            this.value = anchor;
+        }
+        /**
+         * @description The anchor's position as a point. Assigning a named {@link Anchor} converts it; assigning
+         * anything unrecognized leaves the current value untouched.
+         */
+        set value(value) { }
+        get value() { return; }
+        /**
+         * @readonly
+         * @description This position as a fraction of the box, from `-0.5` at the left or top edge through `0`
+         * at the centre to `+0.5` at the right or bottom. The same value as {@link AnchorPoint.value}, which is
+         * a percentage, scaled into the form that multiplies a size directly.
+         *
+         * @example
+         * ```ts
+         * //Where a box's anchor sits, measured from its middle.
+         * const offset = new AnchorPoint(Anchor.TopLeft).fraction.mul(size); //(-w/2, -h/2)
+         * ```
+         */
+        get fraction() {
+            return this.value.div(200);
+        }
+        /**
+         * @function offsetIn
+         * @description The vector from the middle of a box out to this anchor. Turned by `rotation`, so it
+         * points where the anchor actually is on a box that has been rotated about its middle, rather than
+         * where it would sit on an upright one.
+         * @param {Coordinate} size - The box's width and height.
+         * @param {number} [rotation=0] - The box's rotation in radians.
+         * @returns {Point} The offset from the middle of the box.
+         *
+         * @example
+         * ```ts
+         * //The screen position of a rotated box's top-left corner.
+         * const corner = middle.add(new AnchorPoint(Anchor.TopLeft).offsetIn(size, angleRad));
+         * ```
+         */
+        offsetIn(size, rotation = 0) {
+            return this.fraction.mul(size).rotate(rotation);
+        }
+        /**
+         * @readonly
+         * @description The named {@link Anchor} nearest this position, snapping each axis to its closest edge
+         * or centre.
+         */
+        get enum() {
+            return AnchorPoint.pointToEnum(this.value);
+        }
+        /**
+         * @function pointToEnum
+         * @static
+         * @description Snap a point to the nearest named anchor. Each axis rounds to the closest of its two
+         * edges or its centre.
+         * @param {Point} value - The point to convert.
+         * @returns {Anchor} The nearest named anchor. Defaults to `Anchor.Center` for a missing point.
+         */
+        static pointToEnum(value) {
+            if (!value)
+                return Anchor.Center;
+            const snapAxis = (n) => n < -50 ? -100 : n > 50 ? 100 : 0;
+            const x = snapAxis(value.x);
+            const y = snapAxis(value.y);
+            if (y === -100) {
+                if (x === -100)
+                    return Anchor.TopLeft;
+                if (x === 0)
+                    return Anchor.TopMiddle;
+                return Anchor.TopRight;
+            }
+            if (y === 0) {
+                if (x === -100)
+                    return Anchor.CenterLeft;
+                if (x === 0)
+                    return Anchor.Center;
+                return Anchor.CenterRight;
+            }
+            if (x === -100)
+                return Anchor.BottomLeft;
+            if (x === 0)
+                return Anchor.BottomMiddle;
+            return Anchor.BottomRight;
+        }
+        /**
+         * @function enumToPoint
+         * @static
+         * @description Convert a named anchor to its point, in percentages from `-100` to `100`.
+         * @param {Anchor} value - The anchor to convert.
+         * @returns {Point} The corresponding point. Returns the origin for a missing anchor.
+         */
+        static enumToPoint(value) {
+            if (!value)
+                return new Point();
+            switch (value) {
+                case Anchor.TopLeft:
+                    return new Point(-100, -100);
+                case Anchor.TopMiddle:
+                    return new Point(0, -100);
+                case Anchor.TopRight:
+                    return new Point(100, -100);
+                case Anchor.CenterLeft:
+                    return new Point(-100, 0);
+                case Anchor.Center:
+                    return new Point(0, 0);
+                case Anchor.CenterRight:
+                    return new Point(100, 0);
+                case Anchor.BottomLeft:
+                    return new Point(-100, 100);
+                case Anchor.BottomMiddle:
+                    return new Point(0, 100);
+                case Anchor.BottomRight:
+                    return new Point(100, 100);
+            }
+        }
+    };
+})();
+
+/**
+ * @function closestPointOnSegment
+ * @group Utilities
+ * @category Geometry
+ *
+ * @description Find the point of a line segment nearest to a given point. The result is clamped to the
+ * segment, so it never lands on the infinite line beyond the endpoints.
+ * @param {Point} p - The point to measure from.
+ * @param {Point} a - Start of the segment.
+ * @param {Point} b - End of the segment.
+ * @returns {Point} A new point on the segment; the arguments are left unchanged. A zero-length segment
+ * returns `a` itself.
+ */
+function closestPointOnSegment(p, a, b) {
+    const ab = b.sub(a);
+    const ap = p.sub(a);
+    const abLen2 = ab.x * ab.x + ab.y * ab.y;
+    if (abLen2 <= 1e-12)
+        return a;
+    let t = (ap.x * ab.x + ap.y * ab.y) / abLen2;
+    t = Math.max(0, Math.min(1, t));
+    return new Point(a.x + ab.x * t, a.y + ab.y * t);
+}
+/**
+ * @function intersectSegments
+ * @group Utilities
+ * @category Geometry
+ *
+ * @description Find where two line segments cross, if they do. Only a crossing within both segments counts;
+ * an intersection that would fall beyond either one is not reported.
+ * @param {Point} a - Start of the first segment.
+ * @param {Point} b - End of the first segment.
+ * @param {Point} c - Start of the second segment.
+ * @param {Point} d - End of the second segment.
+ * @returns {Point} A new point at the crossing, or `null` if the segments do not cross. Parallel segments
+ * always return `null`, including collinear ones that overlap.
+ */
+function intersectSegments(a, b, c, d) {
+    const r = b.sub(a);
+    const s = d.sub(c);
+    const rxs = r.x * s.y - r.y * s.x;
+    if (Math.abs(rxs) < 1e-12)
+        return null; // parallel (ignore collinear)
+    const q_p = c.sub(a);
+    const t = (q_p.x * s.y - q_p.y * s.x) / rxs;
+    const u = (q_p.x * r.y - q_p.y * r.x) / rxs;
+    if (t >= 0 && t <= 1 && u >= 0 && u <= 1)
+        return new Point(a.x + t * r.x, a.y + t * r.y);
+    return null;
+}
+
+/**
+ * @function isPointInConvexPolygon
+ * @group Utilities
+ * @category Geometry
+ *
+ * @description Check whether a point lies inside a convex polygon, borders included.
+ * *Note: the polygon must be convex; a concave one gives wrong answers.*
+ * @param {Point} p - The point to test.
+ * @param {Point[]} poly - The polygon's vertices, in order around its outline.
+ * @returns {boolean} `true` if the point is inside or on the border.
+ */
+function isPointInConvexPolygon(p, poly) {
+    let sign = 0;
+    for (let i = 0; i < poly.length; i++) {
+        const a = poly[i];
+        const b = poly[(i + 1) % poly.length];
+        const ab = b.sub(a);
+        const ap = p.sub(a);
+        const z = ab.x * ap.y - ab.y * ap.x;
+        if (Math.abs(z) < 1e-12)
+            continue;
+        const s = z > 0 ? 1 : -1;
+        if (sign === 0)
+            sign = s;
+        else if (sign !== s)
+            return false;
+    }
+    return true;
+}
+/**
+ * @function segmentIntersectsPolygon
+ * @group Utilities
+ * @category Geometry
+ *
+ * @description Find where a line segment first meets a polygon. A segment lying wholly inside the polygon
+ * crosses no edge, so one of its endpoints is returned instead — meaning a non-null result means "touches",
+ * not strictly "crosses an edge".
+ * @param {Point} a - Start of the segment.
+ * @param {Point} b - End of the segment.
+ * @param {Point[]} poly - The polygon's vertices, in order around its outline.
+ * @returns {Point | null} The meeting point, or `null` if the segment misses the polygon entirely.
+ */
+function segmentIntersectsPolygon(a, b, poly) {
+    for (let i = 0; i < poly.length; i++) {
+        const c = poly[i];
+        const d = poly[(i + 1) % poly.length];
+        const hit = intersectSegments(a, b, c, d);
+        if (hit)
+            return hit;
+    }
+    if (isPointInConvexPolygon(a, poly))
+        return a;
+    if (isPointInConvexPolygon(b, poly))
+        return b;
+    return null;
+}
+/**
+ * @function projectPolygonOntoAxis
+ * @group Utilities
+ * @category Geometry
+ *
+ * @description Flatten a polygon onto an axis and return the span it covers there. This is the building block
+ * of the separating-axis test in {@link hasSeparatingAxisForPolygons}.
+ * @param {Point[]} points - The polygon's vertices.
+ * @param {Point} axis - The axis to project onto. Need not be normalized.
+ * @returns {[number, number]} The minimum and maximum positions along the axis.
+ */
+function projectPolygonOntoAxis(points, axis) {
+    const len = Math.hypot(axis.x, axis.y) || 1;
+    const ux = axis.x / len, uy = axis.y / len;
+    let min = Infinity, max = -Infinity;
+    for (const p of points) {
+        const v = p.x * ux + p.y * uy;
+        if (v < min)
+            min = v;
+        if (v > max)
+            max = v;
+    }
+    return [min, max];
+}
+/**
+ * @function hasSeparatingAxisForPolygons
+ * @group Utilities
+ * @category Geometry
+ *
+ * @description Check whether any edge of the first polygon yields an axis that separates the two, proving
+ * they cannot overlap. This is one half of the test — it must be run both ways round, which is what
+ * {@link polygonsIntersect} does.
+ * @param {Point[]} polyA - The polygon whose edges supply the candidate axes.
+ * @param {Point[]} polyB - The polygon to test against.
+ * @returns {boolean} `true` if a separating axis exists, meaning the polygons are apart.
+ */
+function hasSeparatingAxisForPolygons(polyA, polyB) {
+    for (let i = 0; i < polyA.length; i++) {
+        const p1 = polyA[i];
+        const p2 = polyA[(i + 1) % polyA.length];
+        const edge = p2.sub(p1);
+        const axis = new Point(-edge.y, edge.x);
+        const [aMin, aMax] = projectPolygonOntoAxis(polyA, axis);
+        const [bMin, bMax] = projectPolygonOntoAxis(polyB, axis);
+        if (aMax < bMin || bMax < aMin)
+            return true;
+    }
+    return false;
+}
+/**
+ * @function polygonsIntersect
+ * @group Utilities
+ * @category Geometry
+ *
+ * @description Check whether two convex polygons overlap, using the separating-axis test in both directions.
+ * *Note: both polygons must be convex.*
+ * @param {Point[]} a - The first polygon's vertices.
+ * @param {Point[]} b - The second polygon's vertices.
+ * @returns {boolean} `true` if the polygons overlap.
+ */
+function polygonsIntersect(a, b) {
+    return !hasSeparatingAxisForPolygons(a, b) && !hasSeparatingAxisForPolygons(b, a);
+}
+
+/**
+ * @function aabbCorners
+ * @group Utilities
+ * @category Geometry
+ *
+ * @description List the four corners of an axis-aligned rectangle, in clockwise order starting top-left.
+ * Use it to feed a `DOMRect` into the polygon helpers, which expect point lists.
+ * @param {DOMRect} r - The rectangle to read.
+ * @returns {[Point, Point, Point, Point]} The corners: top-left, top-right, bottom-right, bottom-left.
+ */
+function aabbCorners(r) {
+    const x0 = r.x, y0 = r.y;
+    const x1 = r.x + r.width, y1 = r.y + r.height;
+    return [new Point(x0, y0), new Point(x1, y0), new Point(x1, y1), new Point(x0, y1)];
+}
+/**
+ * @function closestPointOnAabb
+ * @group Utilities
+ * @category Geometry
+ *
+ * @description Find the point of an axis-aligned rectangle nearest to a given point. A point already inside
+ * the rectangle is returned unchanged, so the result is the point itself rather than a point on the border —
+ * use {@link closestPointOnEdge} when you always want a point on the outline.
+ * @param {Point} p - The point to measure from.
+ * @param {DOMRect} r - The rectangle to measure against.
+ * @returns {Point} A new point; neither argument is modified.
+ */
+function closestPointOnAabb(p, r) {
+    const x0 = r.x, y0 = r.y;
+    const x1 = r.x + r.width, y1 = r.y + r.height;
+    const x = Math.max(x0, Math.min(x1, p.x));
+    const y = Math.max(y0, Math.min(y1, p.y));
+    return new Point(x, y);
+}
+
+/**
+ * @function css
+ * @group Utilities
+ * @category CSS
+ *
+ * @description Tagged template that joins a CSS template literal into one string. It exists mainly so editors
+ * syntax-highlight and format the rules inside the literal; the interpolated values are inserted as-is.
+ * @param {TemplateStringsArray} strings - The literal's static parts, supplied by the tagged template.
+ * @param {...any[]} values - The interpolated values, supplied by the tagged template.
+ * @returns {string} The assembled CSS.
+ *
+ * @example
+ * ```ts
+ * const styles = css`
+ *    .my-class { color: ${color}; }
+ * `;
+ * ```
+ */
+function css(strings, ...values) {
+    let str = "";
+    strings.forEach((string, i) => {
+        str += string + (values[i] || '');
+    });
+    return str;
+}
+
+/**
+ * @class GradumRect
+ * @group Components
+ * @category Data Structures
+ *
+ * @extends DOMRect
+ * @description A rectangle that can be rotated, unlike the axis-aligned
+ * [DOMRect](https://developer.mozilla.org/en-US/docs/Web/API/DOMRect) it extends. Its geometry helpers
+ * ({@link GradumRect.closestPoint}, {@link GradumRect.distanceTo}, {@link GradumRect.overlaps}) all
+ * account for the rotation, and accept a point, a segment, or another rect.
+ */
+class GradumRect extends DOMRect {
+    /**
+     * @description The rectangle's rotation in radians, about its {@link GradumRect.anchor}.
+     */
+    angleRad = 0;
+    /**
+     * @description The point of the rectangle that `x` and `y` give the position of, and that it turns
+     * about. Defaults to `Anchor.TopLeft`, which is what makes an unrotated rectangle read exactly like the
+     * `DOMRect` it extends.
+     *
+     * Every other reading resolves through it — `left`, `top`, `right` and `bottom` included — so a
+     * rectangle describes the same box whichever anchor it carries. Use
+     * {@link GradumRect.withAnchor} to get an equivalent rectangle stated from a different one.
+     */
+    anchor;
+    /**
+     * @constructor
+     * @description Create a rectangle. Give either `angleRad` or `angleDeg` to rotate it; omitting both
+     * leaves it axis-aligned.
+     * @param {GradumRectProperties} [properties={}] - The rectangle's position, size, rotation, and anchor.
+     */
+    constructor(properties = {}) {
+        super(properties.x ?? 0, properties.y ?? 0, properties.width ?? 0, properties.height ?? 0);
+        if (properties.angleRad !== undefined)
+            this.angleRad = properties.angleRad;
+        else if (properties.angleDeg !== undefined)
+            this.angleDeg = properties.angleDeg;
+        this.anchor = properties.anchor instanceof AnchorPoint
+            ? properties.anchor : new AnchorPoint(properties.anchor ?? Anchor.TopLeft);
+    }
+    /**
+     * @function fromSegment
+     * @static
+     * @description Build a rectangle covering the segment between two points: centred on the segment,
+     * as long as it, and rotated to match its direction.
+     * @param {Point} a - The segment's start.
+     * @param {Point} b - The segment's end.
+     * @param {number} [thickness=1] - The rectangle's height, across the segment.
+     * @param {GradumRectProperties} [properties={}] - Extra properties. The computed rotation wins over
+     * any angle given here.
+     * @returns {GradumRect} The rectangle covering the segment.
+     */
+    static fromSegment(a, b, thickness = 1, properties = {}) {
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const length = Math.hypot(dx, dy);
+        const angleRad = Math.atan2(dy, dx);
+        const mid = new Point((a.x + b.x) / 2, (a.y + b.y) / 2);
+        //Anchored and turned about the segment's midpoint, which is what keeps it lying along the segment.
+        const { anchor, ...rest } = properties;
+        const rect = new GradumRect({
+            x: mid.x, y: mid.y, width: length, height: thickness,
+            anchor: Anchor.Center, ...rest, angleRad
+        });
+        //Restated from the anchor asked for, rather than simply labelled with it — the midpoint is the
+        //centre, and calling it the top-left would move the rectangle off the segment.
+        return anchor === undefined ? rect : rect.withAnchor(anchor);
+    }
+    /**
+     * @function fromDOMRect
+     * @static
+     * @description Build a rectangle from a plain `DOMRect`, such as one returned by
+     * `getBoundingClientRect()`.
+     * @param {DOMRect} rect - The rect to copy position and size from.
+     * @param {GradumRectProperties} [properties={}] - Extra properties, such as a rotation to apply.
+     * @returns {GradumRect} The converted rectangle.
+     */
+    static fromDOMRect(rect, properties = {}) {
+        const { anchor, ...rest } = properties;
+        //A `DOMRect`'s x and y are its top-left, so that is what the conversion starts from whatever anchor
+        //is asked for — restating it afterwards keeps it over the same box.
+        const converted = new GradumRect({
+            x: rect.x, y: rect.y, width: rect.width, height: rect.height, ...rest, anchor: Anchor.TopLeft
+        });
+        return anchor === undefined ? converted : converted.withAnchor(anchor);
+    }
+    /**
+     * @function of
+     * @static
+     * @description Where an object is and which way it faces, whatever kind of object it is:
+     * - what its `getBoundingClientRect()` returns, if that is a {@link GradumRect}, since it already carries
+     *   its rotation;
+     * - otherwise, a rectangle built from its `position`, `size` (or `width` and `height`), `rotation` and
+     *   `anchor` (top-left by default). Read inside an `@effect`, these subscribe it when they are signals,
+     *   which a plain `getBoundingClientRect()` doesn't;
+     * - otherwise, its painted box, unrotated.
+     * @param {any} object - The element or object to measure.
+     * @returns {GradumRect} The rectangle, or `undefined` for something with no position or no area.
+     *
+     * @example
+     * ```ts
+     * GradumRect.of(square).overlaps(GradumRect.of(line));
+     * ```
+     */
+    static of(object) {
+        if (!object || typeof object !== "object")
+            return undefined;
+        const rect = typeof object.getBoundingClientRect === "function" ? object.getBoundingClientRect() : undefined;
+        if (rect instanceof GradumRect)
+            return rect;
+        const size = Point.from(object.size) ?? Point.from({ x: object.width, y: object.height });
+        const position = Point.from(object.position);
+        if (size?.x && size.y && position)
+            return new GradumRect({
+                x: position.x,
+                y: position.y,
+                anchor: object.anchor ?? Anchor.TopLeft,
+                width: size.x,
+                height: size.y,
+                angleRad: typeof object.rotation === "number" ? object.rotation : 0
+            });
+        if (!rect?.width || !rect.height)
+            return undefined;
+        return GradumRect.fromDOMRect(rect);
+    }
+    /**
+     * @function render
+     * @description Create a translucent red `div` matching this rectangle's position, size, and rotation.
+     * Meant for debugging geometry — append the result to the document to see where the rect actually is.
+     * @returns {HTMLElement} The generated element. It is not attached to the document.
+     */
+    render() {
+        //Positioned by the untilted box around the centre and turned about that centre, which reproduces the
+        //same quadrilateral whatever the anchor is — the anchor has already been accounted for in `center`.
+        const corner = this.topLeft;
+        return element({ tag: "div", style: css `position: absolute; 
+                width: ${this.width}px; height: ${this.height}px; 
+                top: ${corner.y}px; left: ${corner.x}px; background-color: red; pointer-events: none; opacity: 0.4;
+                transform: rotate(${this.angleRad}rad)` });
+    }
+    /**
+     * @description The rectangle's rotation in degrees. Reads and writes the same rotation as
+     * {@link GradumRect.angleRad}, converted.
+     */
+    get angleDeg() {
+        return (this.angleRad * 180) / Math.PI;
+    }
+    set angleDeg(value) {
+        this.angleRad = (value * Math.PI) / 180;
+    }
+    /**
+     * @readonly
+     * @description The rectangle's centre point, wherever its anchor has put it. `x` and `y` give the
+     * anchor's position and the rectangle turns about that anchor, so the centre swings around it as the
+     * rotation changes — for the default top-left anchor and no rotation this is the familiar
+     * `x + width / 2, y + height / 2`.
+     */
+    get center() {
+        return this.origin.sub(this.anchor.offsetIn(this.size, this.angleRad));
+    }
+    /**
+     * @readonly
+     * @description Where the rectangle's anchor sits: its `x` and `y`, as a point.
+     */
+    get origin() {
+        return new Point(this.x, this.y);
+    }
+    /**
+     * @readonly
+     * @description The rectangle's width and height, as a point.
+     */
+    get size() {
+        return new Point(this.width, this.height);
+    }
+    /**
+     * @function pointAt
+     * @description Where one of the rectangle's anchors sits, in the same coordinates as `x` and `y`. Follows
+     * the rotation, so it reports where that part of the rectangle actually is rather than where it would sit
+     * unrotated.
+     * @param {Anchor | Point | AnchorPoint} anchor - The anchor to locate.
+     * @returns {Point} Its position.
+     *
+     * @example
+     * ```ts
+     * //A rect anchored at its centre still knows where its corner is.
+     * const rect = new GradumRect({x: 400, y: 300, width: 100, height: 80, anchor: Anchor.Center});
+     * rect.pointAt(Anchor.TopLeft); //(350, 260)
+     * ```
+     */
+    pointAt(anchor) {
+        const point = anchor instanceof AnchorPoint ? anchor : new AnchorPoint(anchor);
+        return this.center.add(point.offsetIn(this.size, this.angleRad));
+    }
+    /**
+     * @readonly
+     * @description The unit vector along the rectangle's own x axis, pointing along its width once rotated.
+     */
+    get xAxis() {
+        return new Point(Math.cos(this.angleRad), Math.sin(this.angleRad));
+    }
+    /**
+     * @readonly
+     * @description The unit vector along the rectangle's own y axis, pointing along its height once rotated.
+     */
+    get yAxis() {
+        return new Point(-Math.sin(this.angleRad), Math.cos(this.angleRad));
+    }
+    /**
+     * @readonly
+     * @description Half the rectangle's width and height, as a point.
+     */
+    get half() {
+        return new Point(this.width / 2, this.height / 2);
+    }
+    /**
+     * @readonly
+     * @description The corner to lay the rectangle out from: the top-left of the untilted box sitting at
+     * {@link GradumRect.center}. Rotating that box about its own middle reproduces this rectangle, whatever
+     * it is anchored to — which is what makes it the value a `translate(...) rotate(...)` transform, or a
+     * canvas `drawImage`, wants.
+     *
+     * *Note: not the same as the rectangle's actual top-left corner once it is rotated. For that, ask for
+     * {@link GradumRect.points}`[0]` or {@link GradumRect.pointAt}`(Anchor.TopLeft)`.*
+     *
+     * @example
+     * ```ts
+     * gradum(el).setStyle("transform", `translate(${rect.topLeft.x}px, ${rect.topLeft.y}px)
+     *     rotate(${rect.angleRad}rad)`);
+     * ```
+     */
+    get topLeft() {
+        return this.center.sub(this.half);
+    }
+    /**
+     * @readonly
+     * @description The left edge of the rectangle's box. Resolved through the anchor, like everything else
+     * about the rectangle, rather than read off `x` as `DOMRect` would — a rectangle anchored anywhere but
+     * its top-left has an `x` that is not its left edge.
+     *
+     * *Note: the box here is the untilted one about {@link GradumRect.center}, the same one
+     * {@link GradumRect.topLeft} gives the corner of. A rotated rectangle's four edges are not axis-aligned
+     * and cannot be given as four numbers; ask for {@link GradumRect.points} for where they actually are.*
+     */
+    get left() {
+        return this.center.x - this.width / 2;
+    }
+    /**
+     * @readonly
+     * @description The top edge of the rectangle's box, resolved through the anchor. See
+     * {@link GradumRect.left}.
+     */
+    get top() {
+        return this.center.y - this.height / 2;
+    }
+    /**
+     * @readonly
+     * @description The right edge of the rectangle's box, resolved through the anchor. See
+     * {@link GradumRect.left}.
+     */
+    get right() {
+        return this.left + this.width;
+    }
+    /**
+     * @readonly
+     * @description The bottom edge of the rectangle's box, resolved through the anchor. See
+     * {@link GradumRect.left}.
+     */
+    get bottom() {
+        return this.top + this.height;
+    }
+    /**
+     * @function withAnchor
+     * @description An equivalent rectangle — the same box, in the same place, turned the same way — stated
+     * from a different anchor, so its `x` and `y` are that anchor's point.
+     *
+     * Which anchor a rectangle carries is not free: it turns about its anchor, so a thing rotated about its
+     * own middle has to be stated centre-anchored or its box parts company with it. This is how a caller
+     * that wants plain top-left numbers — to hand to something DOM-shaped, or to do arithmetic with — asks
+     * for them, rather than redoing the offset by hand or having to know which anchor it was given.
+     * @param {Anchor | Point | AnchorPoint} anchor - The anchor to state it from.
+     * @returns {GradumRect} The equivalent rectangle.
+     *
+     * @example
+     * ```ts
+     * const box = node.getBoundingClientRect().withAnchor(Anchor.TopLeft);
+     * //box.x and box.left now agree, whatever the node reported itself as.
+     * ```
+     */
+    withAnchor(anchor) {
+        const point = anchor instanceof AnchorPoint ? anchor : new AnchorPoint(anchor);
+        const origin = this.pointAt(point);
+        return new GradumRect({
+            x: origin.x, y: origin.y, width: this.width, height: this.height,
+            angleRad: this.angleRad, anchor: point
+        });
+    }
+    /**
+     * @function toJSON
+     * @description The rectangle as a plain object, with every edge resolved through the anchor.
+     * `DOMRect`'s own would report the edges from `x` and `y` alone, which is the one place the corrected
+     * readings could still be stepped over.
+     * @returns {object} The rectangle's position, size, edges, rotation and anchor.
+     */
+    toJSON() {
+        return {
+            x: this.x, y: this.y, width: this.width, height: this.height,
+            top: this.top, right: this.right, bottom: this.bottom, left: this.left,
+            angleRad: this.angleRad, anchor: this.anchor.value
+        };
+    }
+    /**
+     * @readonly
+     * @description The rectangle's four corners in screen coordinates, clockwise from the top-left,
+     * with the rotation applied.
+     */
+    get points() {
+        const c = this.center;
+        const ux = this.xAxis;
+        const uy = this.yAxis;
+        const half = this.half;
+        const ex = new Point(ux.x * half.x, ux.y * half.x);
+        const ey = new Point(uy.x * half.y, uy.y * half.y);
+        return [c.sub(ex).sub(ey), c.add(ex).sub(ey), c.add(ex).add(ey), c.sub(ex).add(ey)];
+    }
+    closestPoint(...args) {
+        // (1) Point -> Closest point ON THIS rect to that point
+        if (args.length === 1 && args[0] instanceof Point) {
+            const point = args[0];
+            const c = this.center;
+            const ux = this.xAxis;
+            const uy = this.yAxis;
+            const d = point.sub(c);
+            const lx = d.x * ux.x + d.y * ux.y;
+            const ly = d.x * uy.x + d.y * uy.y;
+            const cx = trim(lx, this.width / 2, -this.width / 2);
+            const cy = trim(ly, this.height / 2, -this.height / 2);
+            return c.add(new Point(ux.x * cx, ux.y * cx)).add(new Point(uy.x * cy, uy.y * cy));
+        }
+        // (2) Segment AB -> Closest point ON THIS rect to segment AB
+        if (args.length === 2 && args[0] instanceof Point && args[1] instanceof Point) {
+            const a = args[0];
+            const b = args[1];
+            const thisPoly = this.points;
+            // If segment intersects this rect, distance is 0.
+            const hit = segmentIntersectsPolygon(a, b, thisPoly);
+            if (hit)
+                return hit;
+            // Candidates on THIS rect:
+            // - closest points to endpoints
+            // - corners of this rect
+            let best = this.closestPoint(a);
+            let bestDist = Point.dist(best, a);
+            const pb = this.closestPoint(b);
+            const db = Point.dist(pb, b);
+            if (db < bestDist) {
+                bestDist = db;
+                best = pb;
+            }
+            for (const corner of thisPoly) {
+                const q = closestPointOnSegment(corner, a, b);
+                const d = Point.dist(corner, q);
+                if (d < bestDist) {
+                    bestDist = d;
+                    best = corner;
+                }
+            }
+            return best;
+        }
+        // (3) Rect (AABB DOMRect or GradumRect)
+        if (args.length === 1 && (args[0] instanceof DOMRect || args[0] instanceof GradumRect)) {
+            const other = args[0];
+            const thisPoly = this.points;
+            const otherPoly = other instanceof GradumRect ? other.points : aabbCorners(other);
+            // If intersects, any point with distance 0 is fine
+            if (polygonsIntersect(thisPoly, otherPoly)) {
+                const oc = other instanceof GradumRect ? other.center
+                    : new Point(other.x + other.width / 2, other.y + other.height / 2);
+                return this.closestPoint(oc);
+            }
+            // Otherwise pick the point ON THIS rect that minimizes distance to the other shape
+            let best = thisPoly[0];
+            let bestDist = Infinity;
+            // distance from a point p to the other rect
+            const distToOther = (p) => {
+                const q = other instanceof GradumRect ? other.closestPoint(p) : closestPointOnAabb(p, other);
+                return Point.dist(p, q);
+            };
+            // 1) corners of THIS rect
+            for (const p of thisPoly) {
+                const d = distToOther(p);
+                if (d < bestDist) {
+                    bestDist = d;
+                    best = p;
+                }
+            }
+            // 2) closest points on THIS rect to corners of OTHER rect
+            for (const p of otherPoly) {
+                const q = this.closestPoint(p); // ON THIS rect
+                const d = distToOther(q);
+                if (d < bestDist) {
+                    bestDist = d;
+                    best = q;
+                }
+            }
+            return best;
+        }
+        return;
+    }
+    distanceTo(...args) {
+        // Point
+        if (args.length === 1 && args[0] instanceof Point) {
+            const p = args[0];
+            const q = this.closestPoint(p);
+            return Point.dist(p, q);
+        }
+        // Segment AB
+        if (args.length === 2 && args[0] instanceof Point && args[1] instanceof Point) {
+            const a = args[0];
+            const b = args[1];
+            const pr = this.closestPoint(a, b);
+            const ps = closestPointOnSegment(pr, a, b);
+            return Point.dist(pr, ps);
+        }
+        // Rect
+        if (args.length === 1 && (args[0] instanceof DOMRect || args[0] instanceof GradumRect)) {
+            const other = args[0];
+            const pr = this.closestPoint(other);
+            const po = other instanceof GradumRect ? other.closestPoint(pr) : closestPointOnAabb(pr, other);
+            return Point.dist(pr, po);
+        }
+        return NaN;
+    }
+    overlaps(...args) {
+        // (1) Point
+        if (args.length === 1 && args[0] instanceof Point) {
+            const p = args[0];
+            const q = this.closestPoint(p);
+            return Point.dist(p, q) <= 1e-6;
+        }
+        // (2) Segment AB
+        if (args.length === 2 && args[0] instanceof Point && args[1] instanceof Point) {
+            const a = args[0];
+            const b = args[1];
+            return segmentIntersectsPolygon(a, b, this.points) !== null;
+        }
+        // (3) Rect (DOMRect or GradumRect)
+        if (args.length === 1 && (args[0] instanceof GradumRect || args[0] instanceof DOMRect)) {
+            const other = args[0];
+            const polyA = this.points;
+            const polyB = other instanceof GradumRect ? other.points : aabbCorners(other);
+            return polygonsIntersect(polyA, polyB);
+        }
+        return false;
+    }
+}
+
 const utils$5 = new EventFunctionsUtils();
+/**
+ * @internal
+ * @function containsPoint
+ * @description Whether a virtual object covers a screen position: its own `containsPoint` if it has one, otherwise
+ * its {@link GradumRect}, rotation taken into account.
+ */
+function containsPoint(object, position) {
+    if (typeof object?.containsPoint === "function")
+        return !!object.containsPoint(position);
+    const rect = GradumRect.of(object);
+    if (!rect)
+        return false;
+    const local = position.sub(rect.center).rotate(-(rect.angleRad ?? 0));
+    return Math.abs(local.x) <= rect.width / 2 && Math.abs(local.y) <= rect.height / 2;
+}
+/**
+ * @internal
+ * @function virtualHitsAt
+ * @description The virtual descendants of an object covering a screen position, topmost first: the last child
+ * before the first, and a child's own children before the child. Feedforward copies are only shown, so they are
+ * skipped.
+ */
+function virtualHitsAt(parent, position) {
+    const hits = [];
+    const children = virtualTree.childrenOf(parent);
+    for (let index = children.length - 1; index >= 0; index--) {
+        const child = children[index];
+        if (gradum(child, true).isFeedforward)
+            continue;
+        hits.push(...virtualHitsAt(child, position));
+        if (containsPoint(child, position))
+            hits.push(child);
+    }
+    return hits;
+}
 /**
  * @internal
  * @function setupEventFunctions
@@ -14358,11 +16183,15 @@ function setupEventFunctions() {
     });
     /**
      * @description Lets an element contribute dispatch targets the DOM cannot see, by reporting the objects
-     * it is displaying at a given position. See {@link HitResolver}.
+     * it is displaying at a given position. See {@link HitResolver}. An element with virtual children and no
+     * resolver of its own reports those under the position.
      */
     Object.defineProperty(GradumSelector.prototype, "hitResolver", {
         get: function () {
-            return utils$5.data(this)?.hitResolver;
+            const resolver = utils$5.peek(this.element)?.hitResolver;
+            if (resolver || !virtualTree.childrenOf(this.element).length)
+                return resolver;
+            return (position) => virtualHitsAt(this.element, position);
         },
         set: function (value) {
             utils$5.data(this).hitResolver = value;
@@ -14370,28 +16199,6 @@ function setupEventFunctions() {
         configurable: true,
         enumerable: true
     });
-    /**
-     * @description The object standing in as this one's parent when it has no DOM parent, so a virtual hit
-     * target can still be climbed out of. Held weakly: naming a parent never keeps it alive.
-     */
-    Object.defineProperty(GradumSelector.prototype, "hitParent", {
-        get: function () {
-            return utils$5.peek(this)?.hitParent?.deref();
-        },
-        set: function (value) {
-            utils$5.data(this).hitParent = value ? new WeakRef(value) : undefined;
-        },
-        configurable: true,
-        enumerable: true
-    });
-    /**
-     * @description One step up the tree, whether this is a DOM node or an object contributed by a hit
-     * resolver. Falls back to {@link GradumSelector.hitParent} when there is no DOM parent.
-     * @returns {object} The parent, or `undefined` at the top of the chain.
-     */
-    GradumSelector.prototype.getParent = function _getParent() {
-        return utils$5.parentOf(this.element);
-    };
     /**
      * @description Adds an event listener to the element.
      * @param {string} type - The type of the event.
@@ -15539,547 +17346,6 @@ class GradumQueue {
 }
 
 /**
- * @class GradumNodeList
- * @group Components
- * @category Data Structures
- *
- * @template {object} Type - The type of the nodes held in the list.
- * @description A composable, Set-like collection of nodes. A single list can mix individual nodes, live
- * DOM collections ([HTMLCollection](https://developer.mozilla.org/en-US/docs/Web/API/HTMLCollection) or
- * [NodeList](https://developer.mozilla.org/en-US/docs/Web/API/NodeList)), and nested
- * {@link GradumNodeList}s. Iteration resolves all of them in order and de-duplicates, so entries added
- * to a sub-list or to the DOM show up without re-registering anything. Entries are held weakly, so a
- * node removed from the document drops out of the list on its own.
- */
-let GradumNodeList = (() => {
-    let _instanceExtraInitializers = [];
-    let _set_observeDomLists_decorators;
-    return class GradumNodeList {
-        static {
-            const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(null) : void 0;
-            __esDecorate(this, null, _set_observeDomLists_decorators, { kind: "setter", name: "observeDomLists", static: false, private: false, access: { has: obj => "observeDomLists" in obj, set: (obj, value) => { obj.observeDomLists = value; } }, metadata: _metadata }, null, _instanceExtraInitializers);
-            if (_metadata) Object.defineProperty(this, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
-        }
-        slots = (__runInitializers(this, _instanceExtraInitializers), []);
-        ignoredMap = new WeakMap();
-        domListObservers = new Map();
-        subNodeListHandlers = new Map();
-        /**
-         * @description Delegate fired whenever an entry is added to or removed from the list, including entries
-         * from nested {@link GradumNodeList}s, `HTMLCollection`s, and `NodeListOf` instances.
-         */
-        onChanged = new Delegate();
-        /**
-         * @constructor
-         * @param {...(Type | NodeListType<Type>)[]} [values] - Optional initial value(s) to populate the list with.
-         */
-        constructor(...values) {
-            this.add(...values);
-        }
-        /**
-         * @description Whether to watch the live `HTMLCollection`s and `NodeList`s in the list, so that
-         * {@link onChanged} also reports the nodes the DOM adds to them or takes out of them. Holds for the collection
-         * itself, so a collection that is still empty when this is turned on is watched as well.
-         */
-        set observeDomLists(value) {
-            if (value) {
-                for (const entry of this.slots) {
-                    const obj = entry.deref();
-                    if (this.isDomList(obj))
-                        this.attachObserver(obj);
-                }
-            }
-            else {
-                for (const [, observer] of this.domListObservers)
-                    observer.disconnect();
-                this.domListObservers.clear();
-            }
-        }
-        /**
-         * @description A `Set` snapshot of all entries in this list, without duplicates.
-         */
-        get list() {
-            return new Set(this);
-        }
-        set list(value) {
-            if (!value)
-                return;
-            this.clear();
-            this.addEntry(value);
-        }
-        /**
-         * @description An array snapshot of all entries in this list, without duplicates.
-         */
-        get array() {
-            return Array.from(this);
-        }
-        /**
-         * @description The number of resolved unique entries in this list. For the number of slots, see
-         * {@link slotCount}.
-         */
-        get size() {
-            let count = 0;
-            for (const _ of this)
-                count++;
-            return count;
-        }
-        /**
-         * @description The number of slots in this list. Individual entries, `HTMLCollection`s,
-         * `NodeListOf` instances, and nested {@link GradumNodeList}s each count as one slot, regardless
-         * of how many entries they contain. For the number of resolved entries, see {@link size}.
-         */
-        get slotCount() {
-            return this.slots.length;
-        }
-        /**
-         * @function isGradumNodeList
-         * @description Type guard — returns true if the given value is a {@link GradumNodeList}.
-         * @param {any} entry - The value to check.
-         * @returns {boolean} Whether the value is a {@link GradumNodeList}.
-         * @protected
-         */
-        isGradumNodeList(entry) {
-            return entry instanceof GradumNodeList;
-        }
-        /**
-         * @function isDomList
-         * @description Type guard — returns true if the given value is an `HTMLCollection` or
-         * `NodeListOf`.
-         * @param {any} entry - The value to check.
-         * @returns {boolean} Whether the value is a DOM list.
-         * @protected
-         */
-        isDomList(entry) {
-            return entry instanceof NodeList || entry instanceof HTMLCollection;
-        }
-        /**
-         * @function isSet
-         * @description Type guard — returns true if the given value is a `Set` or an array.
-         * @param {any} entry - The value to check.
-         * @returns {boolean} Whether the value is a Set or array.
-         * @protected
-         */
-        isSet(entry) {
-            return entry instanceof Set || Array.isArray(entry);
-        }
-        /**
-         * @function isEntry
-         * @description Type guard — returns true if the given value is an individual node entry (i.e. not a
-         * {@link GradumNodeList}, DOM list, Set, array, or `WeakRef`).
-         * @param {any} entry - The value to check.
-         * @returns {boolean} Whether the value is an individual entry.
-         * @protected
-         */
-        isEntry(entry) {
-            return typeof entry === "object" && entry !== null
-                && !this.isGradumNodeList(entry)
-                && !this.isDomList(entry)
-                && !this.isSet(entry)
-                && !(entry instanceof WeakRef);
-        }
-        /**
-         * @description Iterates over all resolved unique entries in slot order, skipping ignored and duplicate
-         * entries.
-         */
-        *[(_set_observeDomLists_decorators = [auto({ cancelIfUnchanged: true })], Symbol.iterator)]() {
-            const seen = new Set();
-            for (const slot of this.slots) {
-                for (const entry of this.resolveSlot(slot)) {
-                    if (!this.ignoredMap.get(entry) && !seen.has(entry)) {
-                        seen.add(entry);
-                        yield entry;
-                    }
-                }
-            }
-        }
-        /**
-         * @function resolveSlot
-         * @description Expand a single slot into the entries it currently stands for — every entry of a
-         * sub-list or DOM list, or the one node of an individual slot. Yields nothing once the slot's
-         * referent has been garbage-collected, which is how dead entries leave the list.
-         * @param {WeakRef<NodeListSlot<Type>>} slot - The slot to resolve.
-         * @returns {IterableIterator<Type>} The entries this slot resolves to, in order.
-         * @protected
-         */
-        *resolveSlot(slot) {
-            const obj = slot.deref();
-            if (!obj)
-                return;
-            if (this.isGradumNodeList(obj))
-                yield* obj;
-            else if (this.isDomList(obj))
-                yield* Array.from(obj);
-            else
-                yield obj;
-        }
-        /**
-         * @description Run a callback for each resolved unique entry, in slot order. Ignored and duplicate
-         * entries are skipped.
-         * @param {(value: Type, set: this) => void} callback - Called once per entry.
-         * @param {any} [thisArg] - Value to bind as `this` inside the callback.
-         * @returns {this} Itself, allowing for method chaining.
-         */
-        forEach(callback, thisArg) {
-            for (const entry of this) {
-                callback.call(thisArg, entry, entry, this);
-            }
-            return this;
-        }
-        /**
-         * @function add
-         * @description Adds one or more entries to the end of the list. Entries may be individual nodes,
-         * arrays, `Set`s, `HTMLCollection`s, `NodeListOf` instances, or nested
-         * {@link GradumNodeList}s.
-         * @param {...(NodeListType<Type> | Type)[]} entries - The entries to add.
-         * @returns {this} Itself, allowing for method chaining.
-         */
-        add(...entries) {
-            entries.forEach(entry => this.addEntry(entry));
-            return this;
-        }
-        /**
-         * @function addAt
-         * @description Adds one or more entries at the given resolved size index. The index refers to the position
-         * among resolved unique entries, not slots. Arrays and `Set`s are expanded inline.
-         * @param {number} index - The resolved entry index to insert at.
-         * @param {...(NodeListType<Type> | Type)[]} entries - The entries to add.
-         * @returns {this} Itself, allowing for method chaining.
-         */
-        addAt(index, ...entries) {
-            return this.addAtSlot(this.sizeIndexToSlotIndex(index), ...entries);
-        }
-        /**
-         * @function addAtSlot
-         * @description Adds one or more entries at the given slot index. Subsequent entries are inserted
-         * consecutively after the previous one. Arrays and `Set`s are expanded inline, each item
-         * occupying the next slot index.
-         * @param {number} index - The slot index to insert at.
-         * @param {...(NodeListType<Type> | Type)[]} entries - The entries to add.
-         * @returns {this} Itself, allowing for method chaining.
-         */
-        addAtSlot(index, ...entries) {
-            entries.forEach(entry => index = this.addEntry(entry, index));
-            return this;
-        }
-        /**
-         * @function remove
-         * @description Removes one or more entries from the list. Entries may be individual nodes, arrays,
-         * `Set`s, `HTMLCollection`s, `NodeListOf` instances, or nested
-         * {@link GradumNodeList}s.
-         * @param {...(NodeListType<Type> | Type)[]} entries - The entries to remove.
-         * @returns {this} Itself, allowing for method chaining.
-         */
-        remove(...entries) {
-            entries.forEach(entry => this.removeEntry(entry));
-            return this;
-        }
-        /**
-         * @function removeAtSlot
-         * @description Removes one or more slots starting at the given slot index. Each slot removed may
-         * correspond to an individual entry, a DOM list, or a nested {@link GradumNodeList}.
-         * @param {number} index - The slot index to start removing from.
-         * @param {number} [count=1] - The number of consecutive slots to remove.
-         * @returns {this} Itself, allowing for method chaining.
-         */
-        removeAtSlot(index, count = 1) {
-            const toRemove = this.slots.slice(index, index + count)
-                .map(s => s.deref()).filter(Boolean);
-            for (const slot of toRemove)
-                this.removeEntry(slot);
-            return this;
-        }
-        /**
-         * @function move
-         * @description Moves an existing entry to the given resolved size index. If the entry is a member of a
-         * nested {@link GradumNodeList}, it is moved within that sub-list. If it belongs to a DOM list, it is
-         * repositioned in the DOM accordingly.
-         * @param {Type} entry - The entry to move.
-         * @param {number} index - The resolved entry index to move the entry to.
-         * @returns {this} Itself, allowing for method chaining.
-         */
-        move(entry, index) {
-            const currentSlotIndex = this.slots.findIndex(s => s.deref() === entry);
-            if (currentSlotIndex > -1)
-                return this.moveToSlot(entry, this.sizeIndexToSlotIndex(index));
-            const container = this.findContainingSlot(entry);
-            if (!container)
-                return this;
-            if (this.isGradumNodeList(container)) {
-                container.move(entry, index);
-                return this;
-            }
-            if (this.isDomList(container)) {
-                if (!(entry instanceof Node))
-                    return this;
-                const parent = entry.parentNode;
-                if (!parent)
-                    return this;
-                const siblings = Array.from(container).filter(n => n !== entry);
-                const ref = siblings[Math.max(0, Math.min(index, siblings.length))] ?? null;
-                parent.insertBefore(entry, ref);
-                return this;
-            }
-        }
-        /**
-         * @function moveToSlot
-         * @description Moves an existing entry to the given slot index.
-         * @param {Type} entry - The entry to move.
-         * @param {number} index - The slot index to move the entry to.
-         * @returns {this} Itself, allowing for method chaining.
-         */
-        moveToSlot(entry, index) {
-            if (!entry || !this.has(entry))
-                return this;
-            const currentSlotIndex = this.slots.findIndex(s => s.deref() === entry);
-            if (currentSlotIndex === -1)
-                return this;
-            index = trim(index, this.slots.length, 0, this.slots.length);
-            if (currentSlotIndex === index)
-                return this;
-            this.slots.splice(currentSlotIndex, 1);
-            this.slots.splice(index > currentSlotIndex ? index - 1 : index, 0, new WeakRef(entry));
-            return this;
-        }
-        /**
-         * @function has
-         * @description Checks whether the given entry or entries are present in the list.
-         * - For {@link GradumNodeList}s and DOM lists, checks if they belong to this list.
-         * - For arrays and `Set`s, returns true only if every item is present.
-         * @param {Type | NodeListType<Type>} entry - The entry or entries to check.
-         * @returns {boolean} Whether the entry or entries are present in the list.
-         */
-        has(entry) {
-            if (!entry)
-                return false;
-            if (this.isGradumNodeList(entry) || this.isDomList(entry))
-                return this.slots.some(s => s.deref() === entry);
-            if (this.isSet(entry)) {
-                const arr = Array.from(entry);
-                return arr.length > 0 && arr.every(item => this.has(item));
-            }
-            if (this.ignoredMap.get(entry))
-                return false;
-            for (const resolved of this)
-                if (resolved === entry)
-                    return true;
-            return false;
-        }
-        /**
-         * @function clear
-         * @description Clears all entries from the list, firing {@link onChanged} for every resolved entry.
-         * @returns {this} Itself, allowing for method chaining.
-         */
-        clear() {
-            for (const entry of this)
-                this.onChanged.fire(entry, "removed");
-            for (const [_, observer] of this.domListObservers)
-                observer.disconnect();
-            this.domListObservers.clear();
-            for (const [subNodeList, handler] of this.subNodeListHandlers)
-                subNodeList.onChanged.remove(handler);
-            this.subNodeListHandlers.clear();
-            this.slots = [];
-            this.ignoredMap = new WeakMap();
-            return this;
-        }
-        /**
-         * @function addEntry
-         * @description Add one value of any accepted shape. Arrays and sets are expanded so each item takes
-         * its own slot; everything else occupies a single slot. Values already present are ignored, and
-         * sub-lists and DOM lists start being watched from here.
-         * @param {Type | NodeListType<Type>} entry - The entry to add.
-         * @param {number} [index] - The slot index to insert at. Defaults to the end of the slot array.
-         * @returns {number} The next available slot index after this insertion, for consecutive chaining.
-         * @protected
-         */
-        addEntry(entry, index) {
-            if (index === undefined)
-                index = this.slots.length;
-            if (!entry)
-                return index;
-            if (this.isSet(entry)) {
-                for (const item of entry)
-                    index = this.addEntry(item, index);
-                return index;
-            }
-            if (this.isEntry(entry) && !this.has(entry)) {
-                this.ignoredMap.delete(entry);
-                return this.insertOrRemoveSlot(entry, "added", index);
-            }
-            if (this.slots.some(s => s.deref() === entry))
-                return index;
-            index = this.insertOrRemoveSlot(entry, "added", index);
-            if (this.isGradumNodeList(entry)) {
-                const handler = (subEntry, state) => {
-                    if (state === "added" && this.ignoredMap.get(subEntry))
-                        return;
-                    this.onChanged.fire(subEntry, state);
-                };
-                this.subNodeListHandlers.set(entry, handler);
-                entry.onChanged.add(handler);
-            }
-            else if (this.isDomList(entry) && this.observeDomLists)
-                this.attachObserver(entry);
-            return index;
-        }
-        /**
-         * @function removeEntry
-         * @description Remove one value of any accepted shape. Arrays and sets are expanded and removed
-         * item by item. An individual entry stays suppressed even if a sub-list or DOM list it belongs to
-         * still resolves to it, and sub-lists and DOM lists stop being watched from here.
-         * @param {Type | NodeListType<Type>} entry - The entry to remove.
-         * @protected
-         */
-        removeEntry(entry) {
-            if (!entry)
-                return;
-            if (this.isSet(entry)) {
-                for (const item of entry)
-                    this.removeEntry(item);
-                return;
-            }
-            if (this.isEntry(entry)) {
-                if (this.has(entry)) {
-                    this.ignoredMap.set(entry, true);
-                    this.insertOrRemoveSlot(entry, "removed");
-                }
-                return;
-            }
-            if (this.isGradumNodeList(entry)) {
-                const handler = this.subNodeListHandlers.get(entry);
-                if (handler) {
-                    entry.onChanged.remove(handler);
-                    this.subNodeListHandlers.delete(entry);
-                }
-            }
-            else if (this.isDomList(entry)) {
-                const observer = this.domListObservers.get(entry);
-                if (observer) {
-                    observer.disconnect();
-                    this.domListObservers.delete(entry);
-                }
-            }
-            this.insertOrRemoveSlot(entry, "removed");
-        }
-        /**
-         * @function insertOrRemoveSlot
-         * @description Insert or drop a single slot and announce it, firing {@link onChanged} once per
-         * entry the slot resolves to. An out-of-range insertion index is clamped to the ends.
-         * @param {NodeListSlot<Type>} slot - The slot value to insert or remove.
-         * @param {"added" | "removed"} state - Whether to insert or remove the slot.
-         * @param {number} [index] - Slot index for insertion. Ignored on removal.
-         * @returns {number} The next available slot index after the operation, for consecutive chaining.
-         * @protected
-         */
-        insertOrRemoveSlot(slot, state, index) {
-            if (state === "added") {
-                index = trim(index, this.slots.length, 0, this.slots.length);
-                this.slots.splice(index, 0, new WeakRef(slot));
-            }
-            else {
-                index = this.slots.findIndex(s => s.deref() === slot);
-                if (index !== -1)
-                    this.slots.splice(index, 1);
-            }
-            if (this.isEntry(slot))
-                this.onChanged.fire(slot, state);
-            else
-                for (const entry of this.isDomList(slot) ? Array.from(slot) : slot) {
-                    if (!this.ignoredMap.get(entry))
-                        this.onChanged.fire(entry, state);
-                }
-            return index + 1;
-        }
-        /**
-         * @function attachObserver
-         * @description Watch a DOM list, firing {@link onChanged} for each node it gains or loses. After every batch of
-         * DOM changes, the list's members are compared with what they were, so it works for any live collection —
-         * `children`, `childNodes`, `getElementsByClassName`... — including one that is still empty. Watches the
-         * document, and the shadow roots its nodes are in. Does nothing if the list is already watched.
-         * @param {HTMLCollection | NodeListOf<Type & Node>} domList - The DOM list to watch.
-         * @protected
-         */
-        attachObserver(domList) {
-            if (this.domListObservers.has(domList))
-                return;
-            let members = new Set(Array.from(domList));
-            const watched = new Set();
-            const watch = (nodes) => {
-                for (const node of nodes) {
-                    const root = node instanceof Node ? node.getRootNode() : undefined;
-                    if (!(root instanceof ShadowRoot) || watched.has(root))
-                        continue;
-                    watched.add(root);
-                    observer.observe(root, { childList: true, subtree: true });
-                }
-            };
-            const observer = new MutationObserver(() => {
-                const current = new Set(Array.from(domList));
-                for (const node of members) {
-                    if (!current.has(node) && !this.ignoredMap.get(node))
-                        this.onChanged.fire(node, "removed");
-                }
-                for (const node of current) {
-                    if (!members.has(node) && !this.ignoredMap.get(node))
-                        this.onChanged.fire(node, "added");
-                }
-                members = current;
-                watch(current);
-            });
-            observer.observe(document, { childList: true, subtree: true });
-            watched.add(document);
-            watch(members);
-            this.domListObservers.set(domList, observer);
-        }
-        /**
-         * @function sizeIndexToSlotIndex
-         * @description Translate a position among resolved entries into the slot index that holds it. The
-         * two differ whenever a slot resolves to more than one entry, as DOM lists and sub-lists do.
-         * @param {number} sizeIndex - The resolved entry index, clamped to the current size.
-         * @returns {number} The matching slot index.
-         * @protected
-         */
-        sizeIndexToSlotIndex(sizeIndex) {
-            const size = this.size;
-            sizeIndex = trim(sizeIndex, size, 0, size);
-            let count = 0;
-            for (let i = 0; i < this.slots.length; i++) {
-                if (count === sizeIndex)
-                    return i;
-                for (const _ of this.resolveSlot(this.slots[i])) {
-                    count++;
-                    if (count === sizeIndex)
-                        return i + 1;
-                }
-            }
-            return this.slots.length;
-        }
-        /**
-         * @function findContainingSlot
-         * @description Finds the slot that directly contains or resolves to the given entry.
-         * Returns the slot itself if the entry is a direct slot, the nested {@link GradumNodeList}
-         * that contains it, or the DOM list that contains it.
-         * @param {Type} entry - The entry to locate.
-         * @returns {NodeListSlot<Type> | undefined} The containing slot, or undefined if not found.
-         * @protected
-         */
-        findContainingSlot(entry) {
-            for (const slot of this.slots) {
-                const obj = slot.deref();
-                if (!obj)
-                    continue;
-                if (obj === entry)
-                    return obj;
-                if (this.isGradumNodeList(obj) && obj.has(entry))
-                    return obj;
-                else if (this.isDomList(obj) && Array.from(obj).includes(entry))
-                    return obj;
-            }
-        }
-    };
-})();
-
-/**
  * @class GradumConstrainer
  * @group MVC
  * @category Constrainer
@@ -16119,13 +17385,14 @@ class GradumConstrainer extends GradumOperator {
     priority;
     /**
      * @description The list of objects constrained by the constrainer. To manipulate, check {@link GradumNodeList}.
-     * Defaults to the children of the element the constrainer is attached to.
+     * Defaults to the children of the element the constrainer is attached to: see {@link createObjectList}.
      */
     objectList;
     /**
      * @description The list of objects that trigger the constrainer to resolve.
      * Interacting with any of these objects would typically lead to the solving of the given constrainer.
-     * To manipulate, check {@link GradumNodeList}. Defaults to the objects in this.objectList.
+     * To manipulate, check {@link GradumNodeList}. Defaults to the objects in this.objectList: see
+     * {@link createTriggerList}.
      */
     triggerList;
     /**
@@ -16161,8 +17428,8 @@ class GradumConstrainer extends GradumOperator {
     }
     /**
      * @constructor
-     * @description Create a constrainer bound to an element. If no object list is supplied, it defaults to the
-     * element's children, and the trigger list defaults to that same object list.
+     * @description Create a constrainer bound to an element. Its object list comes from {@link createObjectList},
+     * and its trigger list from {@link createTriggerList}.
      * @param {GradumConstrainerProperties} properties - The element to attach to, plus the constrainer name,
      * priority, active state, and activation callbacks.
      */
@@ -16178,12 +17445,34 @@ class GradumConstrainer extends GradumOperator {
         if (typeof properties.priority === "number")
             this.priority = properties.priority;
         if (!this.objectList)
-            this.objectList = new GradumNodeList(this.element instanceof Element ? this.element.children
-                : this.element instanceof Node ? this.element.childNodes
-                    : []);
+            this.objectList = this.createObjectList();
         if (!this.triggerList)
-            this.triggerList = new GradumNodeList(this.objectList);
+            this.triggerList = this.createTriggerList();
         this.setup();
+    }
+    /**
+     * @function createObjectList
+     * @protected
+     * @description The objects the constrainer applies to, as it starts. Override it when they are not the
+     * element's own children, such as when the element wraps them in a content layer, or keeps only its painted
+     * ones. Called from the constructor, so it can rely on {@link element} but not on the subclass's fields.
+     * @returns {GradumNodeList} The element's children, virtual ones included, followed as they change.
+     */
+    createObjectList() {
+        const element = this.element;
+        const virtual = element && typeof element === "object" ? virtualTree.listOf(element) : undefined;
+        return new GradumNodeList(virtual, element instanceof Element ? element.children : element instanceof Node ? element.childNodes : undefined);
+    }
+    /**
+     * @function createTriggerList
+     * @protected
+     * @description The objects whose events start a solve, as the constrainer starts. Override it when others
+     * should wake it, such as a line that moves what it holds. Called from the constructor, after
+     * {@link createObjectList}.
+     * @returns {GradumNodeList} A list following {@link objectList}.
+     */
+    createTriggerList() {
+        return new GradumNodeList(this.objectList);
     }
     /**
      * @function initialize
@@ -18025,194 +19314,19 @@ class Reifect extends StatefulReifect {
     }
 }
 
-/**
- * @enum {Direction}
- * @group Core Types
- * @category Enums
- *
- * @description The axis a component lays out, scrolls, or moves along.
- * @property {Direction.vertical} vertical - Along the y axis.
- * @property {Direction.horizontal} horizontal - Along the x axis.
- */
-var Direction;
-(function (Direction) {
-    Direction["vertical"] = "vertical";
-    Direction["horizontal"] = "horizontal";
-})(Direction || (Direction = {}));
-/**
- * @enum {SideH}
- * @group Core Types
- * @category Enums
- *
- * @description One of the two horizontal sides. Use {@link Side} when vertical sides are also valid.
- * @property {SideH.left} left - The left side.
- * @property {SideH.right} right - The right side.
- */
-var SideH;
-(function (SideH) {
-    SideH["left"] = "left";
-    SideH["right"] = "right";
-})(SideH || (SideH = {}));
-/**
- * @enum {SideV}
- * @group Core Types
- * @category Enums
- *
- * @description One of the two vertical sides. Use {@link Side} when horizontal sides are also valid.
- * @property {SideV.top} top - The top side.
- * @property {SideV.bottom} bottom - The bottom side.
- */
-var SideV;
-(function (SideV) {
-    SideV["top"] = "top";
-    SideV["bottom"] = "bottom";
-})(SideV || (SideV = {}));
-/**
- * @enum {Side}
- * @group Core Types
- * @category Enums
- *
- * @description Any one of the four sides of a rectangle or element — which edge a
- * {@link GradumDrawer} slides from, for instance.
- * @property {Side.top} top - The top side.
- * @property {Side.bottom} bottom - The bottom side.
- * @property {Side.left} left - The left side.
- * @property {Side.right} right - The right side.
- */
-var Side;
-(function (Side) {
-    Side["top"] = "top";
-    Side["bottom"] = "bottom";
-    Side["left"] = "left";
-    Side["right"] = "right";
-})(Side || (Side = {}));
-/**
- * @enum {InOut}
- * @group Core Types
- * @category Enums
- *
- * @description Whether a motion travels toward a centre or away from it, such as the direction of a
- * {@link GradumMarkingMenu} gesture.
- * @property {InOut.in} in - Inward, toward the centre.
- * @property {InOut.out} out - Outward, away from the centre.
- */
-var InOut;
-(function (InOut) {
-    InOut["in"] = "in";
-    InOut["out"] = "out";
-})(InOut || (InOut = {}));
-/**
- * @enum {OnOff}
- * @group Core Types
- * @category Enums
- *
- * @description A two-state toggle, for states better named on/off than `true`/`false`.
- * @property {OnOff.on} on - Enabled.
- * @property {OnOff.off} off - Disabled.
- */
-var OnOff;
-(function (OnOff) {
-    OnOff["on"] = "on";
-    OnOff["off"] = "off";
-})(OnOff || (OnOff = {}));
-/**
- * @enum {Open}
- * @group Core Types
- * @category Enums
- *
- * @description Whether a container currently exposes its content.
- * @property {Open.open} open - Content is exposed.
- * @property {Open.closed} closed - Content is collapsed away.
- */
-var Open;
-(function (Open) {
-    Open["open"] = "open";
-    Open["closed"] = "closed";
-})(Open || (Open = {}));
-/**
- * @enum {Shown}
- * @group Core Types
- * @category Enums
- *
- * @description Whether an element is displayed. Used as the pair of states a reifect transitions
- * between, and by {@link GradumContentSwitch} to pick the active child.
- * @property {Shown.visible} visible - Displayed.
- * @property {Shown.hidden} hidden - Not displayed.
- */
-var Shown;
-(function (Shown) {
-    Shown["visible"] = "visible";
-    Shown["hidden"] = "hidden";
-})(Shown || (Shown = {}));
-/**
- * @enum {AccessLevel}
- * @group Core Types
- * @category Enums
- *
- * @description How widely a member is exposed, mirroring the TypeScript access modifiers.
- * @property {AccessLevel.public} public - Reachable from anywhere.
- * @property {AccessLevel.protected} protected - Reachable from the declaring class and its subclasses.
- * @property {AccessLevel.private} private - Reachable only from the declaring class.
- */
-var AccessLevel;
-(function (AccessLevel) {
-    AccessLevel["public"] = "public";
-    AccessLevel["protected"] = "protected";
-    AccessLevel["private"] = "private";
-})(AccessLevel || (AccessLevel = {}));
-/**
- * @enum {Range}
- * @group Core Types
- * @category Enums
- *
- * @description Which end of a bounded range a value refers to.
- * @property {Range.min} min - The lower bound.
- * @property {Range.max} max - The upper bound.
- */
-var Range;
-(function (Range) {
-    Range["min"] = "min";
-    Range["max"] = "max";
-})(Range || (Range = {}));
-/**
- * @enum {Anchor}
- * @group Core Types
- * @category Enums
- *
- * @description A reference point on a rectangle — the nine combinations of a vertical and a horizontal
- * position. Used to anchor a {@link GradumRect} or an {@link AnchorPoint}.
- * @property {Anchor.TopLeft} TopLeft - Top-left corner.
- * @property {Anchor.TopMiddle} TopMiddle - Centre of the top edge.
- * @property {Anchor.TopRight} TopRight - Top-right corner.
- * @property {Anchor.CenterLeft} CenterLeft - Centre of the left edge.
- * @property {Anchor.Center} Center - Centre of the rectangle.
- * @property {Anchor.CenterRight} CenterRight - Centre of the right edge.
- * @property {Anchor.BottomLeft} BottomLeft - Bottom-left corner.
- * @property {Anchor.BottomMiddle} BottomMiddle - Centre of the bottom edge.
- * @property {Anchor.BottomRight} BottomRight - Bottom-right corner.
- */
-var Anchor;
-(function (Anchor) {
-    Anchor["TopLeft"] = "topLeft";
-    Anchor["TopRight"] = "topRight";
-    Anchor["TopMiddle"] = "topMiddle";
-    Anchor["BottomLeft"] = "bottomLeft";
-    Anchor["BottomMiddle"] = "bottomMiddle";
-    Anchor["BottomRight"] = "bottomRight";
-    Anchor["Center"] = "center";
-    Anchor["CenterLeft"] = "centerLeft";
-    Anchor["CenterRight"] = "centerRight";
-})(Anchor || (Anchor = {}));
-
 const utils$1 = new ReifectFunctionsUtils();
 const showTransition = new StatefulReifect({
     states: [Shown.visible, Shown.hidden],
     styles: (state) => `visibility: ${state}`
 });
-const displayTransition = new StatefulReifect({
-    states: [Shown.visible, Shown.hidden],
-    styles: (state) => `display: ${state === Shown.visible ? "" : "none"}`
-});
+function makeDisplayTransition(display = "") {
+    return new StatefulReifect({
+        states: [Shown.visible, Shown.hidden],
+        //As an object: written as a string, an empty value would be dropped rather than clear the display.
+        styles: (state) => ({ display: state === Shown.visible ? display : "none" })
+    });
+}
+const displayTransition = makeDisplayTransition();
 /**
  * @internal
  * @function setupReifectFunctions
@@ -18260,6 +19374,9 @@ function setupReifectFunctions() {
         configurable: true,
         enumerable: true
     });
+    GradumSelector.prototype.makeDisplayTransition = function _makeDisplayTransition(display = "") {
+        return makeDisplayTransition(display);
+    };
     /**
      * @description Boolean indicating whether the node is shown or not, based on its showTransition.
      */
@@ -23216,807 +24333,6 @@ let GradumPopup = (() => {
 //esbuild pass renames it to `_GradumPopup` — would otherwise derive a tag the browser rejects.
 define(GradumPopup, "gradum-popup", "GradumPopup");
 
-/**
- * @class AnchorPoint
- * @group Components
- * @category Data Structures
- *
- * @description A position within a box, expressed either as one of the nine named {@link Anchor} values
- * or as a free {@link Point} in percentages from `-100` to `100`. The two forms are interchangeable —
- * assign whichever is convenient and read back whichever you need.
- */
-let AnchorPoint = (() => {
-    let _instanceExtraInitializers = [];
-    let _set_value_decorators;
-    return class AnchorPoint {
-        static {
-            const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(null) : void 0;
-            _set_value_decorators = [auto({
-                    preprocessValue: function (value) {
-                        if (typeof value === "object" && value instanceof Point)
-                            return value;
-                        if (Object.values(Anchor).includes(value))
-                            return AnchorPoint.enumToPoint(value);
-                        return this._value;
-                    }
-                })];
-            __esDecorate(this, null, _set_value_decorators, { kind: "setter", name: "value", static: false, private: false, access: { has: obj => "value" in obj, set: (obj, value) => { obj.value = value; } }, metadata: _metadata }, null, _instanceExtraInitializers);
-            if (_metadata) Object.defineProperty(this, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
-        }
-        /**
-         * @constructor
-         * @description Create an anchor point.
-         * @param {Point | Anchor} [anchor] - The starting position, as a named anchor or a point.
-         */
-        constructor(anchor) {
-            __runInitializers(this, _instanceExtraInitializers);
-            this.value = anchor;
-        }
-        /**
-         * @description The anchor's position as a point. Assigning a named {@link Anchor} converts it; assigning
-         * anything unrecognized leaves the current value untouched.
-         */
-        set value(value) { }
-        get value() { return; }
-        /**
-         * @readonly
-         * @description This position as a fraction of the box, from `-0.5` at the left or top edge through `0`
-         * at the centre to `+0.5` at the right or bottom. The same value as {@link AnchorPoint.value}, which is
-         * a percentage, scaled into the form that multiplies a size directly.
-         *
-         * @example
-         * ```ts
-         * //Where a box's anchor sits, measured from its middle.
-         * const offset = new AnchorPoint(Anchor.TopLeft).fraction.mul(size); //(-w/2, -h/2)
-         * ```
-         */
-        get fraction() {
-            return this.value.div(200);
-        }
-        /**
-         * @function offsetIn
-         * @description The vector from the middle of a box out to this anchor. Turned by `rotation`, so it
-         * points where the anchor actually is on a box that has been rotated about its middle, rather than
-         * where it would sit on an upright one.
-         * @param {Coordinate} size - The box's width and height.
-         * @param {number} [rotation=0] - The box's rotation in radians.
-         * @returns {Point} The offset from the middle of the box.
-         *
-         * @example
-         * ```ts
-         * //The screen position of a rotated box's top-left corner.
-         * const corner = middle.add(new AnchorPoint(Anchor.TopLeft).offsetIn(size, angleRad));
-         * ```
-         */
-        offsetIn(size, rotation = 0) {
-            return this.fraction.mul(size).rotate(rotation);
-        }
-        /**
-         * @readonly
-         * @description The named {@link Anchor} nearest this position, snapping each axis to its closest edge
-         * or centre.
-         */
-        get enum() {
-            return AnchorPoint.pointToEnum(this.value);
-        }
-        /**
-         * @function pointToEnum
-         * @static
-         * @description Snap a point to the nearest named anchor. Each axis rounds to the closest of its two
-         * edges or its centre.
-         * @param {Point} value - The point to convert.
-         * @returns {Anchor} The nearest named anchor. Defaults to `Anchor.Center` for a missing point.
-         */
-        static pointToEnum(value) {
-            if (!value)
-                return Anchor.Center;
-            const snapAxis = (n) => n < -50 ? -100 : n > 50 ? 100 : 0;
-            const x = snapAxis(value.x);
-            const y = snapAxis(value.y);
-            if (y === -100) {
-                if (x === -100)
-                    return Anchor.TopLeft;
-                if (x === 0)
-                    return Anchor.TopMiddle;
-                return Anchor.TopRight;
-            }
-            if (y === 0) {
-                if (x === -100)
-                    return Anchor.CenterLeft;
-                if (x === 0)
-                    return Anchor.Center;
-                return Anchor.CenterRight;
-            }
-            if (x === -100)
-                return Anchor.BottomLeft;
-            if (x === 0)
-                return Anchor.BottomMiddle;
-            return Anchor.BottomRight;
-        }
-        /**
-         * @function enumToPoint
-         * @static
-         * @description Convert a named anchor to its point, in percentages from `-100` to `100`.
-         * @param {Anchor} value - The anchor to convert.
-         * @returns {Point} The corresponding point. Returns the origin for a missing anchor.
-         */
-        static enumToPoint(value) {
-            if (!value)
-                return new Point();
-            switch (value) {
-                case Anchor.TopLeft:
-                    return new Point(-100, -100);
-                case Anchor.TopMiddle:
-                    return new Point(0, -100);
-                case Anchor.TopRight:
-                    return new Point(100, -100);
-                case Anchor.CenterLeft:
-                    return new Point(-100, 0);
-                case Anchor.Center:
-                    return new Point(0, 0);
-                case Anchor.CenterRight:
-                    return new Point(100, 0);
-                case Anchor.BottomLeft:
-                    return new Point(-100, 100);
-                case Anchor.BottomMiddle:
-                    return new Point(0, 100);
-                case Anchor.BottomRight:
-                    return new Point(100, 100);
-            }
-        }
-    };
-})();
-
-/**
- * @function closestPointOnSegment
- * @group Utilities
- * @category Geometry
- *
- * @description Find the point of a line segment nearest to a given point. The result is clamped to the
- * segment, so it never lands on the infinite line beyond the endpoints.
- * @param {Point} p - The point to measure from.
- * @param {Point} a - Start of the segment.
- * @param {Point} b - End of the segment.
- * @returns {Point} A new point on the segment; the arguments are left unchanged. A zero-length segment
- * returns `a` itself.
- */
-function closestPointOnSegment(p, a, b) {
-    const ab = b.sub(a);
-    const ap = p.sub(a);
-    const abLen2 = ab.x * ab.x + ab.y * ab.y;
-    if (abLen2 <= 1e-12)
-        return a;
-    let t = (ap.x * ab.x + ap.y * ab.y) / abLen2;
-    t = Math.max(0, Math.min(1, t));
-    return new Point(a.x + ab.x * t, a.y + ab.y * t);
-}
-/**
- * @function intersectSegments
- * @group Utilities
- * @category Geometry
- *
- * @description Find where two line segments cross, if they do. Only a crossing within both segments counts;
- * an intersection that would fall beyond either one is not reported.
- * @param {Point} a - Start of the first segment.
- * @param {Point} b - End of the first segment.
- * @param {Point} c - Start of the second segment.
- * @param {Point} d - End of the second segment.
- * @returns {Point} A new point at the crossing, or `null` if the segments do not cross. Parallel segments
- * always return `null`, including collinear ones that overlap.
- */
-function intersectSegments(a, b, c, d) {
-    const r = b.sub(a);
-    const s = d.sub(c);
-    const rxs = r.x * s.y - r.y * s.x;
-    if (Math.abs(rxs) < 1e-12)
-        return null; // parallel (ignore collinear)
-    const q_p = c.sub(a);
-    const t = (q_p.x * s.y - q_p.y * s.x) / rxs;
-    const u = (q_p.x * r.y - q_p.y * r.x) / rxs;
-    if (t >= 0 && t <= 1 && u >= 0 && u <= 1)
-        return new Point(a.x + t * r.x, a.y + t * r.y);
-    return null;
-}
-
-/**
- * @function isPointInConvexPolygon
- * @group Utilities
- * @category Geometry
- *
- * @description Check whether a point lies inside a convex polygon, borders included.
- * *Note: the polygon must be convex; a concave one gives wrong answers.*
- * @param {Point} p - The point to test.
- * @param {Point[]} poly - The polygon's vertices, in order around its outline.
- * @returns {boolean} `true` if the point is inside or on the border.
- */
-function isPointInConvexPolygon(p, poly) {
-    let sign = 0;
-    for (let i = 0; i < poly.length; i++) {
-        const a = poly[i];
-        const b = poly[(i + 1) % poly.length];
-        const ab = b.sub(a);
-        const ap = p.sub(a);
-        const z = ab.x * ap.y - ab.y * ap.x;
-        if (Math.abs(z) < 1e-12)
-            continue;
-        const s = z > 0 ? 1 : -1;
-        if (sign === 0)
-            sign = s;
-        else if (sign !== s)
-            return false;
-    }
-    return true;
-}
-/**
- * @function segmentIntersectsPolygon
- * @group Utilities
- * @category Geometry
- *
- * @description Find where a line segment first meets a polygon. A segment lying wholly inside the polygon
- * crosses no edge, so one of its endpoints is returned instead — meaning a non-null result means "touches",
- * not strictly "crosses an edge".
- * @param {Point} a - Start of the segment.
- * @param {Point} b - End of the segment.
- * @param {Point[]} poly - The polygon's vertices, in order around its outline.
- * @returns {Point | null} The meeting point, or `null` if the segment misses the polygon entirely.
- */
-function segmentIntersectsPolygon(a, b, poly) {
-    for (let i = 0; i < poly.length; i++) {
-        const c = poly[i];
-        const d = poly[(i + 1) % poly.length];
-        const hit = intersectSegments(a, b, c, d);
-        if (hit)
-            return hit;
-    }
-    if (isPointInConvexPolygon(a, poly))
-        return a;
-    if (isPointInConvexPolygon(b, poly))
-        return b;
-    return null;
-}
-/**
- * @function projectPolygonOntoAxis
- * @group Utilities
- * @category Geometry
- *
- * @description Flatten a polygon onto an axis and return the span it covers there. This is the building block
- * of the separating-axis test in {@link hasSeparatingAxisForPolygons}.
- * @param {Point[]} points - The polygon's vertices.
- * @param {Point} axis - The axis to project onto. Need not be normalized.
- * @returns {[number, number]} The minimum and maximum positions along the axis.
- */
-function projectPolygonOntoAxis(points, axis) {
-    const len = Math.hypot(axis.x, axis.y) || 1;
-    const ux = axis.x / len, uy = axis.y / len;
-    let min = Infinity, max = -Infinity;
-    for (const p of points) {
-        const v = p.x * ux + p.y * uy;
-        if (v < min)
-            min = v;
-        if (v > max)
-            max = v;
-    }
-    return [min, max];
-}
-/**
- * @function hasSeparatingAxisForPolygons
- * @group Utilities
- * @category Geometry
- *
- * @description Check whether any edge of the first polygon yields an axis that separates the two, proving
- * they cannot overlap. This is one half of the test — it must be run both ways round, which is what
- * {@link polygonsIntersect} does.
- * @param {Point[]} polyA - The polygon whose edges supply the candidate axes.
- * @param {Point[]} polyB - The polygon to test against.
- * @returns {boolean} `true` if a separating axis exists, meaning the polygons are apart.
- */
-function hasSeparatingAxisForPolygons(polyA, polyB) {
-    for (let i = 0; i < polyA.length; i++) {
-        const p1 = polyA[i];
-        const p2 = polyA[(i + 1) % polyA.length];
-        const edge = p2.sub(p1);
-        const axis = new Point(-edge.y, edge.x);
-        const [aMin, aMax] = projectPolygonOntoAxis(polyA, axis);
-        const [bMin, bMax] = projectPolygonOntoAxis(polyB, axis);
-        if (aMax < bMin || bMax < aMin)
-            return true;
-    }
-    return false;
-}
-/**
- * @function polygonsIntersect
- * @group Utilities
- * @category Geometry
- *
- * @description Check whether two convex polygons overlap, using the separating-axis test in both directions.
- * *Note: both polygons must be convex.*
- * @param {Point[]} a - The first polygon's vertices.
- * @param {Point[]} b - The second polygon's vertices.
- * @returns {boolean} `true` if the polygons overlap.
- */
-function polygonsIntersect(a, b) {
-    return !hasSeparatingAxisForPolygons(a, b) && !hasSeparatingAxisForPolygons(b, a);
-}
-
-/**
- * @function aabbCorners
- * @group Utilities
- * @category Geometry
- *
- * @description List the four corners of an axis-aligned rectangle, in clockwise order starting top-left.
- * Use it to feed a `DOMRect` into the polygon helpers, which expect point lists.
- * @param {DOMRect} r - The rectangle to read.
- * @returns {[Point, Point, Point, Point]} The corners: top-left, top-right, bottom-right, bottom-left.
- */
-function aabbCorners(r) {
-    const x0 = r.x, y0 = r.y;
-    const x1 = r.x + r.width, y1 = r.y + r.height;
-    return [new Point(x0, y0), new Point(x1, y0), new Point(x1, y1), new Point(x0, y1)];
-}
-/**
- * @function closestPointOnAabb
- * @group Utilities
- * @category Geometry
- *
- * @description Find the point of an axis-aligned rectangle nearest to a given point. A point already inside
- * the rectangle is returned unchanged, so the result is the point itself rather than a point on the border —
- * use {@link closestPointOnEdge} when you always want a point on the outline.
- * @param {Point} p - The point to measure from.
- * @param {DOMRect} r - The rectangle to measure against.
- * @returns {Point} A new point; neither argument is modified.
- */
-function closestPointOnAabb(p, r) {
-    const x0 = r.x, y0 = r.y;
-    const x1 = r.x + r.width, y1 = r.y + r.height;
-    const x = Math.max(x0, Math.min(x1, p.x));
-    const y = Math.max(y0, Math.min(y1, p.y));
-    return new Point(x, y);
-}
-
-/**
- * @function css
- * @group Utilities
- * @category CSS
- *
- * @description Tagged template that joins a CSS template literal into one string. It exists mainly so editors
- * syntax-highlight and format the rules inside the literal; the interpolated values are inserted as-is.
- * @param {TemplateStringsArray} strings - The literal's static parts, supplied by the tagged template.
- * @param {...any[]} values - The interpolated values, supplied by the tagged template.
- * @returns {string} The assembled CSS.
- *
- * @example
- * ```ts
- * const styles = css`
- *    .my-class { color: ${color}; }
- * `;
- * ```
- */
-function css(strings, ...values) {
-    let str = "";
-    strings.forEach((string, i) => {
-        str += string + (values[i] || '');
-    });
-    return str;
-}
-
-/**
- * @class GradumRect
- * @group Components
- * @category Data Structures
- *
- * @extends DOMRect
- * @description A rectangle that can be rotated, unlike the axis-aligned
- * [DOMRect](https://developer.mozilla.org/en-US/docs/Web/API/DOMRect) it extends. Its geometry helpers
- * ({@link GradumRect.closestPoint}, {@link GradumRect.distanceTo}, {@link GradumRect.overlaps}) all
- * account for the rotation, and accept a point, a segment, or another rect.
- */
-class GradumRect extends DOMRect {
-    /**
-     * @description The rectangle's rotation in radians, about its {@link GradumRect.anchor}.
-     */
-    angleRad = 0;
-    /**
-     * @description The point of the rectangle that `x` and `y` give the position of, and that it turns
-     * about. Defaults to `Anchor.TopLeft`, which is what makes an unrotated rectangle read exactly like the
-     * `DOMRect` it extends.
-     *
-     * Every other reading resolves through it — `left`, `top`, `right` and `bottom` included — so a
-     * rectangle describes the same box whichever anchor it carries. Use
-     * {@link GradumRect.withAnchor} to get an equivalent rectangle stated from a different one.
-     */
-    anchor;
-    /**
-     * @constructor
-     * @description Create a rectangle. Give either `angleRad` or `angleDeg` to rotate it; omitting both
-     * leaves it axis-aligned.
-     * @param {GradumRectProperties} [properties={}] - The rectangle's position, size, rotation, and anchor.
-     */
-    constructor(properties = {}) {
-        super(properties.x ?? 0, properties.y ?? 0, properties.width ?? 0, properties.height ?? 0);
-        if (properties.angleRad !== undefined)
-            this.angleRad = properties.angleRad;
-        else if (properties.angleDeg !== undefined)
-            this.angleDeg = properties.angleDeg;
-        this.anchor = properties.anchor instanceof AnchorPoint
-            ? properties.anchor : new AnchorPoint(properties.anchor ?? Anchor.TopLeft);
-    }
-    /**
-     * @function fromSegment
-     * @static
-     * @description Build a rectangle covering the segment between two points: centred on the segment,
-     * as long as it, and rotated to match its direction.
-     * @param {Point} a - The segment's start.
-     * @param {Point} b - The segment's end.
-     * @param {number} [thickness=1] - The rectangle's height, across the segment.
-     * @param {GradumRectProperties} [properties={}] - Extra properties. The computed rotation wins over
-     * any angle given here.
-     * @returns {GradumRect} The rectangle covering the segment.
-     */
-    static fromSegment(a, b, thickness = 1, properties = {}) {
-        const dx = b.x - a.x;
-        const dy = b.y - a.y;
-        const length = Math.hypot(dx, dy);
-        const angleRad = Math.atan2(dy, dx);
-        const mid = new Point((a.x + b.x) / 2, (a.y + b.y) / 2);
-        //Anchored and turned about the segment's midpoint, which is what keeps it lying along the segment.
-        const { anchor, ...rest } = properties;
-        const rect = new GradumRect({
-            x: mid.x, y: mid.y, width: length, height: thickness,
-            anchor: Anchor.Center, ...rest, angleRad
-        });
-        //Restated from the anchor asked for, rather than simply labelled with it — the midpoint is the
-        //centre, and calling it the top-left would move the rectangle off the segment.
-        return anchor === undefined ? rect : rect.withAnchor(anchor);
-    }
-    /**
-     * @function fromDOMRect
-     * @static
-     * @description Build a rectangle from a plain `DOMRect`, such as one returned by
-     * `getBoundingClientRect()`.
-     * @param {DOMRect} rect - The rect to copy position and size from.
-     * @param {GradumRectProperties} [properties={}] - Extra properties, such as a rotation to apply.
-     * @returns {GradumRect} The converted rectangle.
-     */
-    static fromDOMRect(rect, properties = {}) {
-        const { anchor, ...rest } = properties;
-        //A `DOMRect`'s x and y are its top-left, so that is what the conversion starts from whatever anchor
-        //is asked for — restating it afterwards keeps it over the same box.
-        const converted = new GradumRect({
-            x: rect.x, y: rect.y, width: rect.width, height: rect.height, ...rest, anchor: Anchor.TopLeft
-        });
-        return anchor === undefined ? converted : converted.withAnchor(anchor);
-    }
-    /**
-     * @function render
-     * @description Create a translucent red `div` matching this rectangle's position, size, and rotation.
-     * Meant for debugging geometry — append the result to the document to see where the rect actually is.
-     * @returns {HTMLElement} The generated element. It is not attached to the document.
-     */
-    render() {
-        //Positioned by the untilted box around the centre and turned about that centre, which reproduces the
-        //same quadrilateral whatever the anchor is — the anchor has already been accounted for in `center`.
-        const corner = this.topLeft;
-        return element({ tag: "div", style: css `position: absolute; 
-                width: ${this.width}px; height: ${this.height}px; 
-                top: ${corner.y}px; left: ${corner.x}px; background-color: red; pointer-events: none; opacity: 0.4;
-                transform: rotate(${this.angleRad}rad)` });
-    }
-    /**
-     * @description The rectangle's rotation in degrees. Reads and writes the same rotation as
-     * {@link GradumRect.angleRad}, converted.
-     */
-    get angleDeg() {
-        return (this.angleRad * 180) / Math.PI;
-    }
-    set angleDeg(value) {
-        this.angleRad = (value * Math.PI) / 180;
-    }
-    /**
-     * @readonly
-     * @description The rectangle's centre point, wherever its anchor has put it. `x` and `y` give the
-     * anchor's position and the rectangle turns about that anchor, so the centre swings around it as the
-     * rotation changes — for the default top-left anchor and no rotation this is the familiar
-     * `x + width / 2, y + height / 2`.
-     */
-    get center() {
-        return this.origin.sub(this.anchor.offsetIn(this.size, this.angleRad));
-    }
-    /**
-     * @readonly
-     * @description Where the rectangle's anchor sits: its `x` and `y`, as a point.
-     */
-    get origin() {
-        return new Point(this.x, this.y);
-    }
-    /**
-     * @readonly
-     * @description The rectangle's width and height, as a point.
-     */
-    get size() {
-        return new Point(this.width, this.height);
-    }
-    /**
-     * @function pointAt
-     * @description Where one of the rectangle's anchors sits, in the same coordinates as `x` and `y`. Follows
-     * the rotation, so it reports where that part of the rectangle actually is rather than where it would sit
-     * unrotated.
-     * @param {Anchor | Point | AnchorPoint} anchor - The anchor to locate.
-     * @returns {Point} Its position.
-     *
-     * @example
-     * ```ts
-     * //A rect anchored at its centre still knows where its corner is.
-     * const rect = new GradumRect({x: 400, y: 300, width: 100, height: 80, anchor: Anchor.Center});
-     * rect.pointAt(Anchor.TopLeft); //(350, 260)
-     * ```
-     */
-    pointAt(anchor) {
-        const point = anchor instanceof AnchorPoint ? anchor : new AnchorPoint(anchor);
-        return this.center.add(point.offsetIn(this.size, this.angleRad));
-    }
-    /**
-     * @readonly
-     * @description The unit vector along the rectangle's own x axis, pointing along its width once rotated.
-     */
-    get xAxis() {
-        return new Point(Math.cos(this.angleRad), Math.sin(this.angleRad));
-    }
-    /**
-     * @readonly
-     * @description The unit vector along the rectangle's own y axis, pointing along its height once rotated.
-     */
-    get yAxis() {
-        return new Point(-Math.sin(this.angleRad), Math.cos(this.angleRad));
-    }
-    /**
-     * @readonly
-     * @description Half the rectangle's width and height, as a point.
-     */
-    get half() {
-        return new Point(this.width / 2, this.height / 2);
-    }
-    /**
-     * @readonly
-     * @description The corner to lay the rectangle out from: the top-left of the untilted box sitting at
-     * {@link GradumRect.center}. Rotating that box about its own middle reproduces this rectangle, whatever
-     * it is anchored to — which is what makes it the value a `translate(...) rotate(...)` transform, or a
-     * canvas `drawImage`, wants.
-     *
-     * *Note: not the same as the rectangle's actual top-left corner once it is rotated. For that, ask for
-     * {@link GradumRect.points}`[0]` or {@link GradumRect.pointAt}`(Anchor.TopLeft)`.*
-     *
-     * @example
-     * ```ts
-     * gradum(el).setStyle("transform", `translate(${rect.topLeft.x}px, ${rect.topLeft.y}px)
-     *     rotate(${rect.angleRad}rad)`);
-     * ```
-     */
-    get topLeft() {
-        return this.center.sub(this.half);
-    }
-    /**
-     * @readonly
-     * @description The left edge of the rectangle's box. Resolved through the anchor, like everything else
-     * about the rectangle, rather than read off `x` as `DOMRect` would — a rectangle anchored anywhere but
-     * its top-left has an `x` that is not its left edge.
-     *
-     * *Note: the box here is the untilted one about {@link GradumRect.center}, the same one
-     * {@link GradumRect.topLeft} gives the corner of. A rotated rectangle's four edges are not axis-aligned
-     * and cannot be given as four numbers; ask for {@link GradumRect.points} for where they actually are.*
-     */
-    get left() {
-        return this.center.x - this.width / 2;
-    }
-    /**
-     * @readonly
-     * @description The top edge of the rectangle's box, resolved through the anchor. See
-     * {@link GradumRect.left}.
-     */
-    get top() {
-        return this.center.y - this.height / 2;
-    }
-    /**
-     * @readonly
-     * @description The right edge of the rectangle's box, resolved through the anchor. See
-     * {@link GradumRect.left}.
-     */
-    get right() {
-        return this.left + this.width;
-    }
-    /**
-     * @readonly
-     * @description The bottom edge of the rectangle's box, resolved through the anchor. See
-     * {@link GradumRect.left}.
-     */
-    get bottom() {
-        return this.top + this.height;
-    }
-    /**
-     * @function withAnchor
-     * @description An equivalent rectangle — the same box, in the same place, turned the same way — stated
-     * from a different anchor, so its `x` and `y` are that anchor's point.
-     *
-     * Which anchor a rectangle carries is not free: it turns about its anchor, so a thing rotated about its
-     * own middle has to be stated centre-anchored or its box parts company with it. This is how a caller
-     * that wants plain top-left numbers — to hand to something DOM-shaped, or to do arithmetic with — asks
-     * for them, rather than redoing the offset by hand or having to know which anchor it was given.
-     * @param {Anchor | Point | AnchorPoint} anchor - The anchor to state it from.
-     * @returns {GradumRect} The equivalent rectangle.
-     *
-     * @example
-     * ```ts
-     * const box = node.getBoundingClientRect().withAnchor(Anchor.TopLeft);
-     * //box.x and box.left now agree, whatever the node reported itself as.
-     * ```
-     */
-    withAnchor(anchor) {
-        const point = anchor instanceof AnchorPoint ? anchor : new AnchorPoint(anchor);
-        const origin = this.pointAt(point);
-        return new GradumRect({
-            x: origin.x, y: origin.y, width: this.width, height: this.height,
-            angleRad: this.angleRad, anchor: point
-        });
-    }
-    /**
-     * @function toJSON
-     * @description The rectangle as a plain object, with every edge resolved through the anchor.
-     * `DOMRect`'s own would report the edges from `x` and `y` alone, which is the one place the corrected
-     * readings could still be stepped over.
-     * @returns {object} The rectangle's position, size, edges, rotation and anchor.
-     */
-    toJSON() {
-        return {
-            x: this.x, y: this.y, width: this.width, height: this.height,
-            top: this.top, right: this.right, bottom: this.bottom, left: this.left,
-            angleRad: this.angleRad, anchor: this.anchor.value
-        };
-    }
-    /**
-     * @readonly
-     * @description The rectangle's four corners in screen coordinates, clockwise from the top-left,
-     * with the rotation applied.
-     */
-    get points() {
-        const c = this.center;
-        const ux = this.xAxis;
-        const uy = this.yAxis;
-        const half = this.half;
-        const ex = new Point(ux.x * half.x, ux.y * half.x);
-        const ey = new Point(uy.x * half.y, uy.y * half.y);
-        return [c.sub(ex).sub(ey), c.add(ex).sub(ey), c.add(ex).add(ey), c.sub(ex).add(ey)];
-    }
-    closestPoint(...args) {
-        // (1) Point -> Closest point ON THIS rect to that point
-        if (args.length === 1 && args[0] instanceof Point) {
-            const point = args[0];
-            const c = this.center;
-            const ux = this.xAxis;
-            const uy = this.yAxis;
-            const d = point.sub(c);
-            const lx = d.x * ux.x + d.y * ux.y;
-            const ly = d.x * uy.x + d.y * uy.y;
-            const cx = trim(lx, this.width / 2, -this.width / 2);
-            const cy = trim(ly, this.height / 2, -this.height / 2);
-            return c.add(new Point(ux.x * cx, ux.y * cx)).add(new Point(uy.x * cy, uy.y * cy));
-        }
-        // (2) Segment AB -> Closest point ON THIS rect to segment AB
-        if (args.length === 2 && args[0] instanceof Point && args[1] instanceof Point) {
-            const a = args[0];
-            const b = args[1];
-            const thisPoly = this.points;
-            // If segment intersects this rect, distance is 0.
-            const hit = segmentIntersectsPolygon(a, b, thisPoly);
-            if (hit)
-                return hit;
-            // Candidates on THIS rect:
-            // - closest points to endpoints
-            // - corners of this rect
-            let best = this.closestPoint(a);
-            let bestDist = Point.dist(best, a);
-            const pb = this.closestPoint(b);
-            const db = Point.dist(pb, b);
-            if (db < bestDist) {
-                bestDist = db;
-                best = pb;
-            }
-            for (const corner of thisPoly) {
-                const q = closestPointOnSegment(corner, a, b);
-                const d = Point.dist(corner, q);
-                if (d < bestDist) {
-                    bestDist = d;
-                    best = corner;
-                }
-            }
-            return best;
-        }
-        // (3) Rect (AABB DOMRect or GradumRect)
-        if (args.length === 1 && (args[0] instanceof DOMRect || args[0] instanceof GradumRect)) {
-            const other = args[0];
-            const thisPoly = this.points;
-            const otherPoly = other instanceof GradumRect ? other.points : aabbCorners(other);
-            // If intersects, any point with distance 0 is fine
-            if (polygonsIntersect(thisPoly, otherPoly)) {
-                const oc = other instanceof GradumRect ? other.center
-                    : new Point(other.x + other.width / 2, other.y + other.height / 2);
-                return this.closestPoint(oc);
-            }
-            // Otherwise pick the point ON THIS rect that minimizes distance to the other shape
-            let best = thisPoly[0];
-            let bestDist = Infinity;
-            // distance from a point p to the other rect
-            const distToOther = (p) => {
-                const q = other instanceof GradumRect ? other.closestPoint(p) : closestPointOnAabb(p, other);
-                return Point.dist(p, q);
-            };
-            // 1) corners of THIS rect
-            for (const p of thisPoly) {
-                const d = distToOther(p);
-                if (d < bestDist) {
-                    bestDist = d;
-                    best = p;
-                }
-            }
-            // 2) closest points on THIS rect to corners of OTHER rect
-            for (const p of otherPoly) {
-                const q = this.closestPoint(p); // ON THIS rect
-                const d = distToOther(q);
-                if (d < bestDist) {
-                    bestDist = d;
-                    best = q;
-                }
-            }
-            return best;
-        }
-        return;
-    }
-    distanceTo(...args) {
-        // Point
-        if (args.length === 1 && args[0] instanceof Point) {
-            const p = args[0];
-            const q = this.closestPoint(p);
-            return Point.dist(p, q);
-        }
-        // Segment AB
-        if (args.length === 2 && args[0] instanceof Point && args[1] instanceof Point) {
-            const a = args[0];
-            const b = args[1];
-            const pr = this.closestPoint(a, b);
-            const ps = closestPointOnSegment(pr, a, b);
-            return Point.dist(pr, ps);
-        }
-        // Rect
-        if (args.length === 1 && (args[0] instanceof DOMRect || args[0] instanceof GradumRect)) {
-            const other = args[0];
-            const pr = this.closestPoint(other);
-            const po = other instanceof GradumRect ? other.closestPoint(pr) : closestPointOnAabb(pr, other);
-            return Point.dist(pr, po);
-        }
-        return NaN;
-    }
-    overlaps(...args) {
-        // (1) Point
-        if (args.length === 1 && args[0] instanceof Point) {
-            const p = args[0];
-            const q = this.closestPoint(p);
-            return Point.dist(p, q) <= 1e-6;
-        }
-        // (2) Segment AB
-        if (args.length === 2 && args[0] instanceof Point && args[1] instanceof Point) {
-            const a = args[0];
-            const b = args[1];
-            return segmentIntersectsPolygon(a, b, this.points) !== null;
-        }
-        // (3) Rect (DOMRect or GradumRect)
-        if (args.length === 1 && (args[0] instanceof GradumRect || args[0] instanceof DOMRect)) {
-            const other = args[0];
-            const polyA = this.points;
-            const polyB = other instanceof GradumRect ? other.points : aabbCorners(other);
-            return polygonsIntersect(polyA, polyB);
-        }
-        return false;
-    }
-}
-
 var css_248z = "gradum-dropdown{display:inline-block;position:relative}gradum-dropdown>.gradum-popup{background-color:#fff;border:.1em solid #5e5e5e;border-radius:.4em;display:flex;flex-direction:column;overflow:hidden}gradum-dropdown>.gradum-popup>gradum-select-entry{padding:.5em}gradum-dropdown>.gradum-popup>gradum-select-entry:not(:last-child){border-bottom:.1em solid #bdbdbd}gradum-dropdown>gradum-select-entry{padding:.5em .7em;width:100%}gradum-dropdown>gradum-select-entry:hover{background-color:#d7d7d7}gradum-dropdown>gradum-select-entry:not(:last-child){border-bottom:.1em solid #bdbdbd}";
 styleInject(css_248z);
 
@@ -24276,6 +24592,13 @@ let GradumMarkingMenu = (() => {
          */
         minDragDistance = (__runInitializers(this, _position_extraInitializers), 20);
         /**
+         * @description How far from an entry's direction the pointer can be, in radians, and still choose it. Leave it
+         * `undefined` for half the gap to the neighbouring entry: on a full ring every direction then chooses one,
+         * and on a partial arc the directions more than half a gap past its ends choose none. A smaller value asks for
+         * precise aim, a larger one forgives more.
+         */
+        maxAngleFromEntry = undefined;
+        /**
          * @description The radius of the ring the entries are arranged on, along its wider axis, in pixels.
          */
         semiMajor = __runInitializers(this, _semiMajor_initializers, 50);
@@ -24367,7 +24690,8 @@ let GradumMarkingMenu = (() => {
          * @description The enabled entry lying in the direction of a point, seen from the {@link center} of the menu.
          * @param {Point} position - The point, in viewport coordinates.
          * @returns {EntryType | null} The entry, or `null` if the point is closer than
-         * {@link minDragDistance} to the menu's {@link position}.
+         * {@link minDragDistance} to the menu's {@link position}, or further than {@link maxAngleFromEntry} from
+         * every entry's direction.
          */
         getEntryInDirection(position) {
             if (!position || Point.dist(position, this.position) < this.minDragDistance)
@@ -24375,9 +24699,42 @@ let GradumMarkingMenu = (() => {
             const { x, y } = position.sub(this.center);
             const angle = Math.atan2(y, x);
             const entries = this.enabledEntries;
-            //The cosine of the angle between two directions is highest when they are the closest.
-            const closeness = entries.map((_, index) => Math.cos(this.computeAngle(index, entries.length) - angle));
-            return entries[closeness.indexOf(Math.max(...closeness))] ?? null;
+            const count = entries.length;
+            if (!count)
+                return null;
+            const angles = entries.map((_, index) => this.computeAngle(index, count));
+            const offsets = angles.map(entryAngle => this.angleBetween(angle, entryAngle));
+            const index = offsets.indexOf(Math.min(...offsets));
+            return offsets[index] <= this.catchmentOf(index, angle, angles) ? entries[index] : null;
+        }
+        /**
+         * @protected
+         * @description How far from its direction an entry can be chosen, on the side of a given direction.
+         * @param {number} index - The entry's position among the enabled entries.
+         * @param {number} angle - The direction the pointer is in, in radians.
+         * @param {number[]} angles - The directions of all the enabled entries, in radians.
+         * @returns {number} The largest angle, in radians.
+         */
+        catchmentOf(index, angle, angles) {
+            if (this.maxAngleFromEntry !== undefined)
+                return this.maxAngleFromEntry;
+            const count = angles.length;
+            if (count < 2)
+                return Math.PI;
+            const isRing = this.totalAngle >= Math.PI * 2;
+            //Which neighbour lies on the pointer's side: angles grow clockwise, toward the next entry.
+            const towardNext = Math.sin(angle - angles[index]) > 0;
+            const neighbourOf = (step) => {
+                const next = index + step;
+                return isRing ? angles[(next + count) % count] : angles[next];
+            };
+            //The ends of an arc have no neighbour outside it: they reach as far out as they do in.
+            const neighbour = neighbourOf(towardNext ? 1 : -1) ?? neighbourOf(towardNext ? -1 : 1);
+            return this.angleBetween(angles[index], neighbour) / 2;
+        }
+        angleBetween(a, b) {
+            const difference = Math.abs(a - b) % (Math.PI * 2);
+            return Math.min(difference, Math.PI * 2 - difference);
         }
         /**
          * @description Select the entry lying in the direction of a point, if any. See {@link getEntryInDirection}.
@@ -25450,9 +25807,9 @@ class GradumView {
     }
     /**
      * @function own
-     * @description Mark a node as belonging to this view, so {@link detach} removes it. Only needed for nodes added
+     * @description Mark a node or virtual object as belonging to this view, so {@link detach} removes it. Only needed for nodes added
      * outside the UI phases: everything added through `gradum(...).addChild` while they run is recorded already.
-     * @template {Node} Type - The node's type.
+     * @template {object} Type - The node's type.
      * @param {Type} node - The node.
      * @returns {Type} The same node, for chaining.
      */
@@ -25474,7 +25831,7 @@ class GradumView {
         disposeEffect(this);
         this.ownedDisposables.forEach(disposable => disposable.destroy());
         this.ownedDisposables.clear();
-        this.ownedNodes.forEach(node => node.parentNode?.removeChild(node));
+        this.ownedNodes.forEach(removeOwnedNode);
         this.ownedNodes.clear();
         this.uiStage = 0;
     }
@@ -25708,37 +26065,41 @@ function urlToBlob(url) {
  * to resolve it. The element and any temporary object URL are cleaned up before the promise settles.
  * @param {Blob | string} input - The video to measure, as a blob or a URL. URLs are fetched anonymously, so
  * a remote server must allow cross-origin reads.
- * @returns {Promise<number>} The duration in seconds. Rejects if the metadata cannot be loaded.
+ * @param {number} [timeout=10000] - Milliseconds to wait for a length before giving up. `0` waits forever.
+ * @returns {Promise<number>} The duration in seconds, always a finite number. Rejects if the metadata cannot
+ * be loaded, if the video reports no usable length (such as `NaN`), or if none is found within `timeout`.
  */
-async function getVideoDuration(input) {
+async function getVideoDuration(input, timeout = 10000) {
     const el = video({ preload: "metadata" });
     return new Promise((resolve, reject) => {
         let objectUrl = null;
-        const cleanup = () => {
+        let timer;
+        //Settles once: later events, from the seek or from the cleanup itself, are ignored.
+        const settle = (error) => {
+            el.onerror = el.onloadedmetadata = el.ontimeupdate = el.ondurationchange = null;
+            clearTimeout(timer);
+            const duration = el.duration;
             el.removeAttribute("src");
             el.load();
             if (objectUrl)
                 URL.revokeObjectURL(objectUrl);
+            if (!error && Number.isFinite(duration))
+                resolve(duration);
+            else
+                reject(new Error(error ?? `The video reports no usable duration (${duration})`));
         };
-        el.onerror = () => {
-            cleanup();
-            reject(new Error("Failed to load video metadata"));
-        };
+        if (timeout > 0)
+            timer = setTimeout(() => settle(`No video duration found within ${timeout}ms`), timeout);
+        el.onerror = () => settle("Failed to load video metadata");
         el.onloadedmetadata = () => {
-            if (el.duration === Infinity) {
-                el.currentTime = 1e101;
-                el.ontimeupdate = () => {
-                    el.ontimeupdate = null;
-                    const d = el.duration;
-                    cleanup();
-                    resolve(d);
-                };
-            }
-            else {
-                const d = el.duration;
-                cleanup();
-                resolve(d);
-            }
+            if (el.duration !== Infinity)
+                return settle();
+            //Unknown upfront, as in a recorded stream: seeking past the end makes the browser work it out.
+            el.ontimeupdate = el.ondurationchange = () => {
+                if (el.duration !== Infinity)
+                    settle();
+            };
+            el.currentTime = 1e101;
         };
         if (typeof input === "string") {
             el.crossOrigin = "anonymous";

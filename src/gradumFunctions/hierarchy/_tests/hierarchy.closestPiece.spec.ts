@@ -71,10 +71,10 @@ describe("closest() and closestPiece(), given the class of a piece", () => {
         expect(gradum(label).closestPiece(BadgeOperator)).toBeNull();
     });
 
-    it("climbs out of a painted object through its hit parent", () => {
+    it("climbs out of a painted object through its virtual parent", () => {
         const {substrate} = setup();
         const shape = new Shape();
-        gradum(shape).hitParent = substrate;
+        gradum(substrate).addChild(shape);
         expect(gradum(shape).closest(SubstrateConstrainer)).toBe(substrate);
         expect(gradum(shape).closestPiece(SubstrateConstrainer)?.element).toBe(substrate);
     });

@@ -102,6 +102,45 @@ class GradumRect extends DOMRect {
     }
 
     /**
+     * @function of
+     * @static
+     * @description Where an object is and which way it faces, whatever kind of object it is:
+     * - what its `getBoundingClientRect()` returns, if that is a {@link GradumRect}, since it already carries
+     *   its rotation;
+     * - otherwise, a rectangle built from its `position`, `size` (or `width` and `height`), `rotation` and
+     *   `anchor` (top-left by default). Read inside an `@effect`, these subscribe it when they are signals,
+     *   which a plain `getBoundingClientRect()` doesn't;
+     * - otherwise, its painted box, unrotated.
+     * @param {any} object - The element or object to measure.
+     * @returns {GradumRect} The rectangle, or `undefined` for something with no position or no area.
+     *
+     * @example
+     * ```ts
+     * GradumRect.of(square).overlaps(GradumRect.of(line));
+     * ```
+     */
+    public static of(object: any): GradumRect {
+        if (!object || typeof object !== "object") return undefined;
+
+        const rect = typeof object.getBoundingClientRect === "function" ? object.getBoundingClientRect() : undefined;
+        if (rect instanceof GradumRect) return rect;
+
+        const size = Point.from(object.size) ?? Point.from({x: object.width, y: object.height});
+        const position = Point.from(object.position);
+        if (size?.x && size.y && position) return new GradumRect({
+            x: position.x,
+            y: position.y,
+            anchor: object.anchor ?? Anchor.TopLeft,
+            width: size.x,
+            height: size.y,
+            angleRad: typeof object.rotation === "number" ? object.rotation : 0
+        });
+
+        if (!rect?.width || !rect.height) return undefined;
+        return GradumRect.fromDOMRect(rect);
+    }
+
+    /**
      * @function render
      * @description Create a translucent red `div` matching this rectangle's position, size, and rotation.
      * Meant for debugging geometry — append the result to the document to see where the rect actually is.

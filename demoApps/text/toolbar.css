@@ -1,0 +1,65 @@
+/* The toolbar package's bar, centred at the bottom of the page. */
+body > tool-bar {
+    position: absolute;
+    bottom: 20px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 2;
+    max-width: calc(100vw - 40px);
+
+    padding: 8px;
+    color: var(--muted);
+
+    background-color: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    box-shadow: 0 8px 24px rgb(0 0 0 / 8%), 0 1px 2px rgb(0 0 0 / 5%);
+}
+
+.demo-button .gradum-icon {
+    display: block;
+    width: 1.4em;
+    height: 1.4em;
+}
+
+.demo-button {
+    padding: 7px;
+    border-radius: calc(var(--radius) - 4px);
+
+    border: 1px solid transparent;
+    background-color: transparent;
+
+    color: var(--muted);
+    fill: var(--muted);
+    font-size: 13px;
+    line-height: 1;
+    white-space: nowrap;
+    user-select: none;
+    cursor: pointer;
+
+    transition: background-color 120ms ease, color 120ms ease;
+}
+
+.demo-button svg {
+    fill: var(--muted);
+}
+
+.demo-button:hover {
+    background-color: var(--hover);
+    color: var(--text);
+}
+
+/* The active tool. Filled rather than outlined, so which mode you are in reads at a glance. */
+.demo-button.selected {
+    background-color: var(--active);
+    color: var(--text);
+}
+
+.demo-button:hover svg, .demo-button.selected svg {
+    fill: var(--text);
+}
+
+.demo-button > * {
+    margin: 0;
+    padding: 0;
+}

@@ -119,23 +119,24 @@ describe("hit targets and the parent chain", () => {
         canvas = div({id: "canvas2", parent: document.body});
     });
 
-    it("gives each hit its container as parent", () => {
+    it("makes each hit a virtual child of its container", () => {
         const shape = new Shape("shape");
         gradum(canvas).hitResolver = () => [shape];
 
         dispatch(canvas, new Point(10, 10));
 
-        expect(gradum(shape).hitParent).toBe(canvas);
+        expect(gradum(shape).virtualParent).toBe(canvas);
+        expect(gradum(canvas).virtualChildrenArray).toEqual([shape]);
     });
 
-    it("does not overwrite a parent the object already declares", () => {
+    it("does not move a hit that already has a parent", () => {
         const group = new Shape("group"), shape = new Shape("shape");
-        gradum(shape).hitParent = group;
+        gradum(group).addChild(shape);
         gradum(canvas).hitResolver = () => [shape];
 
         dispatch(canvas, new Point(10, 10));
 
-        expect(gradum(shape).hitParent).toBe(group);
+        expect(gradum(shape).virtualParent).toBe(group);
     });
 
     it("keeps parentage on the object itself when it carries an `element` field", () => {
@@ -147,16 +148,18 @@ describe("hit targets and the parent chain", () => {
 
         dispatch(canvas, new Point(10, 10));
 
-        expect(gradum(shape, true).hitParent).toBe(canvas);
-        expect(gradum(shape.element, true).hitParent).toBeUndefined();
+        expect(gradum(shape, true).virtualParent).toBe(canvas);
+        expect(gradum(shape.element, true).virtualParent).toBeUndefined();
     });
 
-    it("holds the parent weakly", () => {
+    it("sets and clears the parent through virtualParent", () => {
         const shape = new Shape("shape");
-        gradum(shape).hitParent = canvas;
-        expect(gradum(shape).hitParent).toBe(canvas);
-        gradum(shape).hitParent = undefined;
-        expect(gradum(shape).hitParent).toBeUndefined();
+        gradum(shape).virtualParent = canvas;
+        expect(gradum(shape).virtualParent).toBe(canvas);
+        expect(gradum(canvas).virtualChildrenArray).toEqual([shape]);
+        gradum(shape).virtualParent = undefined;
+        expect(gradum(shape).virtualParent).toBeUndefined();
+        expect(gradum(canvas).virtualChildrenArray).toEqual([]);
     });
 });
 
@@ -186,7 +189,7 @@ describe("closest() over hit targets", () => {
 
         const event = dispatch(scene, new Point(10, 10));
 
-        //Reaching Scene from a virtual object is only possible through hitParent.
+        //Reaching Scene from a virtual object is only possible through its virtual parent.
         expect(event.closest(Scene, false)).toBe(scene);
     });
 

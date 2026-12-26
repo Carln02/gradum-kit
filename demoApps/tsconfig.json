@@ -1,0 +1,9 @@
+{
+  "extends": "../demoPackages/tsconfig.json",
+  "compilerOptions": {
+    "baseUrl": ".",
+    "paths": {"gradum-kit": ["../build/gradum-kit.esm"]}
+  },
+  "include": ["./canvas/src/**/*.ts", "./html/src/**/*.ts", "./text/src/**/*.ts", "../demoPackages/**/*.ts"],
+  "exclude": ["./**/node_modules", "./**/dist.js"]
+}

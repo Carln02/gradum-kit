@@ -1,0 +1,15 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "node",
+    "esModuleInterop": true,
+    "useDefineForClassFields": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "baseUrl": ".",
+    "paths": {"gradum-kit": ["../build/gradum-kit.esm"]}
+  },
+  "include": ["./**/*.ts"],
+  "exclude": ["./**/node_modules"]
+}

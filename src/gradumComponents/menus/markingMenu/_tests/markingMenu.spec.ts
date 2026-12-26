@@ -32,6 +32,33 @@ describe("GradumMarkingMenu", () => {
         expect(at(105, 105)).toBe(-1);
     });
 
+    it("chooses nothing in a direction where a partial arc has no entry", () => {
+        //Five entries down the right-hand side, a sixth of a turn apart.
+        const menu = make(5);
+        Object.assign(menu, {startAngle: Math.PI / 6, endAngle: Math.PI * 5 / 6});
+        menu.show(true, new Point(500, 500));
+        const at = (x: number, y: number) => menu.entries.indexOf(menu.getEntryInDirection(new Point(500 + x, 500 + y)));
+        expect([at(100, -170), at(200, 0), at(100, 150)]).toEqual([0, 2, 4]);
+        //Opposite the arc, above it and below it.
+        expect([at(-200, 0), at(0, -200), at(0, 200)]).toEqual([-1, -1, -1]);
+        //Half a gap past either end still counts.
+        const nearTheEnd = (turns: number) => new Point(Math.sin(turns), -Math.cos(turns)).mul(200).add(500, 500);
+        expect(menu.entries.indexOf(menu.getEntryInDirection(nearTheEnd(Math.PI / 6 - 0.2)))).toBe(0);
+        expect(menu.getEntryInDirection(nearTheEnd(Math.PI / 6 - 0.3))).toBeNull();
+    });
+
+    it("chooses an entry only as far from its direction as maxAngleFromEntry allows", () => {
+        const menu = make(4);
+        menu.show(true, new Point(100, 100));
+        //30 degrees away from the right-hand entry.
+        const off = new Point(100 + 60 * Math.cos(Math.PI / 6), 100 + 60 * Math.sin(Math.PI / 6));
+        expect(menu.getEntryInDirection(off)).toBe(menu.entries[1]);
+        menu.maxAngleFromEntry = 0.3;
+        expect(menu.getEntryInDirection(off)).toBeNull();
+        menu.maxAngleFromEntry = Math.PI;
+        expect(menu.getEntryInDirection(off)).toBe(menu.entries[1]);
+    });
+
     it("selects the entry in a direction", () => {
         const menu = make(4);
         const onSelect = vi.fn();

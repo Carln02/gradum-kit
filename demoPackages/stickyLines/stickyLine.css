@@ -1,0 +1,30 @@
+.sticky-line > svg {
+    position: absolute;
+    /* Pinned to the same corner as the handles: the line is drawn in the same coordinates as their positions. */
+    top: 0;
+    left: 0;
+    pointer-events: none;
+    touch-action: none;
+    /* The sticky-line host has no size of its own, and an svg with a 0x0 viewport has rendering
+       disabled entirely (per the SVG spec). Give it a minimal viewport and let the line paint
+       outside it via visible overflow. */
+    width: 1px;
+    height: 1px;
+    overflow: visible;
+}
+
+.sticky-line > * {
+    position: absolute;
+}
+
+.sticky-line > .handle {
+    border-radius: 50%;
+    border: 1px solid black;
+}
+sticky-line-handle {
+    position: absolute;
+    top: 0;
+    left: 0;
+    box-sizing: border-box;
+    background: white;
+}

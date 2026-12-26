@@ -129,6 +129,26 @@ class GradumObserver<
     }
 
     /**
+     * @internal
+     * @function relocate
+     * @description Move instances to new key paths, with the last value each was given, as when the entries of a
+     * list move after an insertion or a removal. All are taken out before any is put back, so paths can swap.
+     * @param {[KeyType[], KeyType[]][]} moves - Each instance's current path and its new one.
+     */
+    public relocate(moves: [DataKeyType[], DataKeyType[]][]): void {
+        const taken = moves.map(([from, to]) => {
+            const entry = {to, instance: this.get(...from), value: this.prevData.get(...from), seen: this.prevData.has(...from)};
+            super.remove(...from);
+            this.prevData.remove(...from);
+            return entry;
+        });
+        for (const {to, instance, value, seen} of taken) {
+            if (instance !== undefined) this.set(instance, ...to);
+            if (seen) this.prevData.set(value, ...to);
+        }
+    }
+
+    /**
      * @readonly
      * @description Whether the observer has been initialized (i.e. {@link initialize} has been called).
      */
@@ -188,11 +208,12 @@ class GradumObserver<
         if (!instance && deleted) return;
 
         if (instance && deleted) {
-            // Model-side deletions pass value = undefined by convention; recover the last
-            // seen value so onDeleted handlers know what was removed.
+            // What was removed is the last value this instance was given. The value passed can already be the
+            // entry that moved into the removed one's place.
+            const seen = this.prevData.has(...keys);
             const prev = this.prevData.get(...keys);
             this.prevData.remove(...keys);
-            this.onDeleted.fire(value ?? prev, instance, this, ...keys);
+            this.onDeleted.fire(seen ? prev : value, instance, this, ...keys);
             return;
         }
 

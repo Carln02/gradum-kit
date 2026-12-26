@@ -1,3 +1,4 @@
+import {virtualTree} from "../../gradumFunctions/hierarchy/hierarchy.virtual";
 import {GradumView} from "../view/view";
 import {GradumConstrainerProperties} from "./constrainer.types";
 import {gradum} from "../../gradumFunctions/gradumFunctions";
@@ -72,14 +73,15 @@ class GradumConstrainer<
 
     /**
      * @description The list of objects constrained by the constrainer. To manipulate, check {@link GradumNodeList}.
-     * Defaults to the children of the element the constrainer is attached to.
+     * Defaults to the children of the element the constrainer is attached to: see {@link createObjectList}.
      */
     public objectList: GradumNodeList;
 
     /**
      * @description The list of objects that trigger the constrainer to resolve.
      * Interacting with any of these objects would typically lead to the solving of the given constrainer.
-     * To manipulate, check {@link GradumNodeList}. Defaults to the objects in this.objectList.
+     * To manipulate, check {@link GradumNodeList}. Defaults to the objects in this.objectList: see
+     * {@link createTriggerList}.
      */
     public triggerList: GradumNodeList;
 
@@ -122,8 +124,8 @@ class GradumConstrainer<
 
     /**
      * @constructor
-     * @description Create a constrainer bound to an element. If no object list is supplied, it defaults to the
-     * element's children, and the trigger list defaults to that same object list.
+     * @description Create a constrainer bound to an element. Its object list comes from {@link createObjectList},
+     * and its trigger list from {@link createTriggerList}.
      * @param {GradumConstrainerProperties} properties - The element to attach to, plus the constrainer name,
      * priority, active state, and activation callbacks.
      */
@@ -136,13 +138,37 @@ class GradumConstrainer<
         if (properties.active !== undefined) this.active = properties.active;
         if (typeof properties.priority === "number") this.priority = properties.priority;
 
-        if (!this.objectList) this.objectList = new GradumNodeList(
-            this.element instanceof Element ? this.element.children
-                : this.element instanceof Node ? this.element.childNodes
-                    : []);
-        if (!this.triggerList) this.triggerList = new GradumNodeList(this.objectList);
+        if (!this.objectList) this.objectList = this.createObjectList();
+        if (!this.triggerList) this.triggerList = this.createTriggerList();
 
         this.setup();
+    }
+
+    /**
+     * @function createObjectList
+     * @protected
+     * @description The objects the constrainer applies to, as it starts. Override it when they are not the
+     * element's own children, such as when the element wraps them in a content layer, or keeps only its painted
+     * ones. Called from the constructor, so it can rely on {@link element} but not on the subclass's fields.
+     * @returns {GradumNodeList} The element's children, virtual ones included, followed as they change.
+     */
+    protected createObjectList(): GradumNodeList {
+        const element = this.element as any;
+        const virtual = element && typeof element === "object" ? virtualTree.listOf(element) : undefined;
+        return new GradumNodeList<any>(virtual,
+            element instanceof Element ? element.children : element instanceof Node ? element.childNodes : undefined);
+    }
+
+    /**
+     * @function createTriggerList
+     * @protected
+     * @description The objects whose events start a solve, as the constrainer starts. Override it when others
+     * should wake it, such as a line that moves what it holds. Called from the constructor, after
+     * {@link createObjectList}.
+     * @returns {GradumNodeList} A list following {@link objectList}.
+     */
+    protected createTriggerList(): GradumNodeList {
+        return new GradumNodeList(this.objectList);
     }
 
     /**

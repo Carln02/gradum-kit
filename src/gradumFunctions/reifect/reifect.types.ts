@@ -30,6 +30,25 @@ declare module "../gradumSelector" {
         readonly displayTransition: StatefulReifect<Shown>;
 
         /**
+         * @function makeDisplayTransition
+         * @category Reifects
+         * @description Create a new transition for {@link GradumSelector.showTransition} that shows and hides
+         * through the CSS `display`, setting it to `none` when hidden and to the given value when shown. Each call
+         * gives a new transition, so assigning it changes only the elements it is assigned to.
+         * @param {string} [display=""] - The `display` value when shown, such as `"block"` or `"flex"`. The default
+         * removes the inline value, so the element's stylesheet, or its tag's default, decides.
+         * @returns {StatefulReifect<Shown>} The transition.
+         *
+         * @example
+         * ```ts
+         * gradum(this).showTransition = gradum().makeDisplayTransition("flex");
+         * gradum(this).show(false);   // display: none
+         * gradum(this).show(true);    // display: flex
+         * ```
+         */
+        makeDisplayTransition(display?: string): StatefulReifect<Shown>;
+
+        /**
          * @category Reifects
          * @description Boolean indicating whether the element is shown or not, based on its showTransition.
          */

@@ -58,12 +58,16 @@ type ListenerData = {
  * @type {ParentRelay}
  * @description How a nested model passes its changes on to a model it is nested in. Paths are relative to the
  * nested model.
- * @property {(keys: KeyType[], value: unknown, deleted: boolean) => void} keyChanged - Relay a changed entry.
+ * @property {(keys: KeyType[], value: unknown, deleted: boolean) => void} keyChanged - Relay a changed entry. The
+ * parent announces it when it bubbles changes, and only tells its observers otherwise.
+ * @property {(keys: KeyType[], value: unknown, deleted: boolean) => void} notifyObservers - Relay a changed entry
+ * to the observers of the parent, and of the models above it, without announcing it.
  * @property {(basePath: KeyType[], fromIndex: number, offset: number) => void} shiftIndices - Relay the entries
  * of a list moving after an insertion or a removal.
  */
 type ParentRelay = {
     keyChanged: (keys: KeyType[], value: unknown, deleted: boolean) => void,
+    notifyObservers: (keys: KeyType[], value: unknown, deleted: boolean) => void,
     shiftIndices: (basePath: KeyType[], fromIndex: number, offset: number) => void,
 };
 
@@ -240,6 +244,12 @@ class GradumModel<
     private readonly dataParents: Map<GradumModel, KeyType> = new Map();
 
     private subscription: {stop: () => void, data: unknown, store: ModelStore};
+    /**
+     * @private
+     * @description For data whose store doesn't report changes, the subscriptions to the containers directly
+     * inside it whose store does, such as a `YArray` in a plain array.
+     */
+    private readonly entrySubscriptions: Map<object, () => void> = new Map();
 
     /**
      * @description The {@link ModelStore} holding this model's data. It is picked from the data, among the
@@ -399,14 +409,50 @@ class GradumModel<
             data: this.data, store,
             stop: store.observe(this.data, (path, changes, origin) => this.storeChanged(path, changes, origin))
         };
+        this.refreshEntrySubscriptions();
         this.nestedModels.forEach(child => child.refreshSubscriptions());
     }
 
     /**
      * @private
+     * @description When this model's data doesn't report its changes, subscribe to the containers directly inside
+     * it that do, and stop for those no longer there. Without it, a `YArray` held in a plain array would only be
+     * heard when changed through this model, never through Y.js, another client, or another model wrapping it.
+     *
+     * A change is reported under the container's key at the time it arrives, so it is right even after the
+     * entries around it moved. A nested model over the container subscribes for itself, and gets it instead.
+     */
+    private refreshEntrySubscriptions() {
+        const data = this.data;
+        const store = this.store;
+        const listens = this.isInitialized && !!data && typeof data === "object" && !store.notifies;
+
+        const present = new Set<object>();
+        if (listens) for (const key of store.keys(data)) {
+            const entry = store.get(data, key);
+            if (!entry || typeof entry !== "object") continue;
+            const entryStore = this.storeFor(entry);
+            if (entryStore === store || !entryStore.notifies) continue;
+            present.add(entry);
+            if (this.entrySubscriptions.has(entry)) continue;
+            this.entrySubscriptions.set(entry, entryStore.observe(entry, (path, changes, origin) => {
+                const entryKey = store.keys(this.data ?? {}).find(key => store.get(this.data, key) === entry);
+                if (entryKey !== undefined) this.storeChanged([entryKey, ...path], changes, origin);
+            }));
+        }
+
+        this.entrySubscriptions.forEach((stop, entry) => {
+            if (present.has(entry)) return;
+            stop();
+            this.entrySubscriptions.delete(entry);
+        });
+    }
+
+    /**
+     * @private
      * @description Pass a change reported by the store on to the model it concerns: the deepest nested model
-     * whose data holds it, or this one. A change the model made itself is already announced, so only moves its
-     * observed entries when entries of a list moved.
+     * whose data holds it, or this one. A change the model made itself was already announced, and its entries
+     * already moved, so it is skipped.
      * @param {KeyType[]} path - The changed container's path from this model's data.
      * @param {StoreChange[]} changes - What changed in it.
      * @param {unknown} origin - The model that made the change, if any.
@@ -432,12 +478,19 @@ class GradumModel<
                 if (!own) target.keyChanged([...rest, change.key], undefined, change.type === "delete");
                 continue;
             }
+            //The model moved the entries itself when it made the change.
+            if (own) continue;
             const {index, count} = change as {index: number, count: number};
             if (change.type === "insert") {
                 target.shiftIndices(rest, index, count);
-                if (!own) for (let i = 0; i < count; i++) target.keyChanged([...rest, index + i]);
+                for (let i = 0; i < count; i++) target.keyChanged([...rest, index + i]);
             } else {
-                if (!own) for (let i = 0; i < count; i++) target.keyChanged([...rest, index + i], undefined, true);
+                //Unlinked first: told of the removal, a nested model would otherwise follow whatever entry now
+                //sits at its index.
+                if (rest.length === 0) for (let i = 0; i < count; i++) {
+                    if (target.nestedModels.has((index + i) as DataKeyType)) target.removeNested((index + i) as DataKeyType);
+                }
+                for (let i = 0; i < count; i++) target.keyChanged([...rest, index + i], undefined, true);
                 target.shiftIndices(rest, index + count, -count);
             }
         }
@@ -465,7 +518,8 @@ class GradumModel<
 
     /**
      * @description Whether changes made in nested models are also announced by this model, under the full path
-     * from this model: changing `x` in the model nested at `a` is announced as `a`, `x`.
+     * from this model: changing `x` in the model nested at `a` is announced as `a`, `x`. Observers of this model
+     * that reach into a nested model's data hear its changes either way.
      */
     @auto({defaultValue: false}) public accessor bubbleChanges: boolean;
 
@@ -938,11 +992,11 @@ class GradumModel<
         const lastKeyWasUndefined = isUndefined(keys[keys.length - 1]);
         const changePath = lastKeyWasUndefined ? [...keys.slice(0, -1), key] : keys;
         if (isUndefined(key)) return key;
-        //Move the observed instances along with the later entries of a list, unless its store reports it.
+        //Move the observed instances along with the later entries of a list, now rather than when a store reports
+        //it: a report can come later, at the end of a transaction, after this change has been announced.
         const basePath = changePath.slice(0, -1);
         const container = this.get(...basePath);
-        const store = this.storeFor(container);
-        if (store.isList(container) && !store.notifies && (key as number) < this.keysOf(container).length - 1)
+        if (this.storeFor(container).isList(container) && (key as number) < this.keysOf(container).length - 1)
             this.shiftIndices(basePath, key as number, 1);
         this.keyChanged(changePath);
         return key;
@@ -1086,12 +1140,11 @@ class GradumModel<
                 this.internalDelete(undefined, parentData, keys[keys.length - 1]);
             }
         }
-        //Move the observed instances along with the later entries of a list, unless its store reports it.
+        //Move the observed instances along with the later entries of a list, now rather than when a store reports it.
         const basePath = keys.slice(0, -1);
         const index = keys[keys.length - 1];
         const container = this.get(...basePath);
-        const store = this.storeFor(container);
-        if (store.isList(container) && !store.notifies && typeof index === "number")
+        if (this.storeFor(container).isList(container) && typeof index === "number")
             this.shiftIndices(basePath, index + 1, -1);
     }
 
@@ -1105,6 +1158,7 @@ class GradumModel<
      * @param {number} offset - How far to move them: positive after an insertion, negative after a removal.
      */
     protected shiftIndices(basePath: KeyType[], fromIndex: number, offset: number) {
+        if (basePath.length === 0) this.shiftNestedModels(fromIndex, offset);
         const depth = basePath.length;
         Array.from(this.changeObservers).forEach(entry => {
             const observer = entry.observer;
@@ -1114,20 +1168,42 @@ class GradumModel<
                 Number(path[depth]) >= fromIndex
             );
 
-            const itemsToShift: [number, KeyType[], any][] = pathsToShift
-                .map(path => [Number(path[depth]), path, observer.get(...path)]);
-            itemsToShift.sort((a, b) => offset < 0 ? a[0] - b[0] : b[0] - a[0]);
-
-            pathsToShift.forEach(path => observer.detach(...path));
-            for (const [oldIndex, path, instance] of itemsToShift) {
-                const newIndex = oldIndex + offset;
-                if (typeof instance === "object" && "dataId" in instance)
-                    instance.dataId = String(newIndex);
-                const newPath = [...basePath, newIndex, ...path.slice(depth + 1)] as KeyType[];
-                observer.set(instance, ...newPath as DataKeyType[]);
-            }
+            const moves = pathsToShift.map(path => {
+                const newIndex = Number(path[depth]) + offset;
+                const instance = observer.get(...path);
+                if (typeof instance === "object" && "dataId" in instance) instance.dataId = String(newIndex);
+                return [path, [...basePath, newIndex, ...path.slice(depth + 1)]] as [DataKeyType[], DataKeyType[]];
+            });
+            observer.relocate(moves);
         });
         this.parentRelays.forEach(relay => relay.shiftIndices(basePath, fromIndex, offset));
+    }
+
+    /**
+     * @private
+     * @function shiftNestedModels
+     * @description Move the nested models of this model's list entries along with the entries, so each keeps
+     * following its own entry rather than whatever comes to sit at its old index. Models of removed entries
+     * are unlinked.
+     * @param {number} fromIndex - The first index that moved.
+     * @param {number} offset - How far the entries moved: positive after an insertion, negative after a removal.
+     */
+    private shiftNestedModels(fromIndex: number, offset: number) {
+        const indices = Array.from(this.nestedModels.keys()).filter(key => typeof key === "number") as number[];
+        if (offset < 0) indices.filter(index => index >= fromIndex + offset && index < fromIndex)
+            .forEach(index => this.removeNested(index as DataKeyType));
+
+        const moving = indices.filter(index => index >= fromIndex).sort((a, b) => offset > 0 ? b - a : a - b);
+        for (const index of moving) {
+            const child = this.nestedModels.get(index as DataKeyType);
+            const provided = this.providedNestedModels.get(index as DataKeyType);
+            this.removeNested(index as DataKeyType);
+
+            const newIndex = (index + offset) as DataKeyType;
+            this.nestedModels.set(newIndex, child);
+            if (provided) this.providedNestedModels.set(newIndex, provided);
+            this.linkNested(newIndex, child);
+        }
     }
 
     /**
@@ -1359,6 +1435,8 @@ class GradumModel<
         this.signals.clear();
         this.subscription?.stop();
         this.subscription = undefined;
+        this.entrySubscriptions.forEach(stop => stop());
+        this.entrySubscriptions.clear();
         if (clearData) this.nestedListeners.clear();
         if (clearData) this.changeObservers.forEach(e => this.changeObservers.delete(e));
         else this.changeObservers.forEach(e => e.observer.clear());
@@ -1717,6 +1795,10 @@ class GradumModel<
         markDirtyPath(this, keys);
         if (deleted && keys.length === 1) this.signals.delete(key);
 
+        //An entry of data that doesn't report changes may have been put in or taken out. One taken out stays
+        //subscribed until the next refresh, and its changes are ignored meanwhile, having no key any more.
+        if (keys.length === 1 && !this.store.notifies) this.refreshEntrySubscriptions();
+
         if (!this.enabledCallbacks) return;
         if (!deleted && !this.nestedModels.has(key) && this.nestedListeners.size > 0)
             this.nestedListeners.forEach(({listener}) => listener(keys, value));
@@ -1725,6 +1807,23 @@ class GradumModel<
         this.changeObservers.forEach(({observer, keys: pattern, deep}) =>
             this.matchObserverAndNotify(observer, keys, pattern, [], value, deleted, deep));
         this.parentRelays.forEach(relay => relay.keyChanged(keys, value, deleted));
+    }
+
+    /**
+     * @private
+     * @function notifyObservers
+     * @description Tell the observers of this model, and of the models it is nested in, about a change made in a
+     * nested model's data, without announcing it. An observer reaching into a nested model's data has to see its
+     * changes whether or not this model bubbles them: they are changes to its own data.
+     * @param {KeyType[]} keys - The key path that changed, from this model.
+     * @param {unknown} value - The new value.
+     * @param {boolean} deleted - Whether the entry was removed.
+     */
+    private notifyObservers(keys: KeyType[], value: unknown, deleted: boolean) {
+        if (!this.enabledCallbacks) return;
+        this.changeObservers.forEach(({observer, keys: pattern, deep}) =>
+            this.matchObserverAndNotify(observer, keys, pattern, [], value, deleted, deep));
+        this.parentRelays.forEach(relay => relay.notifyObservers(keys, value, deleted));
     }
 
     /**
@@ -2087,17 +2186,22 @@ class GradumModel<
             unlinks.push(() => this.onKeyChanged.remove(followParent));
         }
 
-        const listens = () => this.enabledCallbacks && this.bubbleChanges;
         const relay: ParentRelay = {
             keyChanged: (keys, value, deleted) => {
                 const path = [key, ...keys];
-                if (listens() && !this.isDriving(path)) this.keyChanged(path, value, deleted);
+                if (!this.enabledCallbacks || this.isDriving(path)) return;
+                if (this.bubbleChanges) this.keyChanged(path, value, deleted);
+                else this.notifyObservers(path, value, deleted);
+            },
+            notifyObservers: (keys, value, deleted) => {
+                const path = [key, ...keys];
+                if (!this.isDriving(path)) this.notifyObservers(path, value, deleted);
             },
             shiftIndices: (basePath, fromIndex, offset) => {
                 const path = [key, ...basePath];
-                //The change being made is to an entry of the list, one level below the list that shifts.
-                if (listens() && !this.isDriving(path, this.drivenPath?.slice(0, -1)))
-                    this.shiftIndices(path, fromIndex, offset);
+                //Observers keyed by position move with the entries, whether or not changes bubble. Skipped when
+                //this model is inserting into or removing from that list itself: it moves them itself.
+                if (!this.isDriving(path, this.drivenPath?.slice(0, -1))) this.shiftIndices(path, fromIndex, offset);
             }
         };
         child.parentRelays.add(relay);
