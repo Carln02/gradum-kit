@@ -1,4 +1,4 @@
-import {GradumModel, signal} from "../../../../build/gradum-kit.esm";
+import {GradumModel, signal} from "../../../../build/gradum-kit/gradum-kit.esm";
 import type {Item} from "../item/item";
 import type {Filter} from "../filter/filter";
 

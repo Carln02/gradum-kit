@@ -1,4 +1,4 @@
-import {StickyLinesSubstrateConstrainer} from "../../../../demoPackages/stickyLines/stickyLines.substrateConstrainer";
+import {StickyLinesSubstrateConstrainer} from "../../../../packages/stickyLines/stickyLines.substrateConstrainer";
 
 //The sticky lines, which are children of the canvas element, and the painted shapes they can hold.
 export class CanvasStickyLinesConstrainer extends StickyLinesSubstrateConstrainer {

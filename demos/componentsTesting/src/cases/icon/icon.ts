@@ -1,4 +1,4 @@
-import {GradumIcon, GradumButton, Color, GradumIconToggle} from "../../../../../build/gradum-kit.esm";
+import {GradumIcon, GradumButton, Color, GradumIconToggle} from "../../../../../build/gradum-kit/gradum-kit.esm";
 import {box} from "../../demoBox/demoBox";
 import "./icon.css";
 

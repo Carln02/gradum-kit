@@ -1,4 +1,4 @@
-import {define, GradumElement} from "../../../../build/gradum-kit.esm";
+import {define, GradumElement} from "../../../../build/gradum-kit/gradum-kit.esm";
 import {CanvasPusherSubstrate} from "./canvas.pusherSubstrate";
 import "./canvas.css";
 import {CanvasSubstrate} from "./canvas.mainSubstrate";

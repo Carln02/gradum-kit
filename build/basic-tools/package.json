@@ -1,0 +1,43 @@
+{
+  "name": "@gradum-kit/basic-tools",
+  "version": "0.1.0",
+  "description": "Select, drag and drop, resize, rotate, bucket and delete tools for Gradum Kit, with the selection box and the group interactor.",
+  "author": "Carln02",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Carln02/gradum-kit.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Carln02/gradum-kit/issues"
+  },
+  "homepage": "https://carln02.github.io/gradum-kit/",
+  "keywords": [
+    "gradum",
+    "fast",
+    "DOM",
+    "builder",
+    "elements",
+    "JavaScript",
+    "library",
+    "simple"
+  ],
+  "type": "module",
+  "main": "basic-tools.cjs.js",
+  "module": "basic-tools.esm.js",
+  "browser": "basic-tools.js",
+  "types": "basic-tools.d.ts",
+  "exports": {
+    ".": {
+      "types": "./basic-tools.d.ts",
+      "import": "./basic-tools.esm.js",
+      "require": "./basic-tools.cjs.js"
+    }
+  },
+  "files": [
+    "basic-tools.*"
+  ],
+  "peerDependencies": {
+    "@gradum-kit/core": "^0.1.0"
+  }
+}

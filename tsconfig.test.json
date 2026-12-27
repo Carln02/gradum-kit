@@ -4,6 +4,6 @@
     "noEmit": true,
     "types": ["vitest/globals"]
   },
-  "include": ["./src/**/*"],
+  "include": ["./packages/core/**/*", "./packages/components/**/*"],
   "exclude": []
 }

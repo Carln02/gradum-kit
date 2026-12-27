@@ -1,4 +1,4 @@
-import {effect, GradumHandler, randomId} from "../../../../build/gradum-kit.esm";
+import {effect, GradumHandler, randomId} from "../../../../build/gradum-kit/gradum-kit.esm";
 import {CatalogueModel} from "./catalogue.model";
 import {Product, Units} from "./catalogue.types";
 

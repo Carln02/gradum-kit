@@ -1,4 +1,4 @@
-import {expose, define} from "../../../../build/gradum-kit.esm";
+import {expose, define} from "../../../../build/gradum-kit/gradum-kit.esm";
 import {NoteView} from "./note.view";
 import {NoteModel} from "./note.model";
 import "./note.css";

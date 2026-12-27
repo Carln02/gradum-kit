@@ -1,7 +1,7 @@
 import {define, GradumElement, gradum} from "gradum-kit";
 import "./canvas.css";
-import {GroupInteractor} from "../../../../demoPackages/basicTools/group.interactor";
-import {StickyLinesSubstrateConstrainer} from "../../../../demoPackages/stickyLines/stickyLines.substrateConstrainer";
+import {GroupInteractor} from "../../../../packages/basicTools/group.interactor";
+import {StickyLinesSubstrateConstrainer} from "../../../../packages/stickyLines/stickyLines.substrateConstrainer";
 import {CanvasPhysicsConstrainer} from "./canvas.physicsConstrainer";
 
 //The surface the shapes and sticky lines are placed on, as its own children.

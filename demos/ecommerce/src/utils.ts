@@ -1,4 +1,4 @@
-import {Anchor, gradum, GradumRect, Point} from "../../../build/gradum-kit.esm";
+import {Anchor, gradum, GradumRect, Point} from "../../../build/gradum-kit/gradum-kit.esm";
 
 /**
  * @description Where an object is and which way it faces, as an oriented rect.

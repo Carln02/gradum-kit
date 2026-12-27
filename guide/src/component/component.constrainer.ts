@@ -1,6 +1,6 @@
 import {
     checker, ConstrainerCallbackProperties, ConstrainerMutatorProperties, GradumConstrainer, mutator, solver
-} from "../../../build/gradum-kit.esm";
+} from "gradum-kit";
 import type {Component} from "./component";
 import {ComponentView} from "./component.view";
 import {ComponentModel} from "./component.model";

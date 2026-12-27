@@ -1,7 +1,7 @@
 import {
     $, div, span, GradumButton,
     GradumSelect, GradumRichElement
-} from "../../../../../build/gradum-kit.esm";
+} from "../../../../../build/gradum-kit/gradum-kit.esm";
 import { box } from "../../demoBox/demoBox";
 import "./select.css";
 

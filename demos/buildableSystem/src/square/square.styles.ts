@@ -1,4 +1,4 @@
-import {css} from "../../../../build/gradum-kit.esm";
+import {css} from "../../../../build/gradum-kit/gradum-kit.esm";
 
 export const SquareStyles = css`
 .demo-square {

@@ -1,6 +1,6 @@
 import {
     GradumTool, GradumDragEvent, GradumEvent, gradum, Coordinate, GradumMovable, Propagation, behavior
-} from "../../../../../build/gradum-kit.esm";
+} from "../../../../../build/gradum-kit/gradum-kit.esm";
 import {SelectionBox} from "./selectionBox";
 import {findDropTarget} from "../../utils";
 

@@ -1,7 +1,7 @@
 import {
     solver,
     SubstrateCallbackProperties
-} from "../../../../build/gradum-kit.esm";
+} from "../../../../build/gradum-kit/gradum-kit.esm";
 import {CanvasSubstrate} from "./canvas.mainSubstrate";
 
 //Pusher substrate

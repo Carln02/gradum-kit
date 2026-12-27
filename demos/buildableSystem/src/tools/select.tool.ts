@@ -1,4 +1,4 @@
-import {GradumTool, GradumDragEvent, Coordinate, Propagation, behavior, define} from "../../../../build/gradum-kit.esm";
+import {GradumTool, GradumDragEvent, Coordinate, Propagation, behavior, define} from "../../../../build/gradum-kit/gradum-kit.esm";
 
 //Select tool
 export class SelectTool extends GradumTool {

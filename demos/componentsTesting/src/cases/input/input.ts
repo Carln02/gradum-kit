@@ -1,8 +1,8 @@
 import {
     $, div, span, GradumInput, GradumNumericalInput, GradumButton
-} from "../../../../../build/gradum-kit.esm";
+} from "../../../../../build/gradum-kit/gradum-kit.esm";
 import {box} from "../../demoBox/demoBox";
-import {DefaultEventName} from "../../../../../build/gradum-kit.esm";
+import {DefaultEventName} from "../../../../../build/gradum-kit/gradum-kit.esm";
 import "./input.css";
 
 const valueProbe = (label: string, el: any) => {

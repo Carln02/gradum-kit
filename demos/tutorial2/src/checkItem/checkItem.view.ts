@@ -1,4 +1,4 @@
-import {effect, gradum, input, span, GradumButton, GradumView} from "../../../../build/gradum-kit.esm";
+import {effect, gradum, input, span, GradumButton, GradumView} from "../../../../build/gradum-kit/gradum-kit.esm";
 import {CheckItem} from "./checkItem";
 import {CheckItemModel} from "./checkItem.model";
 

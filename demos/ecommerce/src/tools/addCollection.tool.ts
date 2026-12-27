@@ -1,6 +1,6 @@
 import {
     behavior, Color, GradumEvent, GradumTool, gradum, Point, Propagation
-} from "../../../../build/gradum-kit.esm";
+} from "../../../../build/gradum-kit/gradum-kit.esm";
 import {Collection} from "../collection/collection";
 import {CollectionProperties} from "../collection/collection.types";
 import {Cart} from "../cart/cart";

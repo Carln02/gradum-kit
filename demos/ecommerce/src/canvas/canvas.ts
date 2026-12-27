@@ -1,4 +1,4 @@
-import {define, expose, GradumElement, gradum, Point} from "../../../../build/gradum-kit.esm";
+import {define, expose, GradumElement, gradum, Point} from "../../../../build/gradum-kit/gradum-kit.esm";
 import {Item} from "../item/item";
 import {DropTarget} from "../utils";
 import {Cart} from "../cart/cart";

@@ -1,5 +1,5 @@
 import { GradumSelectWheel, GradumButton, GradumRichElement
-} from "../../../../../build/gradum-kit.esm";
+} from "../../../../../build/gradum-kit/gradum-kit.esm";
 import { box } from "../../demoBox/demoBox";
 import "./selectWheel.css";
 

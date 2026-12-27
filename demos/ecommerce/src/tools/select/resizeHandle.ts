@@ -1,6 +1,6 @@
 import {
     Anchor, AnchorPoint, define, tool, GradumElement, gradum
-} from "../../../../../build/gradum-kit.esm";
+} from "../../../../../build/gradum-kit/gradum-kit.esm";
 import {ResizeTool} from "../resize.tool";
 
 export class ResizeHandle extends GradumElement {

@@ -1,6 +1,6 @@
 import {
     $, drawer, div, h4, p, Side, GradumButton
-} from "../../../../../build/gradum-kit.esm";
+} from "../../../../../build/gradum-kit/gradum-kit.esm";
 import {box} from "../../demoBox/demoBox";
 import "./drawer.css";
 

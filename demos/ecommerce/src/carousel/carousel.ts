@@ -1,4 +1,4 @@
-import {define, expose, GradumElement, GradumElementProperties} from "../../../../build/gradum-kit.esm";
+import {define, expose, GradumElement, GradumElementProperties} from "../../../../build/gradum-kit/gradum-kit.esm";
 import {CarouselView} from "./carousel.view";
 import "./carousel.css";
 

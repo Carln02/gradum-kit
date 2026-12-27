@@ -1,4 +1,4 @@
-import {GradumOperator, gradum} from "../../../../build/gradum-kit.esm";
+import {GradumOperator, gradum} from "../../../../build/gradum-kit/gradum-kit.esm";
 
 export class CanvasWillChangeOperator extends GradumOperator<Element> {
     private willChangeTimeout: NodeJS.Timeout = null;

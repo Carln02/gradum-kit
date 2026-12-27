@@ -1,4 +1,4 @@
-import {GradumElement, expose, Point, define} from "../../../../build/gradum-kit.esm";
+import {GradumElement, expose, Point, define} from "../../../../build/gradum-kit/gradum-kit.esm";
 import {SquareView} from "./square.view";
 import {SquareModel} from "./square.model";
 import {SquareResizeInteractor} from "./square.resizeInteractor";

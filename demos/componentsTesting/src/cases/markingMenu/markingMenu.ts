@@ -1,7 +1,7 @@
 import {
     Anchor, DefaultEventName, div, gradum, GradumButton, GradumDragEvent, GradumEvent, GradumMarkingMenu,
     GradumMarkingMenuProperties, Point, Propagation
-} from "../../../../../build/gradum-kit.esm";
+} from "../../../../../build/gradum-kit/gradum-kit.esm";
 import {box} from "../../demoBox/demoBox";
 import "./markingMenu.css";
 

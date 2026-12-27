@@ -1,4 +1,4 @@
-import {GradumConstrainer, solver, ConstrainerCallbackProperties, Point} from "../../../../build/gradum-kit.esm";
+import {GradumConstrainer, solver, ConstrainerCallbackProperties, Point} from "../../../../build/gradum-kit/gradum-kit.esm";
 import {Canvas} from "./canvas";
 import {Square} from "../square/square";
 

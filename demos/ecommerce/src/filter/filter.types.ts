@@ -1,4 +1,4 @@
-import {Color, GradumElementProperties, Point} from "../../../../build/gradum-kit.esm";
+import {Color, GradumElementProperties, Point} from "../../../../build/gradum-kit/gradum-kit.esm";
 import type {FilterView} from "./filter.view";
 
 /**

@@ -1,4 +1,4 @@
-import {define, GradumButtonPopup} from "../../../../build/gradum-kit.esm";
+import {define, GradumButtonPopup} from "../../../../build/gradum-kit/gradum-kit.esm";
 import {ImportedFilesView} from "./importedFiles.view";
 import {ImportedFilesFilesHandler} from "./importedFiles.filesHandler";
 import {ImportedFilesModel} from "./importedFiles.model";

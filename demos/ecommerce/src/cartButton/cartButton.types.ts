@@ -1,4 +1,4 @@
-import {GradumElementProperties} from "../../../../build/gradum-kit.esm";
+import {GradumElementProperties} from "../../../../build/gradum-kit/gradum-kit.esm";
 import {CartButtonView} from "./cartButton.view";
 
 /**

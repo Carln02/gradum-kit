@@ -1,4 +1,4 @@
-import {GradumHandler} from "../../../../build/gradum-kit.esm";
+import {GradumHandler} from "../../../../build/gradum-kit/gradum-kit.esm";
 import type {Item} from "../item/item";
 import type {ItemData} from "../item/item.types";
 import {CartModel} from "./cart.model";

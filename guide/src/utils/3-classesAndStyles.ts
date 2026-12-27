@@ -1,4 +1,4 @@
-import {div, gradum} from "../../../build/gradum-kit.esm";
+import {div, gradum} from "gradum-kit";
 
 //=====================================================================================================================
 // 3. CLASSES AND STYLES — like the native APIs, but chainable, forgiving, and taking strings or arrays.

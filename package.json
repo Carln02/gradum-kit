@@ -1,28 +1,30 @@
 {
   "name": "gradum-kit",
-  "version": "0.1.25",
+  "version": "0.2.0",
+  "private": true,
   "description": "A lightweight JavaScript library for quickly creating and appending DOM elements.",
   "type": "module",
-  "main": "build/gradum-kit.cjs.js",
-  "module": "build/gradum-kit.esm.js",
-  "browser": "build/gradum-kit.js",
-  "types": "build/gradum-kit.d.ts",
+  "main": "build/gradum-kit/gradum-kit.cjs.js",
+  "module": "build/gradum-kit/gradum-kit.esm.js",
+  "browser": "build/gradum-kit/gradum-kit.js",
+  "types": "build/gradum-kit/gradum-kit.d.ts",
   "files": [
-    "build"
+    "build/gradum-kit"
   ],
   "exports": {
     ".": {
-      "types": "./build/gradum-kit.d.ts",
-      "import": "./build/gradum-kit.esm.js",
-      "require": "./build/gradum-kit.cjs.js"
+      "types": "./build/gradum-kit/gradum-kit.d.ts",
+      "import": "./build/gradum-kit/gradum-kit.esm.js",
+      "require": "./build/gradum-kit/gradum-kit.cjs.js"
     }
   },
   "scripts": {
     "test": "vitest",
     "typecheck": "tsc -p tsconfig.test.json",
-    "build": "gulp build",
-    "doc": "typedoc --options typedoc.json",
-    "doc:json": "npx typedoc --json docs/api.json",
+    "build": "gulp build --gulpfile buildConfig/gulpfile.js --cwd .",
+    "release": "npm run build && node buildConfig/release.js",
+    "doc": "typedoc --options buildConfig/typedoc.json",
+    "doc:json": "npx typedoc --options buildConfig/typedoc.json --json docs/api.json",
     "clean": "rm -rf dist"
   },
   "repository": {

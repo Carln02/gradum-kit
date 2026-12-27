@@ -1,5 +1,5 @@
 import {describe, it, expect} from "vitest";
-import {Anchor} from "../../../../../../build/gradum-kit.esm";
+import {Anchor} from "../../../../../../build/gradum-kit/gradum-kit.esm";
 import {RotateHandle} from "../rotateHandle";
 
 const settle = () => new Promise(resolve => setTimeout(resolve, 50));

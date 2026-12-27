@@ -1,4 +1,4 @@
-import {Delegate, effect, signal, untrack} from "../../../build/gradum-kit.esm";
+import {Delegate, effect, signal, untrack} from "gradum-kit";
 
 //=====================================================================================================================
 // 5. REACTIVITY — signals hold values; effects re-run when the signals they read change.

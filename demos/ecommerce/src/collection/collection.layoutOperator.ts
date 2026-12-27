@@ -1,4 +1,4 @@
-import {GradumOperator, Point} from "../../../../build/gradum-kit.esm";
+import {GradumOperator, Point} from "../../../../build/gradum-kit/gradum-kit.esm";
 import type {Collection} from "./collection";
 import type {Item} from "../item/item";
 import {CollectionModel} from "./collection.model";

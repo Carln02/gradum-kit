@@ -1,5 +1,5 @@
 import {SongsPanel} from "./songsPanel/songsPanel";
-import {div, GradumIcon, GradumEventManager} from "../../../build/gradum-kit.esm";
+import {div, GradumIcon, GradumEventManager} from "../../../build/gradum-kit/gradum-kit.esm";
 import "./main.css";
 import "./scrollbar.css";
 import {Toolbar} from "./toolbar/toolbar";

@@ -1,4 +1,4 @@
-import {GradumTool, behavior, GradumDragEvent, Propagation, gradum} from "../../../../build/gradum-kit.esm";
+import {GradumTool, behavior, GradumDragEvent, Propagation, gradum} from "../../../../build/gradum-kit/gradum-kit.esm";
 
 export class MoveTool extends GradumTool {
     public toolName = "move";

@@ -1,0 +1,44 @@
+{
+  "name": "@gradum-kit/toolglass",
+  "version": "0.1.0",
+  "description": "A see-through tool palette that follows the pointer. For Gradum Kit.",
+  "author": "Carln02",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Carln02/gradum-kit.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Carln02/gradum-kit/issues"
+  },
+  "homepage": "https://carln02.github.io/gradum-kit/",
+  "keywords": [
+    "gradum",
+    "fast",
+    "DOM",
+    "builder",
+    "elements",
+    "JavaScript",
+    "library",
+    "simple"
+  ],
+  "type": "module",
+  "main": "toolglass.cjs.js",
+  "module": "toolglass.esm.js",
+  "browser": "toolglass.js",
+  "types": "toolglass.d.ts",
+  "exports": {
+    ".": {
+      "types": "./toolglass.d.ts",
+      "import": "./toolglass.esm.js",
+      "require": "./toolglass.cjs.js"
+    }
+  },
+  "files": [
+    "toolglass.*"
+  ],
+  "peerDependencies": {
+    "@gradum-kit/core": "^0.1.0",
+    "@gradum-kit/components": "^0.1.0"
+  }
+}

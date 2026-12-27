@@ -1,7 +1,7 @@
 import {gradum} from "gradum-kit";
-import {SelectTool} from "../../../../demoPackages/basicTools/select.tool";
-import {PhysicsSubstrateConstrainer} from "../../../../demoPackages/physics/physics.substrateConstrainer";
-import {PhysicsMode, PhysicsSubstrateName} from "../../../../demoPackages/physics/physics.types";
+import {SelectTool} from "../../../../packages/basicTools/select.tool";
+import {PhysicsSubstrateConstrainer} from "../../../../packages/physics/physics.substrateConstrainer";
+import {PhysicsMode, PhysicsSubstrateName} from "../../../../packages/physics/physics.types";
 
 //Selects and drags like the select tool, while every physics substrate on the page is in one mode: every object
 //pushes, or every object spaces. Each object's own role is back when another tool is picked.

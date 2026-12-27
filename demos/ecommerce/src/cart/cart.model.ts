@@ -1,4 +1,4 @@
-import {handler, signal} from "../../../../build/gradum-kit.esm";
+import {handler, signal} from "../../../../build/gradum-kit/gradum-kit.esm";
 import {CartAmountsHandler} from "./cart.amountsHandler";
 import type {ItemData} from "../item/item.types";
 import {CollectionModel} from "../collection/collection.model";

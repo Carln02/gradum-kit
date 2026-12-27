@@ -1,6 +1,6 @@
 import {canvas, define, effect, gradum, GradumElement} from "gradum-kit";
 import "./canvas.css";
-import {GroupInteractor} from "../../../../demoPackages/basicTools/group.interactor";
+import {GroupInteractor} from "../../../../packages/basicTools/group.interactor";
 import {CanvasPhysicsConstrainer} from "./canvas.physicsConstrainer";
 import {CanvasStickyLinesConstrainer} from "./canvas.stickyLinesConstrainer";
 

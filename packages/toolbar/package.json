@@ -1,0 +1,5 @@
+{
+  "name": "@gradum-kit/toolbar",
+  "version": "0.1.0",
+  "description": "A toolbar that lays out, resizes and reorders the tools it carries. For Gradum Kit."
+}

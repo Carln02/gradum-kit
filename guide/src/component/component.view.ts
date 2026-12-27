@@ -1,4 +1,4 @@
-import {DefaultEventName, effect, GradumView, gradum, p, untrack} from "../../../build/gradum-kit.esm";
+import {DefaultEventName, effect, GradumView, gradum, p, untrack} from "gradum-kit";
 import type {Component} from "./component";
 import {ComponentModel} from "./component.model";
 

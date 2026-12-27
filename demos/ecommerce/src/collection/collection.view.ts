@@ -1,6 +1,6 @@
 import {
     DefaultEventName, div, effect, element, GradumIcon, GradumView, gradum, span
-} from "../../../../build/gradum-kit.esm";
+} from "../../../../build/gradum-kit/gradum-kit.esm";
 import type {Collection} from "./collection";
 import {CollectionModel} from "./collection.model";
 import {LockTool} from "../tools/lock.tool";

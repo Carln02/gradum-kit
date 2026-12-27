@@ -1,4 +1,4 @@
-import {define, signal, gradum, DefaultEventName, GradumButton, effect, input, Color} from "../../../../../build/gradum-kit.esm";
+import {define, signal, gradum, DefaultEventName, GradumButton, effect, input, Color} from "../../../../../build/gradum-kit/gradum-kit.esm";
 import {BucketTool} from "./bucket.tool";
 
 //Custom element for the bucket tool

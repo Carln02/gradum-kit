@@ -1,4 +1,4 @@
-import {define, GradumElement, Point, expose, GradumRect, Color} from "../../../../build/gradum-kit.esm";
+import {define, GradumElement, Point, expose, GradumRect, Color} from "../../../../build/gradum-kit/gradum-kit.esm";
 import {SquareModel} from "./square.model";
 import {SquareView} from "./square.view";
 import {SquareStyles} from "./square.styles";

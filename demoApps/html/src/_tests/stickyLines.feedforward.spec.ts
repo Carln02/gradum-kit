@@ -2,7 +2,7 @@ import {describe, it, expect, beforeEach, afterEach} from "vitest";
 import {gradum, GradumEventManager, GradumEventName, Point} from "gradum-kit";
 import {Canvas} from "../canvas/canvas";
 import {Square} from "../square/square";
-import {StickyLine} from "../../../../demoPackages/stickyLines/stickyLine";
+import {StickyLine} from "../../../../packages/stickyLines/stickyLine";
 
 const fire = (target: Element, eventType: string, toolName = "select") =>
     gradum(target).solveConstrainersForEvent({event: new Event(eventType), eventType, toolName, eventTarget: target});

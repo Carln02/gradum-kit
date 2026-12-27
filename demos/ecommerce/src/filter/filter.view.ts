@@ -1,6 +1,6 @@
 import {
     DefaultEventName, div, effect, element, GradumIcon, GradumView, gradum, signal, span
-} from "../../../../build/gradum-kit.esm";
+} from "../../../../build/gradum-kit/gradum-kit.esm";
 import type {Filter} from "./filter";
 import {FilterModel} from "./filter.model";
 import {SortKey} from "./filter.types";

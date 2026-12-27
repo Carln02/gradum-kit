@@ -1,7 +1,7 @@
 import {gradum, GradumView} from "gradum-kit";
 import {Square} from "./square";
 import {SquareModel} from "./square.model";
-import {isPusher, isSpacer} from "../../../../demoPackages/physics/physics.roles";
+import {isPusher, isSpacer} from "../../../../packages/physics/physics.roles";
 
 export class SquareView extends GradumView<Square, SquareModel> {
     public draw(context: CanvasRenderingContext2D) {

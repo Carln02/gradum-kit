@@ -1,4 +1,4 @@
-import {define, GradumElement} from "../../../../build/gradum-kit.esm";
+import {define, GradumElement} from "../../../../build/gradum-kit/gradum-kit.esm";
 import "./resizeHandle.css";
 
 export class ResizeHandle extends GradumElement {}

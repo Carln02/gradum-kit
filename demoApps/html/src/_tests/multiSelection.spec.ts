@@ -2,10 +2,10 @@ import {afterEach, beforeAll, beforeEach, describe, expect, it} from "vitest";
 import {ClickMode, Color, GradumButton, GradumEventManager, gradum, Point} from "gradum-kit";
 import {Canvas} from "../canvas/canvas";
 import {Square} from "../square/square";
-import {SelectTool} from "../../../../demoPackages/basicTools/select.tool";
-import {DeleteTool} from "../../../../demoPackages/basicTools/delete.tool";
-import {BucketTool} from "../../../../demoPackages/basicTools/bucket.tool";
-import {SelectionBox} from "../../../../demoPackages/basicTools/selectionBox/selectionBox";
+import {SelectTool} from "../../../../packages/basicTools/select.tool";
+import {DeleteTool} from "../../../../packages/basicTools/delete.tool";
+import {BucketTool} from "../../../../packages/basicTools/bucket.tool";
+import {SelectionBox} from "../../../../packages/basicTools/selectionBox/selectionBox";
 
 const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 

@@ -5,7 +5,7 @@ import {
     SubstrateCallbackProperties,
     GradumDragEvent,
     GradumSubstrate
-} from "../../../../build/gradum-kit.esm";
+} from "../../../../build/gradum-kit/gradum-kit.esm";
 
 //Pusher substrate
 export class CanvasSubstrate extends GradumSubstrate {

@@ -5,7 +5,7 @@ import {
     Point,
     GradumInteractor,
     GradumWheelEvent
-} from "../../../../build/gradum-kit.esm";
+} from "../../../../build/gradum-kit/gradum-kit.esm";
 import {Canvas} from "./canvas";
 import {CanvasModel} from "./canvas.model";
 

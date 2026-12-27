@@ -1,4 +1,4 @@
-import {div, element, GradumButton, GradumIcon, h1, h3, img, input, p, span, SvgNamespace, video} from "../../../build/gradum-kit.esm";
+import {div, element, GradumButton, GradumIcon, h1, h3, img, input, p, span, SvgNamespace, video} from "gradum-kit";
 
 //=====================================================================================================================
 // 1. CREATING ELEMENTS

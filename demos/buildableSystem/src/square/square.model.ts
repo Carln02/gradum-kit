@@ -1,4 +1,4 @@
-import {Point, signal, GradumModel, Color, define} from "../../../../build/gradum-kit.esm";
+import {Point, signal, GradumModel, Color, define} from "../../../../build/gradum-kit/gradum-kit.esm";
 
 //Model of the square element
 export class SquareModel extends GradumModel {

@@ -1,0 +1,13 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "baseUrl": "..",
+    "paths": {
+      "@gradum-kit/core": ["build/core/core.d.ts"],
+      "@gradum-kit/components": ["build/components/components.d.ts"],
+      "@gradum-kit/basic-tools": ["packages/basicTools/index.ts"]
+    }
+  },
+  "include": ["../packages/basicTools/**/*", "../packages/objectList/**/*", "../packages/physics/**/*",
+    "../packages/stickyLines/**/*", "../packages/toolbar/**/*", "../packages/toolglass/**/*"]
+}

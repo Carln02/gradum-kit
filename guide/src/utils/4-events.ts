@@ -1,4 +1,4 @@
-import {DefaultEventName, div, GradumDragEvent, gradum, Propagation} from "../../../build/gradum-kit.esm";
+import {DefaultEventName, div, GradumDragEvent, gradum, Propagation} from "gradum-kit";
 
 //=====================================================================================================================
 // 4. EVENTS — the toolkit turns raw pointer/touch/key input into higher-level events, all prefixed "gradum-".

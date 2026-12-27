@@ -1,4 +1,4 @@
-import {effect, GradumOperator} from "../../../build/gradum-kit.esm";
+import {effect, GradumOperator} from "gradum-kit";
 import type {Component} from "./component";
 import {ComponentView} from "./component.view";
 import {ComponentModel} from "./component.model";

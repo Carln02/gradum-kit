@@ -1,4 +1,4 @@
-import {gradum, Color, GradumButton} from "../../../build/gradum-kit.esm.js";
+import {gradum, Color, GradumButton} from "../../../build/gradum-kit/gradum-kit.esm.js";
 
 //Creating an element in JS and adding it to the document
 const heading = document.createElement("h1");

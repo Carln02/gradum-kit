@@ -1,4 +1,4 @@
-import {$, div, span, GradumDropdown, PopupFallbackMode, GradumPopup, GradumButton, GradumRichElement} from "../../../../../build/gradum-kit.esm";
+import {$, div, span, GradumDropdown, PopupFallbackMode, GradumPopup, GradumButton, GradumRichElement} from "../../../../../build/gradum-kit/gradum-kit.esm";
 import {box} from "../../demoBox/demoBox";
 
 GradumDropdown.defaultProperties.popupClasses = "select-parent";

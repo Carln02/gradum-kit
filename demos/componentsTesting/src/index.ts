@@ -1,4 +1,4 @@
-import {GradumIcon, h1, GradumEventManager, gradum} from "../../../build/gradum-kit.esm";
+import {GradumIcon, h1, GradumEventManager, gradum} from "../../../build/gradum-kit/gradum-kit.esm";
 import {setupIconTests} from "./cases/icon/icon";
 import {setupRichElementTests} from "./cases/richElement/richElement";
 import {setupInputTests} from "./cases/input/input";

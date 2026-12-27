@@ -10,7 +10,7 @@ import {
     signal,
     element,
     Color
-} from "../../../../build/gradum-kit.esm";
+} from "../../../../build/gradum-kit/gradum-kit.esm";
 import "./demoBox.css";
 
 @define("demo-box")

@@ -1,4 +1,4 @@
-import {GradumModel, dataSignal, Point} from "../../../../build/gradum-kit.esm";
+import {GradumModel, dataSignal, Point} from "../../../../build/gradum-kit/gradum-kit.esm";
 
 export class SquareModel extends GradumModel {
     @dataSignal() position: Point = new Point();

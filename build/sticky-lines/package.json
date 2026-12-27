@@ -1,0 +1,43 @@
+{
+  "name": "@gradum-kit/sticky-lines",
+  "version": "0.1.0",
+  "description": "Lines that objects stick to and move with. For Gradum Kit.",
+  "author": "Carln02",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Carln02/gradum-kit.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Carln02/gradum-kit/issues"
+  },
+  "homepage": "https://carln02.github.io/gradum-kit/",
+  "keywords": [
+    "gradum",
+    "fast",
+    "DOM",
+    "builder",
+    "elements",
+    "JavaScript",
+    "library",
+    "simple"
+  ],
+  "type": "module",
+  "main": "sticky-lines.cjs.js",
+  "module": "sticky-lines.esm.js",
+  "browser": "sticky-lines.js",
+  "types": "sticky-lines.d.ts",
+  "exports": {
+    ".": {
+      "types": "./sticky-lines.d.ts",
+      "import": "./sticky-lines.esm.js",
+      "require": "./sticky-lines.cjs.js"
+    }
+  },
+  "files": [
+    "sticky-lines.*"
+  ],
+  "peerDependencies": {
+    "@gradum-kit/core": "^0.1.0"
+  }
+}

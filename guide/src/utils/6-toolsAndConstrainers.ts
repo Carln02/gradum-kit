@@ -1,4 +1,4 @@
-import {ClickMode, div, GradumButton, GradumEventManager, GradumTool, gradum} from "../../../build/gradum-kit.esm";
+import {ClickMode, div, GradumButton, GradumEventManager, GradumTool, gradum} from "gradum-kit";
 
 //=====================================================================================================================
 // 6. TOOLS AND CONSTRAINERS AT RUNTIME — the usual setup is a class (component.tool.ts, component.constrainer.ts).

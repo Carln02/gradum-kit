@@ -1,4 +1,4 @@
-import {GradumConstrainer} from "../../../../build/gradum-kit.esm";
+import {GradumConstrainer} from "../../../../build/gradum-kit/gradum-kit.esm";
 import {Playlist} from "./playlist";
 import {PlaylistView} from "./playlist.view";
 import {PlaylistModel} from "./playlist.model";

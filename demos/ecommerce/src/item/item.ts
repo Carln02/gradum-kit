@@ -1,6 +1,6 @@
 import {
     CloneElementOptions, define, effect, expose, signal, gradum, Color, GradumRect, Point, Anchor
-} from "../../../../build/gradum-kit.esm";
+} from "../../../../build/gradum-kit/gradum-kit.esm";
 import {ItemModel} from "./item.model";
 import {ItemView} from "./item.view";
 import {ItemData, ItemProperties} from "./item.types";

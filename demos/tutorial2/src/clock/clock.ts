@@ -1,4 +1,4 @@
-import {define, div, effect, gradum, signal} from "../../../../build/gradum-kit.esm";
+import {define, div, effect, gradum, signal} from "../../../../build/gradum-kit/gradum-kit.esm";
 import {Circle} from "../circle/circle";
 import "./clock.css";
 

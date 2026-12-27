@@ -1,4 +1,4 @@
-import {effect, gradum, div, h4} from "../../../../build/gradum-kit.esm";
+import {effect, gradum, div, h4} from "../../../../build/gradum-kit/gradum-kit.esm";
 import {Note} from "./note";
 import {NoteModel} from "./note.model";
 import {SquareView} from "../square/square.view";

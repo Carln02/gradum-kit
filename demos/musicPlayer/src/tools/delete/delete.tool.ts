@@ -1,4 +1,4 @@
-import {GradumTool, behavior, Propagation} from "../../../../../build/gradum-kit.esm";
+import {GradumTool, behavior, Propagation} from "../../../../../build/gradum-kit/gradum-kit.esm";
 
 export class DeleteTool extends GradumTool {
     public toolName = "delete";

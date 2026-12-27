@@ -1,0 +1,20 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "node",
+    "esModuleInterop": true,
+    "useDefineForClassFields": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "baseUrl": ".",
+    "paths": {
+      "gradum-kit": ["../build/gradum-kit/gradum-kit.d.ts"],
+      "@gradum-kit/core": ["../build/core/core.d.ts"],
+      "@gradum-kit/components": ["../build/components/components.d.ts"],
+      "@gradum-kit/basic-tools": ["./basicTools/index.ts"]
+    }
+  },
+  "include": ["./basicTools/**/*.ts", "./objectList/**/*.ts", "./physics/**/*.ts", "./stickyLines/**/*.ts", "./toolbar/**/*.ts", "./toolglass/**/*.ts"],
+  "exclude": ["./**/node_modules"]
+}

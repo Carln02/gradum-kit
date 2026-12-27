@@ -1,4 +1,4 @@
-import {GradumTool, behavior, GradumDragEvent, Propagation, gradum} from "../../../../build/gradum-kit.esm";
+import {GradumTool, behavior, GradumDragEvent, Propagation, gradum} from "../../../../build/gradum-kit/gradum-kit.esm";
 
 export class ResizeTool extends GradumTool {
     public toolName: string = "resize";

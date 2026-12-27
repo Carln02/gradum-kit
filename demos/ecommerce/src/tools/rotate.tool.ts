@@ -1,4 +1,4 @@
-import {GradumTool, GradumDragEvent, gradum, Propagation, behavior, Anchor, Point} from "../../../../build/gradum-kit.esm";
+import {GradumTool, GradumDragEvent, gradum, Propagation, behavior, Anchor, Point} from "../../../../build/gradum-kit/gradum-kit.esm";
 import {getRect} from "../utils";
 
 //Rotate tool

@@ -1,4 +1,4 @@
-import {gradum} from "../../../../build/gradum-kit.esm";
+import {gradum} from "../../../../build/gradum-kit/gradum-kit.esm";
 import {SelectTool} from "./select.tool";
 import {Canvas} from "../canvas/canvas";
 

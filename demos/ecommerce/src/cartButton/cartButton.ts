@@ -1,4 +1,4 @@
-import {Delegate, define, expose, gradum, GradumElement} from "../../../../build/gradum-kit.esm";
+import {Delegate, define, expose, gradum, GradumElement} from "../../../../build/gradum-kit/gradum-kit.esm";
 import {CartButtonView} from "./cartButton.view";
 import {CartButtonChoice, CartButtonProperties} from "./cartButton.types";
 import "./cartButton.css";

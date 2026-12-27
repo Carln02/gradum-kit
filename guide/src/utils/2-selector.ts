@@ -1,4 +1,4 @@
-import {$, div, g, gr, gradum} from "../../../build/gradum-kit.esm";
+import {$, div, g, gr, gradum} from "gradum-kit";
 
 //=====================================================================================================================
 // 2. THE SELECTOR — gradum(x) wraps anything and gives it the toolkit's operations. Think jQuery.

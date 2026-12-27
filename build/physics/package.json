@@ -1,0 +1,43 @@
+{
+  "name": "@gradum-kit/physics",
+  "version": "0.1.0",
+  "description": "Pushers and spacers for Gradum Kit: objects that push others out of their way, or keep their distance.",
+  "author": "Carln02",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Carln02/gradum-kit.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Carln02/gradum-kit/issues"
+  },
+  "homepage": "https://carln02.github.io/gradum-kit/",
+  "keywords": [
+    "gradum",
+    "fast",
+    "DOM",
+    "builder",
+    "elements",
+    "JavaScript",
+    "library",
+    "simple"
+  ],
+  "type": "module",
+  "main": "physics.cjs.js",
+  "module": "physics.esm.js",
+  "browser": "physics.js",
+  "types": "physics.d.ts",
+  "exports": {
+    ".": {
+      "types": "./physics.d.ts",
+      "import": "./physics.esm.js",
+      "require": "./physics.cjs.js"
+    }
+  },
+  "files": [
+    "physics.*"
+  ],
+  "peerDependencies": {
+    "@gradum-kit/core": "^0.1.0"
+  }
+}

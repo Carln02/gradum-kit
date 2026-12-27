@@ -1,0 +1,5 @@
+{
+  "name": "@gradum-kit/physics",
+  "version": "0.1.0",
+  "description": "Pushers and spacers for Gradum Kit: objects that push others out of their way, or keep their distance."
+}

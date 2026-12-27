@@ -1,4 +1,4 @@
-import {GradumModel, GradumDataBlock, Point, blockSignal, Delegate} from "../../../../build/gradum-kit.esm";
+import {GradumModel, GradumDataBlock, Point, blockSignal, Delegate} from "../../../../build/gradum-kit/gradum-kit.esm";
 
 class GradumGridModel<
     DataType = any,

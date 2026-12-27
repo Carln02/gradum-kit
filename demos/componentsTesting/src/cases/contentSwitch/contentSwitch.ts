@@ -1,6 +1,6 @@
 import {
     div, p, h2, span, GradumButton, GradumContentSwitch, ContentSwitchMode
-} from "../../../../../build/gradum-kit.esm";
+} from "../../../../../build/gradum-kit/gradum-kit.esm";
 import {box} from "../../demoBox/demoBox";
 
 const palette = ["#4a90d9", "#6bc76f", "#e07b4a", "#9b59b6", "#e74c3c", "#1abc9c"];

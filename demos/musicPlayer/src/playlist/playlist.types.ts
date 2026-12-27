@@ -1,4 +1,4 @@
-import {Coordinate, GradumElementProperties} from "../../../../build/gradum-kit.esm";
+import {Coordinate, GradumElementProperties} from "../../../../build/gradum-kit/gradum-kit.esm";
 import {PlaylistView} from "./playlist.view";
 import {PlaylistModel} from "./playlist.model";
 

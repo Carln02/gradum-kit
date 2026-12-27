@@ -1,4 +1,4 @@
-import {define, GradumElement, gradum, effect, signal, auto, Point} from "../../../../build/gradum-kit.esm";
+import {define, GradumElement, gradum, effect, signal, auto, Point} from "../../../../build/gradum-kit/gradum-kit.esm";
 import "./toolbar.css";
 
 export class Toolbar extends GradumElement {

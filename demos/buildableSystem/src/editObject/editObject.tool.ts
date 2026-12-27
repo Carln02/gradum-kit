@@ -1,4 +1,4 @@
-import {ClickMode, GradumTool, behavior, Propagation} from "../../../../build/gradum-kit.esm";
+import {ClickMode, GradumTool, behavior, Propagation} from "../../../../build/gradum-kit/gradum-kit.esm";
 import {EditObject} from "./editObject";
 
 export class EditObjectTool extends GradumTool<EditObject> {

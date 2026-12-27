@@ -1,4 +1,4 @@
-import {expose, define, GradumElement, Delegate} from "../../../../build/gradum-kit.esm";
+import {expose, define, GradumElement, Delegate} from "../../../../build/gradum-kit/gradum-kit.esm";
 import {CheckItemView} from "./checkItem.view";
 import {CheckItemModel} from "./checkItem.model";
 import "./checkItem.css";

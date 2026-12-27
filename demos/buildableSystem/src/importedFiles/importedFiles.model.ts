@@ -1,4 +1,4 @@
-import {GradumModel, handler} from "../../../../build/gradum-kit.esm";
+import {GradumModel, handler} from "../../../../build/gradum-kit/gradum-kit.esm";
 import {PluginEntry} from "./importedFiles.types";
 import {ImportedFilesFilesHandler} from "./importedFiles.filesHandler";
 

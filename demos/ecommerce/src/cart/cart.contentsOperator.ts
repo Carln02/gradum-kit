@@ -1,4 +1,4 @@
-import {effect, GradumOperator, gradum, untrack} from "../../../../build/gradum-kit.esm";
+import {effect, GradumOperator, gradum, untrack} from "../../../../build/gradum-kit/gradum-kit.esm";
 import type {Cart} from "./cart";
 import {CartModel} from "./cart.model";
 import {CartView} from "./cart.view";

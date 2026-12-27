@@ -1,4 +1,4 @@
-import {GradumTool, GradumEvent, behavior} from "../../../../../build/gradum-kit.esm";
+import {GradumTool, GradumEvent, behavior} from "../../../../../build/gradum-kit/gradum-kit.esm";
 import {Bucket} from "./bucket";
 
 //Bucket tool

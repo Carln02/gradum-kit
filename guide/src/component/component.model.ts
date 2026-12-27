@@ -1,4 +1,4 @@
-import {auto, GradumModel, handler, dataSignal, signal} from "../../../build/gradum-kit.esm";
+import {auto, GradumModel, handler, dataSignal, signal} from "gradum-kit";
 import {ComponentData} from "./component.types";
 import {ComponentHandler} from "./component.handler";
 

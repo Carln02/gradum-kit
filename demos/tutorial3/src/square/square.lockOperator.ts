@@ -1,4 +1,4 @@
-import {effect, gradum, GradumOperator, signal} from "../../../../build/gradum-kit.esm";
+import {effect, gradum, GradumOperator, signal} from "../../../../build/gradum-kit/gradum-kit.esm";
 import {SideButton} from "../sideButton/sideButton";
 
 export class SquareLockOperator extends GradumOperator {

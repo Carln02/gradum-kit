@@ -1,6 +1,6 @@
 import {
     DefaultEventName, div, effect, element, GradumIcon, GradumPopup, GradumView, gradum, signal, span
-} from "../../../../build/gradum-kit.esm";
+} from "../../../../build/gradum-kit/gradum-kit.esm";
 import type {CartButton} from "./cartButton";
 import {CartButtonChoice} from "./cartButton.types";
 

@@ -1,4 +1,4 @@
-import {GradumEmitter, GradumView, div, gradum} from "../../../../build/gradum-kit.esm";
+import {GradumEmitter, GradumView, div, gradum} from "../../../../build/gradum-kit/gradum-kit.esm";
 import {GradumGrid} from "./grid";
 import {GradumGridModel} from "./grid.model";
 

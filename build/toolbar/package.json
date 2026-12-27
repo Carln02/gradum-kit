@@ -1,0 +1,44 @@
+{
+  "name": "@gradum-kit/toolbar",
+  "version": "0.1.0",
+  "description": "A toolbar that lays out, resizes and reorders the tools it carries. For Gradum Kit.",
+  "author": "Carln02",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Carln02/gradum-kit.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Carln02/gradum-kit/issues"
+  },
+  "homepage": "https://carln02.github.io/gradum-kit/",
+  "keywords": [
+    "gradum",
+    "fast",
+    "DOM",
+    "builder",
+    "elements",
+    "JavaScript",
+    "library",
+    "simple"
+  ],
+  "type": "module",
+  "main": "toolbar.cjs.js",
+  "module": "toolbar.esm.js",
+  "browser": "toolbar.js",
+  "types": "toolbar.d.ts",
+  "exports": {
+    ".": {
+      "types": "./toolbar.d.ts",
+      "import": "./toolbar.esm.js",
+      "require": "./toolbar.cjs.js"
+    }
+  },
+  "files": [
+    "toolbar.*"
+  ],
+  "peerDependencies": {
+    "@gradum-kit/core": "^0.1.0",
+    "@gradum-kit/basic-tools": "^0.1.0"
+  }
+}

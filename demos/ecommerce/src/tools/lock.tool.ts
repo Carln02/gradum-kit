@@ -1,4 +1,4 @@
-import {GradumTool, GradumEvent, Propagation, behavior, gradum} from "../../../../build/gradum-kit.esm";
+import {GradumTool, GradumEvent, Propagation, behavior, gradum} from "../../../../build/gradum-kit/gradum-kit.esm";
 
 //Lock tool: clicking something with a `locked` flag locks or unlocks it. A locked object is no longer
 //modifiable, so the other tools leave it alone.

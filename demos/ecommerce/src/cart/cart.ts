@@ -1,4 +1,4 @@
-import {Color, Delegate, define, signal} from "../../../../build/gradum-kit.esm";
+import {Color, Delegate, define, signal} from "../../../../build/gradum-kit/gradum-kit.esm";
 import {Item} from "../item/item";
 import {Collection} from "../collection/collection";
 import {CartAmountsHandler} from "./cart.amountsHandler";

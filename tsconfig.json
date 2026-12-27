@@ -5,6 +5,9 @@
     "outDir": "./dist-temp",
     "declaration": true,
     "declarationDir": "./build/types",
+    "rootDir": "./packages",
+    "baseUrl": ".",
+    "paths": {"@gradum-kit/core": ["./packages/core/index.ts"]},
     "moduleResolution": "node",
     "esModuleInterop": true,
     "stripInternal": false,
@@ -15,6 +18,8 @@
     "skipLibCheck": true,
     "removeComments": false,
   },
-  "include": ["./src/**/*"],
-  "exclude": ["./src/**/*.spec.ts", "./src/**/_test/**", "./src/**/_tests/**", "./src/setup.vitest.ts"]
+  "include": ["./packages/core/**/*", "./packages/components/**/*"],
+  "exclude": ["./packages/**/*.spec.ts", "./packages/**/_test/**", "./packages/**/_tests/**",
+    "./packages/core/setup.vitest.ts"
+  ]
 }

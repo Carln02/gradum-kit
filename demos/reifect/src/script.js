@@ -1,4 +1,4 @@
-import {gradum, OnOff, GradumButton, StatefulReifect, element, flexRow, define} from "../../../build/gradum-kit.esm";
+import {gradum, OnOff, GradumButton, StatefulReifect, element, flexRow, define} from "../../../build/gradum-kit/gradum-kit.esm";
 
 const heading = document.createElement("h1");
 heading.textContent = "Chainable Styles Test";

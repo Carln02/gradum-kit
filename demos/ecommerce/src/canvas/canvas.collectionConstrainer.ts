@@ -1,6 +1,6 @@
 import {
     ConstrainerCallbackProperties, GradumConstrainer, GradumEventName, solver
-} from "../../../../build/gradum-kit.esm";
+} from "../../../../build/gradum-kit/gradum-kit.esm";
 import {Collection} from "../collection/collection";
 import {Item} from "../item/item";
 import {Canvas} from "./canvas";

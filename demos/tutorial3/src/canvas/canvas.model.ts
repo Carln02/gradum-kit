@@ -1,4 +1,4 @@
-import {auto, Coordinate, Point, signal, GradumModel} from "../../../../build/gradum-kit.esm";
+import {auto, Coordinate, Point, signal, GradumModel} from "../../../../build/gradum-kit/gradum-kit.esm";
 
 export class CanvasModel extends GradumModel {
     @signal public color: string = "white";

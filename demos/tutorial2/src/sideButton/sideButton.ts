@@ -1,4 +1,4 @@
-import {GradumButton, define, effect, gradum, signal, Propagation} from "../../../../build/gradum-kit.esm";
+import {GradumButton, define, effect, gradum, signal, Propagation} from "../../../../build/gradum-kit/gradum-kit.esm";
 import "./sideButton.css";
 
 export class SideButton extends GradumButton {

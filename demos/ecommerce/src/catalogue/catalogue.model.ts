@@ -1,4 +1,4 @@
-import {GradumModel, handler, signal} from "../../../../build/gradum-kit.esm";
+import {GradumModel, handler, signal} from "../../../../build/gradum-kit/gradum-kit.esm";
 import {CatalogueSourceHandler} from "./catalogue.sourceHandler";
 import {CatalogueUnitsHandler} from "./catalogue.unitsHandler";
 import {CatalogueCategoriesHandler} from "./catalogue.categoriesHandler";

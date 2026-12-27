@@ -7,7 +7,7 @@ import {
     GradumDrawer,
     GradumRichElement,
     GradumView
-} from "../../../../build/gradum-kit.esm";
+} from "../../../../build/gradum-kit/gradum-kit.esm";
 import {Playlist} from "./playlist";
 import {PlaylistModel} from "./playlist.model";
 import {Song} from "../song/song";

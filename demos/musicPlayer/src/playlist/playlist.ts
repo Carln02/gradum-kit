@@ -1,4 +1,4 @@
-import {Coordinate, define, element, expose, isUndefined, GradumElement, constrainer} from "../../../../build/gradum-kit.esm";
+import {Coordinate, define, element, expose, isUndefined, GradumElement, constrainer} from "../../../../build/gradum-kit/gradum-kit.esm";
 import {PlaylistView} from "./playlist.view";
 import {PlaylistData, PlaylistProperties} from "./playlist.types";
 import {PlaylistModel} from "./playlist.model";

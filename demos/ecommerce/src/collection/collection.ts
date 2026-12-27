@@ -1,6 +1,6 @@
 import {
     Anchor, Color, define, expose, gradum, operator, Point, randomId, signal
-} from "../../../../build/gradum-kit.esm";
+} from "../../../../build/gradum-kit/gradum-kit.esm";
 import {Square} from "../square/square";
 import {Item} from "../item/item";
 import {DropTarget} from "../utils";

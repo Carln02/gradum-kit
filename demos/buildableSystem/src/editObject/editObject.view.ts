@@ -1,4 +1,4 @@
-import {GradumView, GradumSelect, div, gradum, h3, untrack, effect, GradumInput, getRegisteredEntry, GradumRichElement} from "../../../../build/gradum-kit.esm";
+import {GradumView, GradumSelect, div, gradum, h3, untrack, effect, GradumInput, getRegisteredEntry, GradumRichElement} from "../../../../build/gradum-kit/gradum-kit.esm";
 import {EditObject} from "./editObject";
 
 export class EditObjectView extends GradumView<EditObject> {

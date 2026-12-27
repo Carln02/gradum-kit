@@ -1,4 +1,4 @@
-import {define, GradumPopup} from "../../../../build/gradum-kit.esm";
+import {define, GradumPopup} from "../../../../build/gradum-kit/gradum-kit.esm";
 import {EditObjectView} from "./editObject.view";
 import {EditObjectTool} from "./editObject.tool";
 import "./editObject.css";

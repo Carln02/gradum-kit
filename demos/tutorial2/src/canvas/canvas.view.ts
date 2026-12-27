@@ -1,4 +1,4 @@
-import {GradumView, div, gradum, effect, css} from "../../../../build/gradum-kit.esm";
+import {GradumView, div, gradum, effect, css} from "../../../../build/gradum-kit/gradum-kit.esm";
 import {Canvas} from "./canvas";
 import {CanvasModel} from "./canvas.model";
 

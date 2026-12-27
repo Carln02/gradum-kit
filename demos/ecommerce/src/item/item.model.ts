@@ -1,4 +1,4 @@
-import {auto, GradumModel, dataSignal, Point, signal} from "../../../../build/gradum-kit.esm";
+import {auto, GradumModel, dataSignal, Point, signal} from "../../../../build/gradum-kit/gradum-kit.esm";
 import {ItemData} from "./item.types";
 import {atLeastZero} from "../utils";
 import {Cart} from "../cart/cart";

@@ -1,4 +1,4 @@
-import {div, $, PopupFallbackMode, GradumPopupProperties, GradumPopup, GradumButton} from "../../../../../build/gradum-kit.esm";
+import {div, $, PopupFallbackMode, GradumPopupProperties, GradumPopup, GradumButton} from "../../../../../build/gradum-kit/gradum-kit.esm";
 import {box} from "../../demoBox/demoBox";
 import "./popup.css";
 

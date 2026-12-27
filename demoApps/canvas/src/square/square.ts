@@ -3,7 +3,7 @@ import {
 } from "gradum-kit";
 import {SquareModel} from "./square.model";
 import {SquareView} from "./square.view";
-import {SelectionBoxOperator} from "../../../../demoPackages/basicTools/selectionBox/selectionBox.operator";
+import {SelectionBoxOperator} from "../../../../packages/basicTools/selectionBox/selectionBox.operator";
 
 //A square painted on the canvas. It has no DOM node: the canvas paints it and finds it under the pointer.
 export class Square extends GradumHeadlessElement<SquareView, any, SquareModel> {

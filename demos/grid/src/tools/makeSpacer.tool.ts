@@ -1,4 +1,4 @@
-import {GradumEvent, GradumTool, behavior} from "../../../../build/gradum-kit.esm";
+import {GradumEvent, GradumTool, behavior} from "../../../../build/gradum-kit/gradum-kit.esm";
 
 //Pusher tool
 export class MakeSpacerTool extends GradumTool {

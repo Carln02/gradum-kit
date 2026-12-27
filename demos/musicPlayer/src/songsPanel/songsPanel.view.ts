@@ -1,4 +1,4 @@
-import {DefaultEventName, div, gradum, GradumInput, GradumSelect, GradumView} from "../../../../build/gradum-kit.esm";
+import {DefaultEventName, div, gradum, GradumInput, GradumSelect, GradumView} from "../../../../build/gradum-kit/gradum-kit.esm";
 import {SongsPanel} from "./songsPanel";
 import {Song} from "../song/song";
 

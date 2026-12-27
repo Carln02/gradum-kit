@@ -1,0 +1,44 @@
+{
+  "name": "gradum-kit",
+  "version": "0.2.0",
+  "description": "A lightweight JavaScript library for quickly creating and appending DOM elements.",
+  "author": "Carln02",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Carln02/gradum-kit.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Carln02/gradum-kit/issues"
+  },
+  "homepage": "https://carln02.github.io/gradum-kit/",
+  "keywords": [
+    "gradum",
+    "fast",
+    "DOM",
+    "builder",
+    "elements",
+    "JavaScript",
+    "library",
+    "simple"
+  ],
+  "type": "module",
+  "main": "gradum-kit.cjs.js",
+  "module": "gradum-kit.esm.js",
+  "browser": "gradum-kit.js",
+  "types": "gradum-kit.d.ts",
+  "exports": {
+    ".": {
+      "types": "./gradum-kit.d.ts",
+      "import": "./gradum-kit.esm.js",
+      "require": "./gradum-kit.cjs.js"
+    }
+  },
+  "files": [
+    "gradum-kit.*"
+  ],
+  "dependencies": {
+    "@gradum-kit/core": "^0.1.0",
+    "@gradum-kit/components": "^0.1.0"
+  }
+}

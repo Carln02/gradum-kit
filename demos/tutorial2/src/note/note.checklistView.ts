@@ -1,4 +1,4 @@
-import {gradum, div, GradumButton, GradumObserver, GradumModel, Propagation} from "../../../../build/gradum-kit.esm";
+import {gradum, div, GradumButton, GradumObserver, GradumModel, Propagation} from "../../../../build/gradum-kit/gradum-kit.esm";
 import {CheckItem} from "../checkItem/checkItem";
 import {NoteView} from "./note.view";
 

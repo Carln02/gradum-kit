@@ -1,4 +1,4 @@
-import {ClosestOrigin, Coordinate, gradum, GradumDragEvent, GradumInteractor, listener} from "../../../../build/gradum-kit.esm";
+import {ClosestOrigin, Coordinate, gradum, GradumDragEvent, GradumInteractor, listener} from "../../../../build/gradum-kit/gradum-kit.esm";
 import {SongView} from "./song.view";
 import {SongModel} from "./song.model";
 import {Song} from "./song";

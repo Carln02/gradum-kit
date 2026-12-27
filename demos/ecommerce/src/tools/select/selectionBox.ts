@@ -7,7 +7,7 @@ import {
     Shown,
     signal,
     StatefulReifect
-} from "../../../../../build/gradum-kit.esm";
+} from "../../../../../build/gradum-kit/gradum-kit.esm";
 import {ResizeHandle} from "./resizeHandle";
 import {RotateHandle} from "./rotateHandle";
 import {getRect} from "../../utils";

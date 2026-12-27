@@ -1,4 +1,4 @@
-import {Anchor, Color, define, expose, gradum, Point, signal} from "../../../../build/gradum-kit.esm";
+import {Anchor, Color, define, expose, gradum, Point, signal} from "../../../../build/gradum-kit/gradum-kit.esm";
 import {Square} from "../square/square";
 import type {Canvas} from "../canvas/canvas";
 import type {Collection} from "../collection/collection";

@@ -1,4 +1,4 @@
-import {Coordinate, dataSignal, GradumModel} from "../../../../build/gradum-kit.esm";
+import {Coordinate, dataSignal, GradumModel} from "../../../../build/gradum-kit/gradum-kit.esm";
 import {PlaylistData} from "./playlist.types";
 
 export class PlaylistModel extends GradumModel<PlaylistData> {

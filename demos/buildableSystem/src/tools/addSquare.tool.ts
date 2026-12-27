@@ -1,4 +1,4 @@
-import {GradumTool, GradumEvent, Propagation, behavior, define} from "../../../../build/gradum-kit.esm";
+import {GradumTool, GradumEvent, Propagation, behavior, define} from "../../../../build/gradum-kit/gradum-kit.esm";
 import {Square} from "../square/square";
 import {Canvas} from "../canvas/canvas";
 

@@ -1,4 +1,4 @@
-import {DefaultEventName, effect, element, GradumIcon, gradum} from "../../../../build/gradum-kit.esm";
+import {DefaultEventName, effect, element, GradumIcon, gradum} from "../../../../build/gradum-kit/gradum-kit.esm";
 import type {Cart} from "./cart";
 import {CartModel} from "./cart.model";
 import {CollectionView} from "../collection/collection.view";

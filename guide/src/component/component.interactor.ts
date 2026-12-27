@@ -1,4 +1,4 @@
-import {DefaultEventName, GradumDragEvent, GradumEvent, GradumInteractor, listener, Propagation} from "../../../build/gradum-kit.esm";
+import {DefaultEventName, GradumDragEvent, GradumEvent, GradumInteractor, listener, Propagation} from "gradum-kit";
 import type {Component} from "./component";
 import {ComponentView} from "./component.view";
 import {ComponentModel} from "./component.model";

@@ -1,5 +1,5 @@
 import {Toolbar} from "./toolbar/toolbar";
-import {GradumIcon, GradumButton} from "../../../build/gradum-kit.esm";
+import {GradumIcon, GradumButton} from "../../../build/gradum-kit/gradum-kit.esm";
 import {Canvas} from "./canvas/canvas";
 import {AddSquareTool} from "./tools/addSquare.tool";
 import {MoveTool} from "./tools/move.tool";

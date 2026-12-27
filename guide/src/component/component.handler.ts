@@ -1,4 +1,4 @@
-import {GradumHandler} from "../../../build/gradum-kit.esm";
+import {GradumHandler} from "gradum-kit";
 import {ComponentModel} from "./component.model";
 
 //=====================================================================================================================

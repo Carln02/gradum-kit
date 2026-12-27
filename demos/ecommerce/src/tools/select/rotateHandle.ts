@@ -1,6 +1,6 @@
 import {
     Anchor, AnchorPoint, signal, effect, define, tool, GradumElement, gradum
-} from "../../../../../build/gradum-kit.esm";
+} from "../../../../../build/gradum-kit/gradum-kit.esm";
 import {RotateTool} from "../rotate.tool";
 
 export class RotateHandle extends GradumElement {

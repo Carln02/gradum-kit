@@ -1,4 +1,4 @@
-import {expose, GradumHeadlessElement} from "../../../../build/gradum-kit.esm";
+import {expose, GradumHeadlessElement} from "../../../../build/gradum-kit/gradum-kit.esm";
 import {CatalogueModel} from "./catalogue.model";
 import {CatalogueSourceHandler} from "./catalogue.sourceHandler";
 import {CatalogueUnitsHandler} from "./catalogue.unitsHandler";

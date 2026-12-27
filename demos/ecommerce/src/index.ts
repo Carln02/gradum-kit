@@ -1,5 +1,5 @@
 import {Toolbar} from "./toolbar/toolbar";
-import {ClickMode, GradumButton, GradumEventManager, GradumIcon, div} from "../../../build/gradum-kit.esm";
+import {ClickMode, GradumButton, GradumEventManager, GradumIcon, div} from "../../../build/gradum-kit/gradum-kit.esm";
 import {AddCartTool, AddCatalogueTool, AddFilterTool} from "./tools/addCollection.tool";
 import {SelectTool} from "./tools/select/select.tool";
 import {ResizeTool} from "./tools/resize.tool";

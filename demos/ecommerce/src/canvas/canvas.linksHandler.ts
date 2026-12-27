@@ -1,4 +1,4 @@
-import {GradumHandler} from "../../../../build/gradum-kit.esm";
+import {GradumHandler} from "../../../../build/gradum-kit/gradum-kit.esm";
 import type {Collection} from "../collection/collection";
 import type {Filter} from "../filter/filter";
 import {CanvasModel} from "./canvas.model";

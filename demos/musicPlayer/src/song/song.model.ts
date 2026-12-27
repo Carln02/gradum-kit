@@ -1,4 +1,4 @@
-import {dataSignal, signal, GradumModel} from "../../../../build/gradum-kit.esm";
+import {dataSignal, signal, GradumModel} from "../../../../build/gradum-kit/gradum-kit.esm";
 import {SongState} from "./song.types";
 
 export class SongModel extends GradumModel {

@@ -1,4 +1,4 @@
-import {define, element, expose, GradumElement} from "../../../../build/gradum-kit.esm";
+import {define, element, expose, GradumElement} from "../../../../build/gradum-kit/gradum-kit.esm";
 import {SongView} from "./song.view";
 import {SongData, SongProperties} from "./song.types";
 import {SongModel} from "./song.model";

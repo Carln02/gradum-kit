@@ -1,4 +1,4 @@
-import {constrainer, define, expose, GradumElement, gradum, interactor, operator, signal, tool} from "../../../build/gradum-kit.esm";
+import {constrainer, define, expose, GradumElement, gradum, interactor, operator, signal, tool} from "gradum-kit";
 import {ComponentView} from "./component.view";
 import {ComponentData} from "./component.types";
 import {ComponentModel} from "./component.model";

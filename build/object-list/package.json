@@ -1,0 +1,43 @@
+{
+  "name": "@gradum-kit/object-list",
+  "version": "0.1.0",
+  "description": "A list showing a collection of objects, kept in sync with their other representations. For Gradum Kit.",
+  "author": "Carln02",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Carln02/gradum-kit.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Carln02/gradum-kit/issues"
+  },
+  "homepage": "https://carln02.github.io/gradum-kit/",
+  "keywords": [
+    "gradum",
+    "fast",
+    "DOM",
+    "builder",
+    "elements",
+    "JavaScript",
+    "library",
+    "simple"
+  ],
+  "type": "module",
+  "main": "object-list.cjs.js",
+  "module": "object-list.esm.js",
+  "browser": "object-list.js",
+  "types": "object-list.d.ts",
+  "exports": {
+    ".": {
+      "types": "./object-list.d.ts",
+      "import": "./object-list.esm.js",
+      "require": "./object-list.cjs.js"
+    }
+  },
+  "files": [
+    "object-list.*"
+  ],
+  "peerDependencies": {
+    "@gradum-kit/core": "^0.1.0"
+  }
+}

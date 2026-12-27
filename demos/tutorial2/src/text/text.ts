@@ -1,4 +1,4 @@
-import {GradumElement, dataSignal, Point, define, effect, gradum} from "../../../../build/gradum-kit.esm";
+import {GradumElement, dataSignal, Point, define, effect, gradum} from "../../../../build/gradum-kit/gradum-kit.esm";
 import "./text.css";
 
 /**

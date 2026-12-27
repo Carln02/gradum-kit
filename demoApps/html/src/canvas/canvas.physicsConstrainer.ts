@@ -1,5 +1,5 @@
-import {PhysicsSubstrateConstrainer} from "../../../../demoPackages/physics/physics.substrateConstrainer";
-import {StickyLine} from "../../../../demoPackages/stickyLines/stickyLine";
+import {PhysicsSubstrateConstrainer} from "../../../../packages/physics/physics.substrateConstrainer";
+import {StickyLine} from "../../../../packages/stickyLines/stickyLine";
 
 //Physics for the shapes. The sticky lines share the canvas with them, and are neither pushed nor pushers.
 export class CanvasPhysicsConstrainer extends PhysicsSubstrateConstrainer {

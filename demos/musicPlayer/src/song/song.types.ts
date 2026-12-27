@@ -1,4 +1,4 @@
-import {GradumElementProperties} from "../../../../build/gradum-kit.esm";
+import {GradumElementProperties} from "../../../../build/gradum-kit/gradum-kit.esm";
 import {SongModel} from "./song.model";
 import {SongView} from "./song.view";
 

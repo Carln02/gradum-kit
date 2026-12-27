@@ -1,4 +1,4 @@
-import {effect, GradumOperator, gradum, untrack} from "../../../../build/gradum-kit.esm";
+import {effect, GradumOperator, gradum, untrack} from "../../../../build/gradum-kit/gradum-kit.esm";
 import type {Collection} from "./collection";
 import {CollectionModel} from "./collection.model";
 import {CollectionView} from "./collection.view";

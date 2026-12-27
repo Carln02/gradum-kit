@@ -1,4 +1,4 @@
-import {effect, flexCol, h3, h4, img, spacer, gradum, GradumView} from "../../../../build/gradum-kit.esm";
+import {effect, flexCol, h3, h4, img, spacer, gradum, GradumView} from "../../../../build/gradum-kit/gradum-kit.esm";
 import {Song} from "./song";
 import {SongModel} from "./song.model";
 import {SongState} from "./song.types";

@@ -1,4 +1,4 @@
-import {GradumView, GradumButton, input, gradum, div, GradumRichElement, span} from "../../../../build/gradum-kit.esm";
+import {GradumView, GradumButton, input, gradum, div, GradumRichElement, span} from "../../../../build/gradum-kit/gradum-kit.esm";
 import {ImportedFiles} from "./importedFiles";
 import {PluginEntry} from "./importedFiles.types";
 import {ImportedFilesModel} from "./importedFiles.model";

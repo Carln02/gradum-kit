@@ -1,4 +1,4 @@
-import {define, element, GradumElement, GradumModel} from "../../../../build/gradum-kit.esm";
+import {define, element, GradumElement, GradumModel} from "../../../../build/gradum-kit/gradum-kit.esm";
 import {SongsPanelView} from "./songsPanel.view";
 import {SongsPanelData, SongsPanelProperties} from "./songsPanel.types";
 import "./songsPanel.css";

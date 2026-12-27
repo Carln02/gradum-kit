@@ -1,5 +1,5 @@
 import {ResizeHandle} from "../resizeHandle/resizeHandle";
-import {gradum, GradumInteractor} from "../../../../build/gradum-kit.esm";
+import {gradum, GradumInteractor} from "../../../../build/gradum-kit/gradum-kit.esm";
 import {ResizeTool} from "../tools/resize.tool";
 
 export class SquareResizeInteractor extends GradumInteractor<Node> {

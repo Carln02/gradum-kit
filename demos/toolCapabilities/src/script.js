@@ -1,4 +1,4 @@
-import {GradumButton, gradum, randomFromRange, GradumElement, trim, element, GradumIcon, div, GradumEventManager, Propagation} from "../../../build/gradum-kit.esm.js";
+import {GradumButton, gradum, randomFromRange, GradumElement, trim, element, GradumIcon, div, GradumEventManager, Propagation} from "../../../build/gradum-kit/gradum-kit.esm.js";
 
 GradumIcon.defaultProperties.directory = "assets";
 

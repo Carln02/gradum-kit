@@ -5,7 +5,7 @@ import {
     GradumEvent,
     GradumTool,
     GradumView, behavior, Propagation
-} from "../../../../../build/gradum-kit.esm";
+} from "../../../../../build/gradum-kit/gradum-kit.esm";
 import {NewPlaylistModel} from "./newPlaylist.model";
 import {Playlist} from "../../playlist/playlist";
 

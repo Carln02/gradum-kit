@@ -1,9 +1,14 @@
 {
-  "extends": "../demoPackages/tsconfig.json",
+  "extends": "../packages/tsconfig.json",
   "compilerOptions": {
     "baseUrl": ".",
-    "paths": {"gradum-kit": ["../build/gradum-kit.esm"]}
+    "paths": {
+      "gradum-kit": ["../build/gradum-kit/gradum-kit.d.ts"],
+      "@gradum-kit/core": ["../build/core/core.d.ts"],
+      "@gradum-kit/components": ["../build/components/components.d.ts"],
+      "@gradum-kit/basic-tools": ["../packages/basicTools/index.ts"]
+    }
   },
-  "include": ["./canvas/src/**/*.ts", "./html/src/**/*.ts", "./text/src/**/*.ts", "../demoPackages/**/*.ts"],
+  "include": ["./canvas/src/**/*.ts", "./html/src/**/*.ts", "./text/src/**/*.ts", "../packages/basicTools/**/*.ts", "../packages/objectList/**/*.ts", "../packages/physics/**/*.ts", "../packages/stickyLines/**/*.ts", "../packages/toolbar/**/*.ts", "../packages/toolglass/**/*.ts"],
   "exclude": ["./**/node_modules", "./**/dist.js"]
 }

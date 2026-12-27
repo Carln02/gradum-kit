@@ -1,0 +1,5 @@
+{
+  "name": "@gradum-kit/object-list",
+  "version": "0.1.0",
+  "description": "A list showing a collection of objects, kept in sync with their other representations. For Gradum Kit."
+}

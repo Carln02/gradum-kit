@@ -1,6 +1,6 @@
 import {
     define, GradumElement, Point, signal, auto, effect, gradum, Color, Anchor, AnchorPoint, GradumRect, GradumModel, GradumView
-} from "../../../../build/gradum-kit.esm";
+} from "../../../../build/gradum-kit/gradum-kit.esm";
 import "./square.css";
 
 //Custom square element, defined as a custom element

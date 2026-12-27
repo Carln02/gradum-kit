@@ -1,6 +1,6 @@
 import {
     DefaultEventName, div, effect, element, GradumIcon, GradumView, gradum, img, signal, span
-} from "../../../../build/gradum-kit.esm";
+} from "../../../../build/gradum-kit/gradum-kit.esm";
 import {Item} from "./item";
 import {ItemModel} from "./item.model";
 import {formatPrice} from "../utils";

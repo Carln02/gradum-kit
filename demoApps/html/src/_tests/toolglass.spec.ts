@@ -1,9 +1,9 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from "vitest";
 import {ClickMode, Color, gradum, GradumButton, GradumEventManager} from "gradum-kit";
-import {Toolglass} from "../../../../demoPackages/toolglass/toolglass";
-import {BucketTool} from "../../../../demoPackages/basicTools/bucket.tool";
+import {Toolglass} from "../../../../packages/toolglass/toolglass";
+import {BucketTool} from "../../../../packages/basicTools/bucket.tool";
 import {AddSquareTool} from "../tools/addSquare.tool";
-import {SelectTool} from "../../../../demoPackages/basicTools/select.tool";
+import {SelectTool} from "../../../../packages/basicTools/select.tool";
 import {Canvas} from "../canvas/canvas";
 import {Square} from "../square/square";
 

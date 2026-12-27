@@ -1,4 +1,4 @@
-import {GradumHandler} from "../../../../build/gradum-kit.esm";
+import {GradumHandler} from "../../../../build/gradum-kit/gradum-kit.esm";
 import {ImportedFilesModel} from "./importedFiles.model";
 
 export class ImportedFilesFilesHandler extends GradumHandler<ImportedFilesModel> {
@@ -59,7 +59,7 @@ export class ImportedFilesFilesHandler extends GradumHandler<ImportedFilesModel>
             bundle: true,
             write: false,
             format: "esm",
-            external: ["../../../../build/gradum-kit.esm"],
+            external: ["../../../../build/gradum-kit/gradum-kit.esm"],
             plugins: [this.virtualFsPlugin(fileMap)],
         });
 

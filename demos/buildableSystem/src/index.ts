@@ -1,5 +1,5 @@
 import {Toolbar} from "./toolbar/toolbar";
-import {GradumButton, ClickMode, GradumEventManager, GradumIcon} from "../../../build/gradum-kit.esm";
+import {GradumButton, ClickMode, GradumEventManager, GradumIcon} from "../../../build/gradum-kit/gradum-kit.esm";
 import {SelectTool} from "./tools/select.tool";
 import {Bucket} from "./tools/bucket/bucket";
 import {Canvas} from "./canvas/canvas";

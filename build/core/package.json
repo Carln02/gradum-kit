@@ -1,0 +1,43 @@
+{
+  "name": "@gradum-kit/core",
+  "version": "0.1.0",
+  "description": "The core of Gradum Kit: the selector, event management, the MVC pieces, reactivity, decorators and data types.",
+  "author": "Carln02",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Carln02/gradum-kit.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Carln02/gradum-kit/issues"
+  },
+  "homepage": "https://carln02.github.io/gradum-kit/",
+  "keywords": [
+    "gradum",
+    "fast",
+    "DOM",
+    "builder",
+    "elements",
+    "JavaScript",
+    "library",
+    "simple"
+  ],
+  "type": "module",
+  "main": "core.cjs.js",
+  "module": "core.esm.js",
+  "browser": "core.js",
+  "types": "core.d.ts",
+  "exports": {
+    ".": {
+      "types": "./core.d.ts",
+      "import": "./core.esm.js",
+      "require": "./core.cjs.js"
+    }
+  },
+  "files": [
+    "core.*"
+  ],
+  "peerDependencies": {
+    "yjs": "^13.6.27"
+  }
+}

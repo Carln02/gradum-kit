@@ -1,0 +1,43 @@
+{
+  "name": "@gradum-kit/components",
+  "version": "0.1.0",
+  "description": "Gradum Kit's components: buttons, inputs, selects, dropdowns, drawers, popups, marking menus and more.",
+  "author": "Carln02",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Carln02/gradum-kit.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Carln02/gradum-kit/issues"
+  },
+  "homepage": "https://carln02.github.io/gradum-kit/",
+  "keywords": [
+    "gradum",
+    "fast",
+    "DOM",
+    "builder",
+    "elements",
+    "JavaScript",
+    "library",
+    "simple"
+  ],
+  "type": "module",
+  "main": "components.cjs.js",
+  "module": "components.esm.js",
+  "browser": "components.js",
+  "types": "components.d.ts",
+  "exports": {
+    ".": {
+      "types": "./components.d.ts",
+      "import": "./components.esm.js",
+      "require": "./components.cjs.js"
+    }
+  },
+  "files": [
+    "components.*"
+  ],
+  "peerDependencies": {
+    "@gradum-kit/core": "^0.1.0"
+  }
+}

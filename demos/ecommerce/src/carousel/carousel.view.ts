@@ -1,6 +1,6 @@
 import {
     DefaultEventName, div, effect, element, GradumIcon, GradumView, gradum, img, signal
-} from "../../../../build/gradum-kit.esm";
+} from "../../../../build/gradum-kit/gradum-kit.esm";
 import type {Carousel} from "./carousel";
 
 /**
