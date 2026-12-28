@@ -1,4 +1,4 @@
-import { GradumView, GradumModel, GradumEmitter, GradumElementProperties, GradumElement, Color, ValidTag, GradumProperties, ValidElement, StatefulReifect, Shown, StatefulReifectProperties, GradumRawEventProperties, GradumBaseElement, Delegate, Reifect, StatelessReifectProperties, OnOff, Side, PartialRecord, Open, HTMLTag, InOut, AnchorPoint, Anchor, Point, Coordinate, GradumEvent, Direction, Range } from '@gradum-kit/core';
+import { GradumView, GradumModel, GradumEmitter, GradumElementProperties, GradumElement, Color, ValidTag, GradumProperties, ValidElement, StatefulReifect, Shown, StatefulReifectProperties, GradumRawEventProperties, GradumBaseElement, Delegate, Reifect, StatelessReifectProperties, OnOff, Side, PartialRecord, Open, HTMLTag, InOut, AnchorPoint, Anchor, Point, Coordinate, GradumEvent, Axis, Range } from '@gradum-kit/core';
 
 declare module "@gradum-kit/core" {
     interface GradumElementTagNameMap {
@@ -2015,7 +2015,7 @@ declare class GradumSelectInputEvent<ValueType = string, SecondaryValueType = st
  * @category Menus
  */
 type GradumSelectWheelProperties<ValueType = string, SecondaryValueType = string, EntryType extends HTMLElement = HTMLElement, ViewType extends GradumView = GradumView, DataType extends object = object, ModelType extends GradumModel = GradumModel, EmitterType extends GradumEmitter = GradumEmitter> = GradumElementProperties<ViewType, DataType, ModelType, EmitterType> & {
-    direction?: Direction;
+    direction?: Axis;
     reifect?: Reifect | StatelessReifectProperties;
     generateCustomStyling?: (properties: GradumSelectWheelStylingProperties) => string | PartialRecord<keyof CSSStyleDeclaration, string | number>;
     size?: number | Record<Range, number>;
@@ -2094,7 +2094,7 @@ declare class GradumSelectWheel<ValueType = string, SecondaryValueType = string,
     /**
      * @description The axis the wheel scrolls along.
      */
-    direction: Direction;
+    direction: Axis;
     /**
      * @description The scale applied to entries at the centre of the wheel and at its edges. Entries in
      * between are scaled proportionally, producing the wheel's depth effect.

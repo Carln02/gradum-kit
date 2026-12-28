@@ -1,9 +1,13 @@
 import {StickyLine} from "./stickyLine";
 import {StickyLineModel} from "./stickyLine.model";
-import {effect, element, Point, SvgNamespace, gradum, GradumView} from "@gradum-kit/core";
+import {effect, element, Point, SvgNamespace, gradum, GradumView, GradumEmitter, MetadataKey} from "@gradum-kit/core";
 import {StickyLineHandle} from "./stickyLine.handle";
 
-class StickyLineView extends GradumView<StickyLine, StickyLineModel> {
+class StickyLineView<
+    ElementType extends StickyLine = StickyLine,
+    ModelType extends StickyLineModel = StickyLineModel,
+    EmitterType extends GradumEmitter = GradumEmitter
+> extends GradumView<ElementType, ModelType, EmitterType> {
     private svg: SVGSVGElement;
     public line: SVGLineElement;
     private hitLine: SVGLineElement;
@@ -34,7 +38,7 @@ class StickyLineView extends GradumView<StickyLine, StickyLineModel> {
                 return true;
             };
             handle.move = (delta: Point) => this.element.moveEnd(end, delta);
-            gradum(handle).metadata.set(false, "selectionBox");
+            gradum(handle).metadata.set(false, MetadataKey.selectable);
         }
     }
 

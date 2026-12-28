@@ -50,7 +50,9 @@ declare module "./tool" {
     interface GradumTool<ElementType extends object = object> {
         /**
          * @function customActivation
-         * @description Custom activation function.
+         * @description Custom activation function, replacing the default activation on click. It is run once, when
+         * the tool initializes, so it has to be set before then: in the tool's class, in its properties, or before
+         * `super.initialize()`.
          * @param {Gradum<Element>} element - The tool element itself.
          * @param {GradumEventManager} [manager] - The event manager instance this tool should register against. Defaults
          * to `GradumEventManager.instance`.
@@ -59,13 +61,13 @@ declare module "./tool" {
 
         /**
          * @function onActivate
-         * @description Function to execute when the tool is activated.
+         * @description Function to execute when the tool is activated. It can be assigned at any time.
          */
         onActivate(): void;
 
         /**
          * @function onDeactivate
-         * @description Function to execute when the tool is deactivated.
+         * @description Function to execute when the tool is deactivated. It can be assigned at any time.
          */
         onDeactivate(): void;
 
@@ -76,7 +78,8 @@ declare module "./tool" {
          * on every element carrying it — this says the interaction reached *this* one, so several elements
          * can share a tool name and still each prepare their own.
          *
-         * Nothing fires while the same element keeps being used, however many events that takes.
+         * Nothing fires while the same element keeps being used, however many events that takes. It can be
+         * assigned at any time.
          * @param {Node} target - What this element's tool is acting on.
          * @param {GradumTool} toolInstance - The tool object the behaviors run against, shared by every element
          * carrying this tool name. Set it up here to have this element's settings be the ones they use.
@@ -86,7 +89,7 @@ declare module "./tool" {
         /**
          * @function onDisengage
          * @description Function to execute when another element takes over a tool this one was being used
-         * through.
+         * through. It can be assigned at any time.
          * @param {Node} target - What this element's tool had been acting on.
          * @param {GradumTool} toolInstance - The tool object the behaviors run against.
          */

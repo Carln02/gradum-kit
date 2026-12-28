@@ -1,6 +1,6 @@
 {
   "name": "gradum-kit",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "A lightweight JavaScript library for quickly creating and appending DOM elements.",
   "author": "Carln02",
   "license": "MIT",
@@ -38,7 +38,7 @@
     "gradum-kit.*"
   ],
   "dependencies": {
-    "@gradum-kit/core": "^0.1.0",
-    "@gradum-kit/components": "^0.1.0"
+    "@gradum-kit/core": "0.1.1",
+    "@gradum-kit/components": "0.1.1"
   }
 }

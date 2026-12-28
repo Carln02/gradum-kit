@@ -1,14 +1,23 @@
-import {behavior, Coordinate, gradum, Propagation, GradumEvent, GradumTool} from "@gradum-kit/core";
+import {behavior, Coordinate, gradum, Propagation, GradumEvent, GradumTool, GradumEmitter, GradumModel, GradumView} from "@gradum-kit/core";
 import {StickyLine} from "./stickyLine";
 import {StickyLineHost, StickyLinesSubstrateName} from "./stickyLine.types";
 
 /**
+ * @template {object} [ElementType=object] - The type of the element it is attached to.
+ * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its element's view.
+ * @template {GradumModel} [ModelType=GradumModel] - The type of its element's model.
+ * @template {GradumEmitter} [EmitterType=GradumEmitter] - The type of its element's emitter.
  * @description Draws a sticky line by dragging, on any element that has the sticky-lines substrate. An element
  * with a `createStickyLine(start, end)` method makes the line itself (see {@link StickyLineHost}). Otherwise
  * the line is added to it as a child.
  */
 
-class AddStickyLineTool extends GradumTool {
+class AddStickyLineTool<
+    ElementType extends object = object,
+    ViewType extends GradumView = GradumView<any, any>,
+    ModelType extends GradumModel = GradumModel,
+    EmitterType extends GradumEmitter = GradumEmitter
+> extends GradumTool<ElementType, ViewType, ModelType, EmitterType> {
     public toolName: string = "addStickyLine"; //Define the tool name
     protected currentStickyLine: StickyLine;
 

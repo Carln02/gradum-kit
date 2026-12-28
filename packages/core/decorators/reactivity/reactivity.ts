@@ -573,6 +573,7 @@ function markDirtyPath(target: object, keys: KeyType[]): void {
 }
 
 /**
+ * @overload
  * @function initializeEffects
  * @group Decorators
  * @category Effect
@@ -581,13 +582,56 @@ function markDirtyPath(target: object, keys: KeyType[]): void {
  * were disposed — so a target may be initialized, {@link disposeEffect}ed and initialized again.
  * @param {object} target - The target to which the effects are bound.
  */
-function initializeEffects(target: object) {
-    for (const [, entry] of utils.data(target).propertyKeyMap) {
+function initializeEffects(target: object): void;
+
+/**
+ * @overload
+ * @function initializeEffects
+ * @group Decorators
+ * @category Effect
+ *
+ * @description Initializes and runs the `@effect` declared at the given `key` of `target`, building it again if it
+ * was disposed. The others are left as they are.
+ * @param {object} target - The target to which the effect is bound.
+ * @param {PropertyKey} key - The name of the `@effect` method, getter or field.
+ */
+function initializeEffects(target: object, key: PropertyKey): void;
+function initializeEffects(target: object, key?: PropertyKey) {
+    const start = (entry: any) => {
         //Rebuilt where one was disposed, so a piece taken off an element and put back on starts following
         //its signals again rather than quietly never running.
         if (!entry.effect && entry.makeEffect) entry.effect = entry.makeEffect();
         entry.effect?.run();
-    }
+    };
+    if (key !== undefined) start(utils.getReactivityData(target, key));
+    else for (const [, entry] of utils.data(target).propertyKeyMap) start(entry);
+}
+
+/**
+ * @function getEffectDisposer
+ * @group Decorators
+ * @category Effect
+ *
+ * @description The function that stops an `@effect` declared on a class, for one instance: the counterpart of what
+ * the standalone {@link effect} returns. Calling it is the same as {@link disposeEffect} with that key, and
+ * {@link initializeEffects} with that key starts the effect again.
+ * @param {object} target - The instance the effect is bound to.
+ * @param {PropertyKey} key - The name of the `@effect` method, getter or field.
+ * @returns {() => void} A function that disposes of the effect.
+ *
+ * @example
+ * ```ts
+ * class Clock {
+ *   @signal time = 0;
+ *   @effect protected render() { console.log(this.time); }
+ * }
+ *
+ * const stop = getEffectDisposer(clock, "render");
+ * stop(); // render no longer follows time
+ * ```
+ */
+function getEffectDisposer(target: object, key: PropertyKey): () => void {
+    return () => disposeEffect(target, key);
 }
 
 /**
@@ -662,5 +706,6 @@ export {
     markDirtyPath,
     initializeEffects,
     disposeEffect,
+    getEffectDisposer,
     untrack
 };

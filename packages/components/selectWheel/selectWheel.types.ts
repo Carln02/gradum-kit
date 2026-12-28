@@ -3,7 +3,7 @@ import {StatelessReifectProperties} from "@gradum-kit/core";
 import {GradumView} from "@gradum-kit/core";
 import {GradumModel} from "@gradum-kit/core";
 import {GradumElementProperties} from "@gradum-kit/core";
-import {Direction, Range} from "@gradum-kit/core";
+import {Axis, Range} from "@gradum-kit/core";
 import {PartialRecord} from "@gradum-kit/core";
 import {GradumEmitter} from "@gradum-kit/core";
 import {GradumSelectWheel} from "./selectWheel";
@@ -21,7 +21,7 @@ type GradumSelectWheelProperties<
     ModelType extends GradumModel = GradumModel,
     EmitterType extends GradumEmitter = GradumEmitter
 > = GradumElementProperties<ViewType, DataType, ModelType, EmitterType> & {
-    direction?: Direction,
+    direction?: Axis,
     reifect?: Reifect | StatelessReifectProperties,
 
     generateCustomStyling?: (properties: GradumSelectWheelStylingProperties)

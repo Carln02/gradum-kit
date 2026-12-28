@@ -124,7 +124,7 @@ var GradumObjectList = (function (exports, core) {
                     this.objects.push(this.adopt(this.createObject(this.objects.length)));
                 if (!this.objects.length)
                     return;
-                this.objects.forEach((object, index) => core.gradum(object).metadata.set(index === 0 || index === this.objects.length - 1, "modifiable"));
+                this.objects.forEach((object, index) => core.gradum(object).metadata.set(index === 0 || index === this.objects.length - 1, core.MetadataKey.modifiable));
                 this.reifect.detach(this.start, this.end);
                 this.reifect.attach(...this.objects.slice(1, -1));
                 this.reifect.apply(undefined, { recomputeProperties: true });
@@ -174,6 +174,10 @@ var GradumObjectList = (function (exports, core) {
     core.define(ObjectList);
 
     /**
+     * @template {object} [ElementType=object] - The type of the element it is attached to.
+     * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its element's view.
+     * @template {GradumModel} [ModelType=GradumModel] - The type of its element's model.
+     * @template {GradumEmitter} [EmitterType=GradumEmitter] - The type of its element's emitter.
      * @description Draws an {@link ObjectList} by dragging on a substrate: one end where the drag starts, the other
      * following the pointer.
      *
@@ -207,7 +211,7 @@ var GradumObjectList = (function (exports, core) {
             objectType;
             currentList;
             dragStart(e, target) {
-                if (!this.objectType || !core.gradum(target).metadata.get("substrate"))
+                if (!this.objectType || !core.gradum(target).metadata.get(core.MetadataKey.substrate))
                     return core.Propagation.propagate;
                 this.currentList = ObjectList.create({ createObject: () => this.createObject(target) });
                 this.currentList.start.position = e.scaledPosition;

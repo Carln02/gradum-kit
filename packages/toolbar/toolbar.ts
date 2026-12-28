@@ -1,4 +1,4 @@
-import {Anchor, AnchorPoint, define, div, effect, gradum, GradumElement, Point, signal} from "@gradum-kit/core";
+import {Anchor, AnchorPoint, define, div, effect, gradum, GradumElement, Point, signal, GradumEmitter, GradumModel, GradumView} from "@gradum-kit/core";
 import {ToolbarOrientation} from "./toolbar.types";
 import {ToolbarLayoutOperator} from "./toolbar.layoutOperator";
 import {ToolbarDragAndDropOperator} from "./toolbar.dragAndDropOperator";
@@ -6,13 +6,22 @@ import {ToolbarResizeInteractor} from "./toolbar.resizeInteractor";
 import "./toolbar.css";
 
 /**
+ * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its view.
+ * @template {object} [DataType=object] - The type of its data.
+ * @template {GradumModel} [ModelType=GradumModel] - The type of its model.
+ * @template {GradumEmitter} [EmitterType=GradumEmitter<any>] - The type of its emitter.
  * @description A bar of tools. Its tools wrap into as many lines as its size allows, and scroll when more
  * lines would be needed. It can run horizontally or vertically, be resized from a corner, and, with
  * {@link reorderable}, have its tools dragged into a new order or into another toolbar.
  *
  * The pieces doing each of these are operators and an interactor, so any of them can be replaced or left out.
  */
-class Toolbar extends GradumElement {
+class Toolbar<
+    ViewType extends GradumView = GradumView<any, any>,
+    DataType extends object = object,
+    ModelType extends GradumModel = GradumModel,
+    EmitterType extends GradumEmitter = GradumEmitter<any>
+> extends GradumElement<ViewType, DataType, ModelType, EmitterType> {
     public static defaultProperties: any = {
         operators: [ToolbarLayoutOperator, ToolbarDragAndDropOperator],
         interactors: ToolbarResizeInteractor

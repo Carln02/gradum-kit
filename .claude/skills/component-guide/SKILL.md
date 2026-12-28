@@ -955,10 +955,10 @@ Clicking the carrier activates the tool. Its behaviours then apply to whatever t
 Programmatic activation: `GradumEventManager.instance.setTool(carrier, ClickMode.left)`, with
 `getCurrentToolName()` and `onToolChange`.
 
-> **Behaviours are registered once per tool name.** The first instance runs them for every carrier. If
-> carriers have different settings, copy them onto the shared instance when one is engaged:
-> `onEngage(target, shared) { shared.axis = this.axis; }`. A setting that is the same everywhere belongs
-> in a `@toolSignal` (§16.7). A variant that should exist beside the original needs its own `toolName`,
+> **Each carrier keeps its own fields.** Behaviours run on the tool instance of the carrier being used,
+> so four resize grips carrying one `"resize"` tool can each have their own `anchor` and `axis` as plain
+> fields. A subclass carrying the same name runs its own overrides. A setting that is the same for every
+> carrier belongs in a `@toolSignal` (§16.7). A variant that should exist beside the original needs its own `toolName`,
 > which `curry()` gives it (§16.8).
 
 `gradum(carrier).removeTool(toolOrKey)` takes a tool off its carrier: the element stops activating it,

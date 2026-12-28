@@ -1,15 +1,35 @@
 /**
- * @enum {Direction}
+ * @enum {Axis}
  * @group Core Types
  * @category Enums
  *
  * @description The axis a component lays out, scrolls, or moves along.
- * @property {Direction.vertical} vertical - Along the y axis.
- * @property {Direction.horizontal} horizontal - Along the x axis.
+ * @property {Axis.vertical} vertical - Along the y axis.
+ * @property {Axis.horizontal} horizontal - Along the x axis.
+ * @property {Axis.both} both - Along both axes.
+ * @property {Axis.none} none - Along neither.
  */
-enum Direction {
+enum Axis {
     vertical = "vertical",
     horizontal = "horizontal",
+    both = "both",
+    none = "none",
+}
+
+/**
+ * @enum {Space}
+ * @group Core Types
+ * @category Enums
+ *
+ * @description The coordinates a position, a delta or a rectangle is given in.
+ * @property {Space.scaled} scaled - The event manager's scaled space, as `GradumEvent.scaledPosition` gives it.
+ * For a panned or zoomed canvas, that is the canvas's own space, the one its objects' `position` is in.
+ * @property {Space.screen} screen - The viewport, in screen pixels, as `GradumEvent.position` and
+ * `getBoundingClientRect()` give it.
+ */
+enum Space {
+    scaled = "scaled",
+    screen = "screen"
 }
 
 /**
@@ -176,4 +196,4 @@ enum Anchor {
     CenterRight = "centerRight",
 }
 
-export {Direction, Side, SideV, SideH, InOut, OnOff, Open, Shown, AccessLevel, Range, Anchor};
+export {Axis, Space, Side, SideV, SideH, InOut, OnOff, Open, Shown, AccessLevel, Range, Anchor};

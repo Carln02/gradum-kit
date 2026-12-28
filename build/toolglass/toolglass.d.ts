@@ -1,4 +1,4 @@
-import { GradumTool, Propagation, GradumEvent, Point, GradumInteractor, GradumDragEvent, GradumKeyEvent } from '@gradum-kit/core';
+import { GradumTool, Propagation, GradumEvent, Point, GradumView, GradumModel, GradumEmitter, GradumInteractor, GradumDragEvent, GradumKeyEvent } from '@gradum-kit/core';
 import { GradumRichElement, GradumButton, GradumIcon, GradumMarkingMenu } from '@gradum-kit/components';
 
 declare class ToolglassSlot extends GradumRichElement {
@@ -41,7 +41,7 @@ declare class Toolglass extends GradumMarkingMenu {
     protected updateState(): void;
 }
 
-declare class ToolglassApplyInteractor extends GradumInteractor<Toolglass> {
+declare class ToolglassApplyInteractor<ElementType extends Toolglass = Toolglass, ViewType extends GradumView = GradumView<any, any>, ModelType extends GradumModel = GradumModel, EmitterType extends GradumEmitter = GradumEmitter> extends GradumInteractor<ElementType, ViewType, ModelType, EmitterType> {
     keyName: string;
     options: {
         capture: boolean;
@@ -49,7 +49,7 @@ declare class ToolglassApplyInteractor extends GradumInteractor<Toolglass> {
     protected interact(e: GradumEvent): void;
 }
 
-declare class ToolglassEditInteractor extends GradumInteractor<Toolglass> {
+declare class ToolglassEditInteractor<ElementType extends Toolglass = Toolglass, ViewType extends GradumView = GradumView<any, any>, ModelType extends GradumModel = GradumModel, EmitterType extends GradumEmitter = GradumEmitter> extends GradumInteractor<ElementType, ViewType, ModelType, EmitterType> {
     keyName: string;
     accessor target: Node;
     options: {
@@ -64,7 +64,7 @@ declare class ToolglassEditInteractor extends GradumInteractor<Toolglass> {
     protected findElementWithTool(e: GradumEvent): HTMLElement;
 }
 
-declare class ToolglassKeyInteractor extends GradumInteractor<Toolglass> {
+declare class ToolglassKeyInteractor<ElementType extends Toolglass = Toolglass, ViewType extends GradumView = GradumView<any, any>, ModelType extends GradumModel = GradumModel, EmitterType extends GradumEmitter = GradumEmitter> extends GradumInteractor<ElementType, ViewType, ModelType, EmitterType> {
     keyName: string;
     accessor target: Node;
     doublePressDelay: number;

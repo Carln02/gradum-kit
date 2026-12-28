@@ -93,6 +93,10 @@ function insertionIndex(boxes, point, orientation) {
 }
 
 /**
+ * @template {Toolbar} [ElementType=Toolbar] - The type of the element it is attached to.
+ * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its element's view.
+ * @template {GradumModel} [ModelType=GradumModel] - The type of its element's model.
+ * @template {GradumEmitter} [EmitterType=GradumEmitter] - The type of its element's emitter.
  * @description Lets a toolbar's tools be dragged into a new order, or into another toolbar of the same
  * {@link Toolbar.dragGroup}. While a tool is carried over it, a faded copy shows where it would land.
  */
@@ -159,6 +163,10 @@ class ToolbarDragAndDropOperator extends basicTools.DragAndDropOperator {
 }
 
 /**
+ * @template {Toolbar} [ElementType=Toolbar] - The type of the element it is attached to.
+ * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its element's view.
+ * @template {GradumModel} [ModelType=GradumModel] - The type of its element's model.
+ * @template {GradumEmitter} [EmitterType=GradumEmitter] - The type of its element's emitter.
  * @description Lays a toolbar's tools out in as many lines as its size fits, and makes the lines long enough
  * to hold every tool, so what does not fit scrolls. It also keeps the toolbar's minimum size, and turns the
  * mouse wheel into scrolling along the lines.
@@ -346,6 +354,10 @@ let ToolbarResizeHandle = (() => {
 })();
 core.define(ToolbarResizeHandle, "toolbar-resize-handle");
 /**
+ * @template {Toolbar} [ElementType=Toolbar] - The type of the element it is attached to.
+ * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its element's view.
+ * @template {GradumModel} [ModelType=GradumModel] - The type of its element's model.
+ * @template {GradumEmitter} [EmitterType=GradumEmitter] - The type of its element's emitter.
  * @description Gives a toolbar a grip on each of its {@link Toolbar.resizeCorners}. Dragging one resizes the
  * toolbar, whichever tool is out.
  */
@@ -395,10 +407,14 @@ function styleInject(css, ref) {
   }
 }
 
-var css_248z = "tool-bar{box-sizing:border-box;display:block;overflow:visible;position:relative}.toolbar-viewport{height:100%;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin;width:100%}tool-bar.vertical>.toolbar-viewport{overflow-x:hidden;overflow-y:auto}.toolbar-track{align-content:flex-start;align-items:center;display:flex;flex-direction:row;flex-wrap:wrap;gap:6px}tool-bar.vertical .toolbar-track{flex-direction:column}.toolbar-track>*{flex:none}.toolbar-drop-preview{opacity:.35;pointer-events:none}.toolbar-track>.drop-pending{display:none!important}.toolbar-divider{background-color:currentColor;border-radius:100px;flex:none;height:1.6em;margin:0 4px;opacity:.2;width:2px}tool-bar.vertical .toolbar-divider{height:2px;margin:4px 0;width:1.6em}toolbar-resize-handle{background-color:#fff;border:1px solid rgba(0,0,0,.25);border-radius:50%;height:12px;opacity:0;position:absolute;transform:translate(-50%,-50%);transition:opacity .12s ease;width:12px;z-index:1}tool-bar:hover>toolbar-resize-handle{opacity:1}";
+var css_248z = ".tool-bar{box-sizing:border-box;display:block;overflow:visible;position:relative}.toolbar-viewport{height:100%;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin;width:100%}.tool-bar.vertical>.toolbar-viewport{overflow-x:hidden;overflow-y:auto}.toolbar-track{align-content:flex-start;align-items:center;display:flex;flex-direction:row;flex-wrap:wrap;gap:6px}.tool-bar.vertical .toolbar-track{flex-direction:column}.toolbar-track>*{flex:none}.toolbar-drop-preview{opacity:.35;pointer-events:none}.toolbar-track>.drop-pending{display:none!important}.toolbar-divider{background-color:currentColor;border-radius:100px;flex:none;height:1.6em;margin:0 4px;opacity:.2;width:2px}.tool-bar.vertical .toolbar-divider{height:2px;margin:4px 0;width:1.6em}.toolbar-resize-handle{background-color:#fff;border:1px solid rgba(0,0,0,.25);border-radius:50%;height:12px;opacity:0;position:absolute;transform:translate(-50%,-50%);transition:opacity .12s ease;width:12px;z-index:1}.tool-bar:hover>.toolbar-resize-handle{opacity:1}";
 styleInject(css_248z);
 
 /**
+ * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its view.
+ * @template {object} [DataType=object] - The type of its data.
+ * @template {GradumModel} [ModelType=GradumModel] - The type of its model.
+ * @template {GradumEmitter} [EmitterType=GradumEmitter<any>] - The type of its emitter.
  * @description A bar of tools. Its tools wrap into as many lines as its size allows, and scroll when more
  * lines would be needed. It can run horizontally or vertically, be resized from a corner, and, with
  * {@link reorderable}, have its tools dragged into a new order or into another toolbar.

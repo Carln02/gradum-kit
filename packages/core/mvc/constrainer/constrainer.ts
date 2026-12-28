@@ -73,7 +73,8 @@ class GradumConstrainer<
 
     /**
      * @description The list of objects constrained by the constrainer. To manipulate, check {@link GradumNodeList}.
-     * Defaults to the children of the element the constrainer is attached to: see {@link createObjectList}.
+     * Defaults to the children of the element the constrainer is attached to: see {@link createObjectList}, which
+     * makes it as the constrainer initializes, unless one was assigned before.
      */
     public objectList: GradumNodeList;
 
@@ -81,7 +82,7 @@ class GradumConstrainer<
      * @description The list of objects that trigger the constrainer to resolve.
      * Interacting with any of these objects would typically lead to the solving of the given constrainer.
      * To manipulate, check {@link GradumNodeList}. Defaults to the objects in this.objectList: see
-     * {@link createTriggerList}.
+     * {@link createTriggerList}, which makes it as the constrainer initializes, unless one was assigned before.
      */
     public triggerList: GradumNodeList;
 
@@ -125,7 +126,7 @@ class GradumConstrainer<
     /**
      * @constructor
      * @description Create a constrainer bound to an element. Its object list comes from {@link createObjectList},
-     * and its trigger list from {@link createTriggerList}.
+     * and its trigger list from {@link createTriggerList}, both made as it initializes.
      * @param {GradumConstrainerProperties} properties - The element to attach to, plus the constrainer name,
      * priority, active state, and activation callbacks.
      */
@@ -138,9 +139,6 @@ class GradumConstrainer<
         if (properties.active !== undefined) this.active = properties.active;
         if (typeof properties.priority === "number") this.priority = properties.priority;
 
-        if (!this.objectList) this.objectList = this.createObjectList();
-        if (!this.triggerList) this.triggerList = this.createTriggerList();
-
         this.setup();
     }
 
@@ -149,7 +147,8 @@ class GradumConstrainer<
      * @protected
      * @description The objects the constrainer applies to, as it starts. Override it when they are not the
      * element's own children, such as when the element wraps them in a content layer, or keeps only its painted
-     * ones. Called from the constructor, so it can rely on {@link element} but not on the subclass's fields.
+     * ones. Called as the constrainer initializes, unless an {@link objectList} was assigned before: by then its
+     * element's view and the subclass's fields are set up, so it can rely on them.
      * @returns {GradumNodeList} The element's children, virtual ones included, followed as they change.
      */
     protected createObjectList(): GradumNodeList {
@@ -163,8 +162,8 @@ class GradumConstrainer<
      * @function createTriggerList
      * @protected
      * @description The objects whose events start a solve, as the constrainer starts. Override it when others
-     * should wake it, such as a line that moves what it holds. Called from the constructor, after
-     * {@link createObjectList}.
+     * should wake it, such as a line that moves what it holds. Called as the constrainer initializes, after
+     * {@link createObjectList}, unless a {@link triggerList} was assigned before.
      * @returns {GradumNodeList} A list following {@link objectList}.
      */
     protected createTriggerList(): GradumNodeList {
@@ -178,6 +177,8 @@ class GradumConstrainer<
      * it up, and attaches all the defined solvers.
      */
     public initialize(): void {
+        if (!this.objectList) this.objectList = this.createObjectList();
+        if (!this.triggerList) this.triggerList = this.createTriggerList();
         super.initialize();
         if (!this.constrainerName) return;
 

@@ -484,17 +484,36 @@ declare class Point {
 }
 
 /**
- * @enum {Direction}
+ * @enum {Axis}
  * @group Core Types
  * @category Enums
  *
  * @description The axis a component lays out, scrolls, or moves along.
- * @property {Direction.vertical} vertical - Along the y axis.
- * @property {Direction.horizontal} horizontal - Along the x axis.
+ * @property {Axis.vertical} vertical - Along the y axis.
+ * @property {Axis.horizontal} horizontal - Along the x axis.
+ * @property {Axis.both} both - Along both axes.
+ * @property {Axis.none} none - Along neither.
  */
-declare enum Direction {
+declare enum Axis {
     vertical = "vertical",
-    horizontal = "horizontal"
+    horizontal = "horizontal",
+    both = "both",
+    none = "none"
+}
+/**
+ * @enum {Space}
+ * @group Core Types
+ * @category Enums
+ *
+ * @description The coordinates a position, a delta or a rectangle is given in.
+ * @property {Space.scaled} scaled - The event manager's scaled space, as `GradumEvent.scaledPosition` gives it.
+ * For a panned or zoomed canvas, that is the canvas's own space, the one its objects' `position` is in.
+ * @property {Space.screen} screen - The viewport, in screen pixels, as `GradumEvent.position` and
+ * `getBoundingClientRect()` give it.
+ */
+declare enum Space {
+    scaled = "scaled",
+    screen = "screen"
 }
 /**
  * @enum {SideH}
@@ -950,6 +969,15 @@ declare class SimpleDelegate<CallbackType extends (...args: any[]) => any> {
      * returned `undefined`.
      */
     fire(...args: Parameters<CallbackType>): ReturnType<CallbackType>;
+    /**
+     * @function every
+     * @description Ask every registered callback, in the order they were added, whether something may happen.
+     * Stops at the first that returns `false`, so a delegate of checks can veto. A callback returning anything
+     * else, `undefined` included, has no objection. A callback that throws is logged and skipped.
+     * @param {...Parameters<CallbackType>} args - Arguments passed to each callback.
+     * @returns {boolean} `false` if a callback returned `false`, otherwise `true`.
+     */
+    every(...args: Parameters<CallbackType>): boolean;
     /**
      * @function clear
      * @description Unregister every callback.
@@ -3841,7 +3869,8 @@ type GradumEventNameEntry = typeof GradumEventName[GradumEventNameKey];
  * @property {() => void} [onActivate] - Function to execute when the tool is activated.
  * @property {() => void} [onDeactivate] - Function to execute when the tool is deactivated.
  * @property {(target: Node, toolInstance: object) => void} [onEngage] - Function to execute when this element
- * becomes the one the tool is being used through. Handed the tool object the behaviors run against.
+ * becomes the one the tool is being used through. Handed the tool object the behaviors will run against: this
+ * element's `instance` if it has one.
  * @property {(target: Node, toolInstance: object) => void} [onDisengage] - Function to execute when another
  * element takes over.
  * @property {DefaultEventNameEntry} [activationEvent] - Custom activation event to listen to. Defaults to the
@@ -3854,6 +3883,9 @@ type GradumEventNameEntry = typeof GradumEventName[GradumEventNameKey];
  * them ignores this tool too.
  * @property {string} [curryOf] - Name of the tool this one was curried from. Read by
  * {@link GradumSelector.toolIsCurryOf}.
+ * @property {object} [instance] - The tool object of this element. While this element is the one the tool is used
+ * through, the tool's `@behavior` methods run on it, so its own fields are the ones they read. A {@link GradumTool}
+ * gives itself.
  * @property {string | string[]} [activeClasses] - Class or classes marking that this tool is active.
  * @property {Element} [activeClassesTarget] - What carries the active classes. Defaults to `document.body`.
  * @property {GradumEventManager} [manager] - The event manager instance this tool should register against. Defaults
@@ -3870,6 +3902,7 @@ type MakeToolOptions<ElementType extends object = object> = {
     onDisengage?: (target: Node, toolInstance: object) => void;
     activationEvent?: DefaultEventNameEntry;
     customActivation?: (element: ElementType, manager?: GradumEventManager) => void;
+    instance?: object;
     activeClasses?: string | string[];
     activeClassesTarget?: Element;
     manager?: GradumEventManager;
@@ -3898,11 +3931,14 @@ type ToolBehaviorCallback<TargetType extends Node = Node> = (event: Event, targe
  * @property {Node} [originalTarget] - The object the action was first performed on. Differs from the behavior's
  * target only when the action is repeated on other objects, such as a whole selection. Take measurements that
  * compare the pointer with an object, such as an angle, from this one, and apply the result to the target.
+ * @property {object} [toolInstance] - The tool object of the element the tool is being used through, if it has one
+ * (see {@link MakeToolOptions}). `@behavior` methods run on it.
  */
 type ToolBehaviorOptions = {
     isEmbedded?: boolean;
     embeddedTarget?: Node;
     originalTarget?: Node;
+    toolInstance?: object;
 };
 /**
  * @type {GradumToolProperties}
@@ -4068,7 +4104,8 @@ declare class GradumTool<ElementType extends object = object, ViewType extends G
      * @function initialize
      * @override
      * @description Initialization function that calls {@link GradumSelector.makeTool} on `this.element`, sets it up,
-     * and attaches all the defined tool behaviors.
+     * and attaches all the defined tool behaviors. `onActivate`, `onDeactivate`, `onEngage` and `onDisengage` are
+     * looked up each time they fire, so assigning them after this still takes effect.
      */
     initialize(): void;
     /**
@@ -4627,14 +4664,15 @@ declare class GradumConstrainer<ElementType extends object = object, ViewType ex
     priority: number;
     /**
      * @description The list of objects constrained by the constrainer. To manipulate, check {@link GradumNodeList}.
-     * Defaults to the children of the element the constrainer is attached to: see {@link createObjectList}.
+     * Defaults to the children of the element the constrainer is attached to: see {@link createObjectList}, which
+     * makes it as the constrainer initializes, unless one was assigned before.
      */
     objectList: GradumNodeList;
     /**
      * @description The list of objects that trigger the constrainer to resolve.
      * Interacting with any of these objects would typically lead to the solving of the given constrainer.
      * To manipulate, check {@link GradumNodeList}. Defaults to the objects in this.objectList: see
-     * {@link createTriggerList}.
+     * {@link createTriggerList}, which makes it as the constrainer initializes, unless one was assigned before.
      */
     triggerList: GradumNodeList;
     /**
@@ -4663,7 +4701,7 @@ declare class GradumConstrainer<ElementType extends object = object, ViewType ex
     /**
      * @constructor
      * @description Create a constrainer bound to an element. Its object list comes from {@link createObjectList},
-     * and its trigger list from {@link createTriggerList}.
+     * and its trigger list from {@link createTriggerList}, both made as it initializes.
      * @param {GradumConstrainerProperties} properties - The element to attach to, plus the constrainer name,
      * priority, active state, and activation callbacks.
      */
@@ -4673,7 +4711,8 @@ declare class GradumConstrainer<ElementType extends object = object, ViewType ex
      * @protected
      * @description The objects the constrainer applies to, as it starts. Override it when they are not the
      * element's own children, such as when the element wraps them in a content layer, or keeps only its painted
-     * ones. Called from the constructor, so it can rely on {@link element} but not on the subclass's fields.
+     * ones. Called as the constrainer initializes, unless an {@link objectList} was assigned before: by then its
+     * element's view and the subclass's fields are set up, so it can rely on them.
      * @returns {GradumNodeList} The element's children, virtual ones included, followed as they change.
      */
     protected createObjectList(): GradumNodeList;
@@ -4681,8 +4720,8 @@ declare class GradumConstrainer<ElementType extends object = object, ViewType ex
      * @function createTriggerList
      * @protected
      * @description The objects whose events start a solve, as the constrainer starts. Override it when others
-     * should wake it, such as a line that moves what it holds. Called from the constructor, after
-     * {@link createObjectList}.
+     * should wake it, such as a line that moves what it holds. Called as the constrainer initializes, after
+     * {@link createObjectList}, unless a {@link triggerList} was assigned before.
      * @returns {GradumNodeList} A list following {@link objectList}.
      */
     protected createTriggerList(): GradumNodeList;
@@ -9010,6 +9049,7 @@ declare function markDirty(target: object, ...keys: KeyType[]): void;
  */
 declare function markDirtyPath(target: object, keys: KeyType[]): void;
 /**
+ * @overload
  * @function initializeEffects
  * @group Decorators
  * @category Effect
@@ -9019,6 +9059,42 @@ declare function markDirtyPath(target: object, keys: KeyType[]): void;
  * @param {object} target - The target to which the effects are bound.
  */
 declare function initializeEffects(target: object): void;
+/**
+ * @overload
+ * @function initializeEffects
+ * @group Decorators
+ * @category Effect
+ *
+ * @description Initializes and runs the `@effect` declared at the given `key` of `target`, building it again if it
+ * was disposed. The others are left as they are.
+ * @param {object} target - The target to which the effect is bound.
+ * @param {PropertyKey} key - The name of the `@effect` method, getter or field.
+ */
+declare function initializeEffects(target: object, key: PropertyKey): void;
+/**
+ * @function getEffectDisposer
+ * @group Decorators
+ * @category Effect
+ *
+ * @description The function that stops an `@effect` declared on a class, for one instance: the counterpart of what
+ * the standalone {@link effect} returns. Calling it is the same as {@link disposeEffect} with that key, and
+ * {@link initializeEffects} with that key starts the effect again.
+ * @param {object} target - The instance the effect is bound to.
+ * @param {PropertyKey} key - The name of the `@effect` method, getter or field.
+ * @returns {() => void} A function that disposes of the effect.
+ *
+ * @example
+ * ```ts
+ * class Clock {
+ *   @signal time = 0;
+ *   @effect protected render() { console.log(this.time); }
+ * }
+ *
+ * const stop = getEffectDisposer(clock, "render");
+ * stop(); // render no longer follows time
+ * ```
+ */
+declare function getEffectDisposer(target: object, key: PropertyKey): () => void;
 /**
  * @function disposeEffect
  * @group Decorators
@@ -9804,13 +9880,13 @@ declare class GradumProxiedElement<ElementTag extends ValidTag = ValidTag, ViewT
  * @category Geometry
  *
  * @description The coordinates a rectangle is given in:
- * - `"screen"`: the viewport, as `getBoundingClientRect()` and `GradumEvent.position` give it;
- * - `"scaled"`: the event manager's scaled space, as `GradumEvent.scaledPosition` gives it. For a panned or
- *   zoomed canvas, that is the canvas's own space, the one its objects' `position` is in;
+ * - `Space.screen` (or `"screen"`): the viewport, as `getBoundingClientRect()` and `GradumEvent.position` give it;
+ * - `Space.scaled` (or `"scaled"`): the event manager's scaled space, as `GradumEvent.scaledPosition` gives it. For
+ *   a panned or zoomed canvas, that is the canvas's own space, the one its objects' `position` is in;
  * - another object: relative to that object's box, from its top-left corner and along its axes, in screen
  *   pixels.
  */
-type RectSpace = "screen" | "scaled" | object;
+type RectSpace = Space | `${Space}` | object;
 /**
  * @type {RectSource}
  * @group GradumSelector
@@ -9829,7 +9905,7 @@ type RectSource = "auto" | "declared" | "painted";
  * @category Geometry
  *
  * @description Options for {@link GradumSelector.getRect}.
- * @property {RectSpace} [space="screen"] - The coordinates to give the rectangle in.
+ * @property {RectSpace} [space=Space.screen] - The coordinates to give the rectangle in.
  * @property {RectSource} [source="auto"] - What to read it from.
  * @property {GradumEventManager} [manager] - The manager whose `scaleEventPosition` converts between the screen
  * and the scaled space. Defaults to `GradumEventManager.instance`.
@@ -9848,12 +9924,12 @@ type GetRectOptions = {
  * painted box: a painted object with no DOM, or a component whose box isn't its border box. See
  * {@link GradumSelector.rectResolver}.
  * @param {GetRectOptions} options - What the caller asked for, so it can honour `source`.
- * @returns {GradumRect | {rect: GradumRect, space: "screen" | "scaled"}} The rectangle, in the scaled space,
+ * @returns {GradumRect | {rect: GradumRect, space: Space}} The rectangle, in the scaled space,
  * or with the space it is in. `undefined` to let the usual reading answer.
  */
 type RectResolver = (options: GetRectOptions) => GradumRect | {
     rect: GradumRect;
-    space: "screen" | "scaled";
+    space: Space | `${Space}`;
 } | undefined;
 
 /**
@@ -10911,6 +10987,40 @@ declare class Reifect<ClassType extends object = Node> extends StatefulReifect<"
 }
 
 /**
+ * @interface MetadataKeys
+ * @group GradumSelector
+ * @category MVC
+ *
+ * @description The names of the metadata keys that tools and constrainers read from the objects they apply to,
+ * such as whether an object can be selected. A package that reads more of them adds their names here, through
+ * declaration merging on `"@gradum-kit/core"`.
+ * @property {string} modifiable - Whether tools may change the object. Read as `false` when missing.
+ * @property {string} selectable - Whether the object can be selected. When missing, its `modifiable` answers.
+ * @property {string} substrate - Whether the object is a surface others are placed on, such as a canvas.
+ */
+interface MetadataKeys {
+    modifiable: string;
+    selectable: string;
+    substrate: string;
+}
+/**
+ * @type {MetadataKeysTypes}
+ * @group GradumSelector
+ * @category MVC
+ *
+ * @description The metadata key each trait is stored under: see {@link MetadataKeysTypes}. Assign another name to
+ * have every tool and constrainer read the trait from there, so the names can match an application's own.
+ * Assign it before the objects are created, as some tools read their objects' traits when they first meet them.
+ *
+ * @example
+ * ```ts
+ * MetadataKey.selectable = "canSelect";
+ * gradum(card).metadata.set(true, MetadataKey.selectable);
+ * ```
+ */
+declare const MetadataKey: MetadataKeys;
+
+/**
  * @function areEqual
  * @group Utilities
  * @category Equity
@@ -11246,6 +11356,17 @@ declare function textToElement(text: string): Element;
  * @returns {SelfType & ProxiedType} A proxy exposing both objects as one.
  */
 declare function createProxy<SelfType extends object, ProxiedType extends object>(self: SelfType, proxied: ProxiedType): SelfType & ProxiedType;
+/**
+ * @function isTextEntry
+ * @group Utilities
+ * @category DOM
+ *
+ * @description Whether a node is somewhere the platform lets you type: a text `<input>`, a `<textarea>`, or
+ * anything editable in place. The browser answers this itself, so no element has to say so.
+ * @param {any} node - The node to test.
+ * @returns {boolean} Whether it is text entry.
+ */
+declare function isTextEntry(node: any): boolean;
 
 /**
  * @function isNull
@@ -11787,8 +11908,8 @@ type FontProperties = {
  */
 declare function loadLocalFont(font: FontProperties): void;
 
-export { $, AccessLevel, ActionMode, Anchor, AnchorPoint, ApplyDefaultsMergeProperties, BasicInputEvents, ClickMode, ClosestOrigin, Color, DefaultClickEventName, DefaultDragEventName, DefaultEventName, DefaultKeyEventName, DefaultMoveEventName, DefaultWheelEventName, Delegate, Direction, GradumBaseElement, GradumClickEventName, GradumConstrainer, GradumContextManager, GradumDragEvent, GradumDragEventName, GradumElement, GradumEmitter, GradumEvent, GradumEventManager, GradumEventName, GradumHandler, GradumHeadlessElement, GradumInteractEventName, GradumInteractor, GradumKeyEvent, GradumKeyEventName, GradumMap, GradumModel, GradumMovable, GradumMoveEventName, GradumNestedMap, GradumNodeList, GradumObserver, GradumOperator, GradumProxiedElement, GradumQueue, GradumRect, GradumSelector, GradumTool, GradumView, GradumWeakSet, GradumWheelEvent, GradumWheelEventName, InOut, InputDevice, Listener, ListenerSet, MathMLNamespace, MathMLTags, ModelStore, NonPassiveEvents, OnOff, Open, PlainStore, Point, Propagation, Range, RegistryCategory, Reifect, Shown, Side, SideH, SideV, StatefulReifect, SvgNamespace, SvgTags, YStore, a, aabbCorners, addInYArray, addInYMap, addRegistryCategory, alphabeticalSorting, areEqual, areSimilar, attachListenersAndBehaviors, auto, behavior, blindElement, blobToUrl, button, cache, callOnce, callOncePerInstance, camelToKebabCase, camelToSentenceCase, canvas, checker, clearCache, clearCacheEntry, clearUrlParams, closestPointOnAabb, closestPointOnEdge, closestPointOnSegment, constrainer, createProxy, createYArray, createYDoc, createYMap, css, dataSignal, deepObserveAll, deepObserveAny, define, detachListenersAndBehaviors, disposeEffect, div, eachEqualToAny, effect, element, equalToAny, expose, fetchSvg, findRegistered, flexCol, flexColCenter, flexRow, flexRowCenter, form, formatHHMMSS, formatMMSS, formatMmSs, g, generateTagFunction, getAllRegistered, getConstructorChain, getDeclaringPrototype, getEventPosition, getFileExtension, getFirstDescriptorInChain, getFirstPrototypeInChainWith, getPrototypeChain, getRegisteredByCategories, getRegisteredElements, getRegisteredEntry, getRegisteredMvc, getSignal, getSuperDescriptor, getSuperMethod, getUrlParam, getVideoDuration, gr, gradum, gradumify, h1, h2, h3, h4, h5, h6, handler, hasPropertyInChain, hasSeparatingAxisForPolygons, hashBySize, hashString, img, initializeEffects, input, interactor, intersectSegments, isNull, isPointInConvexPolygon, isUndefined, isolatedModelSignal, jsonToYjs, kebabToCamelCase, linearInterpolation, link, listener, loadLocalFont, markDirty, markDirtyPath, mod, mutator, nestedModelSignal, observe, operator, p, parse, pointInsideRect, polygonsIntersect, projectPolygonOntoAxis, pushUrlParams, randomFromRange, randomId, randomString, reattachListenersAndBehaviors, removeFromYArray, replaceUrlParams, segmentIntersectsPolygon, setSignal, signal, solver, spacer, span, stringify, style, stylesheet, textToElement, textarea, tool, toolSignal, trackSignal, trim, untrack, urlToBlob, video };
-export type { ApplyDefaultsOptions, AutoOptions, BasicPropertyConfig, BlockStoreType, CacheOptions, ChildHandler, CloneElementOptions, ConstrainerAddCallbackProperties, ConstrainerCallbackProperties, ConstrainerChecker, ConstrainerMutator, ConstrainerMutatorProperties, ConstrainerSolver, ContextLevelTarget, ContextOptions, Coordinate, CurryToolProperties, DataSignalOptions, DefaultEventNameEntry, DefaultEventNameKey, DefineOptions, ElementTagDefinition, ElementTagMap, EnabledGradumEventTypes, FeedforwardProperties, FlatKeyType, FlexRect, FontProperties, GetRectOptions, Gradum, GradumConstrainerProperties, GradumDragEventProperties, GradumElementDefaultInterface, GradumElementMvcInterface, GradumElementProperties, GradumElementPropertiesMap, GradumElementTagNameMap, GradumElementUiInterface, GradumEventManagerLockStateProperties, GradumEventManagerProperties, GradumEventManagerStateProperties, GradumEventNameEntry, GradumEventNameKey, GradumEventProperties, GradumHeadlessProperties, GradumInteractorProperties, GradumKeyEventProperties, GradumModelProperties, GradumModelProxy, GradumNestedModelOptions, GradumObserverProperties, GradumOperatorProperties, GradumProperties, GradumProxiedProperties, GradumRawEventProperties, GradumRectProperties, GradumToolProperties, GradumViewProperties, GradumWheelEventProperties, GradumifyOptions, HTMLElementMutableFields, HTMLElementNonFunctions, HTMLTag, HierarchyReferenceList, HitResolver, KeyType, ListenerCallback, ListenerOptions, ListenerProperties, MakeConstrainerOptions, MakeToolOptions, MatchListenerProperties, MathMLTag, MvcBlockKeyType, MvcBlocksType, MvcFlatKeyType, MvcGenerationProperties, MvcProperties, NodeListSlot, NodeListType, PartialRecord, PreventDefaultOptions, PreventDefaultsSetting, PropertyConfig, RectResolver, RectSource, RectSpace, RegistryEntry, ReifectAppliedOptions, ReifectEnabledObject, ReifectInterpolator, ReifectObjectData, ReifectOnSwitchCallback, SVGTag, SVGTagMap, ScopedKey, SetToolOptions, SignalBox, SignalEntry, StateInterpolator, StateSpecificProperty, StatefulReifectCoreProperties, StatefulReifectProperties, StatelessPropertyConfig, StatelessReifectCoreProperties, StatelessReifectProperties, StoreChange, StoreChangeCallback, StoreClass, StoreMapping, StoreRegistrationOptions, StylesRoot, StylesType, ToolBehaviorCallback, ToolBehaviorOptions, ValidElement, ValidHTMLElement, ValidMathMLElement, ValidNode, ValidSVGElement, ValidTag, YDocumentProperties };
+export { $, AccessLevel, ActionMode, Anchor, AnchorPoint, ApplyDefaultsMergeProperties, Axis, BasicInputEvents, ClickMode, ClosestOrigin, Color, DefaultClickEventName, DefaultDragEventName, DefaultEventName, DefaultKeyEventName, DefaultMoveEventName, DefaultWheelEventName, Delegate, GradumBaseElement, GradumClickEventName, GradumConstrainer, GradumContextManager, GradumDragEvent, GradumDragEventName, GradumElement, GradumEmitter, GradumEvent, GradumEventManager, GradumEventName, GradumHandler, GradumHeadlessElement, GradumInteractEventName, GradumInteractor, GradumKeyEvent, GradumKeyEventName, GradumMap, GradumModel, GradumMovable, GradumMoveEventName, GradumNestedMap, GradumNodeList, GradumObserver, GradumOperator, GradumProxiedElement, GradumQueue, GradumRect, GradumSelector, GradumTool, GradumView, GradumWeakSet, GradumWheelEvent, GradumWheelEventName, InOut, InputDevice, Listener, ListenerSet, MathMLNamespace, MathMLTags, MetadataKey, ModelStore, NonPassiveEvents, OnOff, Open, PlainStore, Point, Propagation, Range, RegistryCategory, Reifect, Shown, Side, SideH, SideV, Space, StatefulReifect, SvgNamespace, SvgTags, YStore, a, aabbCorners, addInYArray, addInYMap, addRegistryCategory, alphabeticalSorting, areEqual, areSimilar, attachListenersAndBehaviors, auto, behavior, blindElement, blobToUrl, button, cache, callOnce, callOncePerInstance, camelToKebabCase, camelToSentenceCase, canvas, checker, clearCache, clearCacheEntry, clearUrlParams, closestPointOnAabb, closestPointOnEdge, closestPointOnSegment, constrainer, createProxy, createYArray, createYDoc, createYMap, css, dataSignal, deepObserveAll, deepObserveAny, define, detachListenersAndBehaviors, disposeEffect, div, eachEqualToAny, effect, element, equalToAny, expose, fetchSvg, findRegistered, flexCol, flexColCenter, flexRow, flexRowCenter, form, formatHHMMSS, formatMMSS, formatMmSs, g, generateTagFunction, getAllRegistered, getConstructorChain, getDeclaringPrototype, getEffectDisposer, getEventPosition, getFileExtension, getFirstDescriptorInChain, getFirstPrototypeInChainWith, getPrototypeChain, getRegisteredByCategories, getRegisteredElements, getRegisteredEntry, getRegisteredMvc, getSignal, getSuperDescriptor, getSuperMethod, getUrlParam, getVideoDuration, gr, gradum, gradumify, h1, h2, h3, h4, h5, h6, handler, hasPropertyInChain, hasSeparatingAxisForPolygons, hashBySize, hashString, img, initializeEffects, input, interactor, intersectSegments, isNull, isPointInConvexPolygon, isTextEntry, isUndefined, isolatedModelSignal, jsonToYjs, kebabToCamelCase, linearInterpolation, link, listener, loadLocalFont, markDirty, markDirtyPath, mod, mutator, nestedModelSignal, observe, operator, p, parse, pointInsideRect, polygonsIntersect, projectPolygonOntoAxis, pushUrlParams, randomFromRange, randomId, randomString, reattachListenersAndBehaviors, removeFromYArray, replaceUrlParams, segmentIntersectsPolygon, setSignal, signal, solver, spacer, span, stringify, style, stylesheet, textToElement, textarea, tool, toolSignal, trackSignal, trim, untrack, urlToBlob, video };
+export type { ApplyDefaultsOptions, AutoOptions, BasicPropertyConfig, BlockStoreType, CacheOptions, ChildHandler, CloneElementOptions, ConstrainerAddCallbackProperties, ConstrainerCallbackProperties, ConstrainerChecker, ConstrainerMutator, ConstrainerMutatorProperties, ConstrainerSolver, ContextLevelTarget, ContextOptions, Coordinate, CurryToolProperties, DataSignalOptions, DefaultEventNameEntry, DefaultEventNameKey, DefineOptions, ElementTagDefinition, ElementTagMap, EnabledGradumEventTypes, FeedforwardProperties, FlatKeyType, FlexRect, FontProperties, GetRectOptions, Gradum, GradumConstrainerProperties, GradumDragEventProperties, GradumElementDefaultInterface, GradumElementMvcInterface, GradumElementProperties, GradumElementPropertiesMap, GradumElementTagNameMap, GradumElementUiInterface, GradumEventManagerLockStateProperties, GradumEventManagerProperties, GradumEventManagerStateProperties, GradumEventNameEntry, GradumEventNameKey, GradumEventProperties, GradumHeadlessProperties, GradumInteractorProperties, GradumKeyEventProperties, GradumModelProperties, GradumModelProxy, GradumNestedModelOptions, GradumObserverProperties, GradumOperatorProperties, GradumProperties, GradumProxiedProperties, GradumRawEventProperties, GradumRectProperties, GradumToolProperties, GradumViewProperties, GradumWheelEventProperties, GradumifyOptions, HTMLElementMutableFields, HTMLElementNonFunctions, HTMLTag, HierarchyReferenceList, HitResolver, KeyType, ListenerCallback, ListenerOptions, ListenerProperties, MakeConstrainerOptions, MakeToolOptions, MatchListenerProperties, MathMLTag, MetadataKeys, MvcBlockKeyType, MvcBlocksType, MvcFlatKeyType, MvcGenerationProperties, MvcProperties, NodeListSlot, NodeListType, PartialRecord, PreventDefaultOptions, PreventDefaultsSetting, PropertyConfig, RectResolver, RectSource, RectSpace, RegistryEntry, ReifectAppliedOptions, ReifectEnabledObject, ReifectInterpolator, ReifectObjectData, ReifectOnSwitchCallback, SVGTag, SVGTagMap, ScopedKey, SetToolOptions, SignalBox, SignalEntry, StateInterpolator, StateSpecificProperty, StatefulReifectCoreProperties, StatefulReifectProperties, StatelessPropertyConfig, StatelessReifectCoreProperties, StatelessReifectProperties, StoreChange, StoreChangeCallback, StoreClass, StoreMapping, StoreRegistrationOptions, StylesRoot, StylesType, ToolBehaviorCallback, ToolBehaviorOptions, ValidElement, ValidHTMLElement, ValidMathMLElement, ValidNode, ValidSVGElement, ValidTag, YDocumentProperties };
 
 // Flattened from relative module augmentations
 interface GradumSelector {
@@ -12122,7 +12243,8 @@ interface GradumSelector {
          * @param {string} [toolName=this.getToolName()] - The name of the tool.
          * @param {GradumEventManager} [manager] - The associated event manager (defaults to `GradumEventManager.instance`).
          * @returns {Delegate<(target: Node, toolInstance: object) => void>} The delegate, fired with what the tool
-         * is acting on and the tool object its behaviors run against.
+         * is acting on and the tool object its behaviors will run against: this element's own, for a
+         * {@link GradumTool}.
          */
         onToolEngage(toolName?: string, manager?: GradumEventManager): Delegate<(target: Node, toolInstance: object) => void>;
         /**
@@ -12149,10 +12271,10 @@ interface GradumSelector {
         /**
          * @function getToolInstance
          * @category Tools
-         * @description The tool object a named tool's behaviors run against. A behavior is registered once
-         * per name, by whichever element carrying it got there first, so every element sharing that name
-         * shares this one object — set it up rather than the element's own tool when several elements are
-         * the same tool. It is what {@link GradumSelector.onToolEngage} hands you.
+         * @description The tool object a named tool's behaviors run against right now: that of the element the tool
+         * is being used through (see {@link GradumSelector.getEngagedTool}), so each element carrying the tool keeps
+         * its own settings. Until one is engaged, or for an element without a tool object of its own, it is the
+         * first one registered. It is what {@link GradumSelector.onToolEngage} hands you.
          * @param {string} [toolName=this.getToolName()] - The name of the tool.
          * @param {GradumEventManager} [manager] - The associated event manager (defaults to `GradumEventManager.instance`).
          * @returns {object} The tool object, or `undefined` if nothing has registered a behavior for that name.
@@ -12295,7 +12417,9 @@ interface GradumSelector {
 interface GradumTool<ElementType extends object = object> {
         /**
          * @function customActivation
-         * @description Custom activation function.
+         * @description Custom activation function, replacing the default activation on click. It is run once, when
+         * the tool initializes, so it has to be set before then: in the tool's class, in its properties, or before
+         * `super.initialize()`.
          * @param {Gradum<Element>} element - The tool element itself.
          * @param {GradumEventManager} [manager] - The event manager instance this tool should register against. Defaults
          * to `GradumEventManager.instance`.
@@ -12303,12 +12427,12 @@ interface GradumTool<ElementType extends object = object> {
         customActivation(element: ElementType, manager?: GradumEventManager): void;
         /**
          * @function onActivate
-         * @description Function to execute when the tool is activated.
+         * @description Function to execute when the tool is activated. It can be assigned at any time.
          */
         onActivate(): void;
         /**
          * @function onDeactivate
-         * @description Function to execute when the tool is deactivated.
+         * @description Function to execute when the tool is deactivated. It can be assigned at any time.
          */
         onDeactivate(): void;
         /**
@@ -12318,7 +12442,8 @@ interface GradumTool<ElementType extends object = object> {
          * on every element carrying it — this says the interaction reached *this* one, so several elements
          * can share a tool name and still each prepare their own.
          *
-         * Nothing fires while the same element keeps being used, however many events that takes.
+         * Nothing fires while the same element keeps being used, however many events that takes. It can be
+         * assigned at any time.
          * @param {Node} target - What this element's tool is acting on.
          * @param {GradumTool} toolInstance - The tool object the behaviors run against, shared by every element
          * carrying this tool name. Set it up here to have this element's settings be the ones they use.
@@ -12327,7 +12452,7 @@ interface GradumTool<ElementType extends object = object> {
         /**
          * @function onDisengage
          * @description Function to execute when another element takes over a tool this one was being used
-         * through.
+         * through. It can be assigned at any time.
          * @param {Node} target - What this element's tool had been acting on.
          * @param {GradumTool} toolInstance - The tool object the behaviors run against.
          */
@@ -13260,7 +13385,7 @@ interface GradumSelector {
          * @example
          * ```ts
          * //Comparable with what an event reports, whatever kind of object the card is.
-         * gradum(card).getRect({space: "scaled"}).overlaps(event.scaledPosition);
+         * gradum(card).getRect({space: Space.scaled}).overlaps(event.scaledPosition);
          * //Where the card sits on its container's box.
          * gradum(card).getRect({space: container});
          * ```

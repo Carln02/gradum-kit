@@ -5,14 +5,22 @@ import {
     GradumEventName,
     GradumInteractor,
     listener,
-    Propagation
+    Propagation,
+    GradumEmitter,
+    GradumModel,
+    GradumView
 } from "@gradum-kit/core";
 import type {Toolglass} from "./toolglass";
 import type {ToolglassSlot} from "./toolglass.slot";
 
 //In edit mode, drags a copy of anything that carries a tool. Dropped on a slot, it gives the slot its tool.
 //What a slot holds can be dragged to another one, or out of the toolglass to empty the slot.
-class ToolglassEditInteractor extends GradumInteractor<Toolglass> {
+class ToolglassEditInteractor<
+    ElementType extends Toolglass = Toolglass,
+    ViewType extends GradumView = GradumView<any, any>,
+    ModelType extends GradumModel = GradumModel,
+    EmitterType extends GradumEmitter = GradumEmitter
+> extends GradumInteractor<ElementType, ViewType, ModelType, EmitterType> {
     public keyName = "edit";
 
     //Caught on the way down, so that neither the current tool nor the one being dragged acts.

@@ -11,7 +11,7 @@ import {div} from "@gradum-kit/core";
 import {gradum} from "@gradum-kit/core";
 import {Point} from "@gradum-kit/core";
 import {DefaultEventName} from "@gradum-kit/core";
-import {Direction} from "@gradum-kit/core";
+import {Axis} from "@gradum-kit/core";
 import {Coordinate} from "@gradum-kit/core";
 import {effect, signal} from "@gradum-kit/core";
 
@@ -164,8 +164,8 @@ class GradumPopup<
         clearCache(this);
         gradum(this).setStyles({maxHeight: "", maxWidth: ""}, true);
 
-        const left = this.computeAxis(Direction.horizontal);
-        const top = this.computeAxis(Direction.vertical);
+        const left = this.computeAxis(Axis.horizontal);
+        const top = this.computeAxis(Axis.vertical);
         //Written instantly, so this method means "placed" rather than "placed once a frame comes round".
         //A popup opened in a background tab used to be shown unplaced and stay that way.
         gradum(this).setStyles({left: `${left}px`, top: `${top}px`}, true);
@@ -183,12 +183,12 @@ class GradumPopup<
         gradum(this).setStyle("maxHeight", `${maxHeight}px`, true);
     }
 
-    private computeAxis(direction: Direction): number {
-        const axis = direction === Direction.horizontal ? "x" : "y";
-        const sizeAxis = direction === Direction.horizontal ? "width" : "height";
+    private computeAxis(direction: Axis): number {
+        const axis = direction === Axis.horizontal ? "x" : "y";
+        const sizeAxis = direction === Axis.horizontal ? "width" : "height";
 
-        const viewportSize = direction === Direction.horizontal ? window.innerWidth : window.innerHeight;
-        const parentStart = this.anchorRect[direction === Direction.horizontal ? "left" : "top"];
+        const viewportSize = direction === Axis.horizontal ? window.innerWidth : window.innerHeight;
+        const parentStart = this.anchorRect[direction === Axis.horizontal ? "left" : "top"];
         const popupSize = this.rect[sizeAxis] + this.computedMargins[axis];
 
         const min = this.viewportMargin[axis];

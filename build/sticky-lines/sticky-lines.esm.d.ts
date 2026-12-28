@@ -1,4 +1,4 @@
-import { GradumModel, Coordinate, GradumElement, Point, GradumRect, GradumView, GradumConstrainer, ConstrainerCallbackProperties, GradumTool, GradumEvent, Propagation } from '@gradum-kit/core';
+import { GradumModel, Coordinate, GradumView, GradumEmitter, GradumElement, Point, GradumRect, GradumConstrainer, ConstrainerCallbackProperties, GradumTool, GradumEvent, Propagation } from '@gradum-kit/core';
 
 declare class StickyLineModel extends GradumModel {
     start: Coordinate;
@@ -9,10 +9,14 @@ declare class StickyLineModel extends GradumModel {
 }
 
 /**
+ * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its view.
+ * @template {object} [DataType=object] - The type of its data.
+ * @template {GradumModel} [ModelType=GradumModel] - The type of its model.
+ * @template {GradumEmitter} [EmitterType=GradumEmitter<any>] - The type of its emitter.
  * @description One end of a sticky line, as it is shown and dragged. A round handle centred on its
  * `position`. The line puts it where its end is, and decides what moving or deleting it does.
  */
-declare class StickyLineHandle extends GradumElement {
+declare class StickyLineHandle<ViewType extends GradumView = GradumView<any, any>, DataType extends object = object, ModelType extends GradumModel = GradumModel, EmitterType extends GradumEmitter = GradumEmitter<any>> extends GradumElement<ViewType, DataType, ModelType, EmitterType> {
     position: Point;
     size: number;
     initialize(): void;
@@ -22,7 +26,7 @@ declare class StickyLineHandle extends GradumElement {
     protected updateBox(): void;
 }
 
-declare class StickyLineView extends GradumView<StickyLine, StickyLineModel> {
+declare class StickyLineView<ElementType extends StickyLine = StickyLine, ModelType extends StickyLineModel = StickyLineModel, EmitterType extends GradumEmitter = GradumEmitter> extends GradumView<ElementType, ModelType, EmitterType> {
     private svg;
     line: SVGLineElement;
     private hitLine;
@@ -38,7 +42,7 @@ declare class StickyLineView extends GradumView<StickyLine, StickyLineModel> {
     private updateLine;
 }
 
-declare class StickyLineConstrainer extends GradumConstrainer<StickyLine, StickyLineView, StickyLineModel> {
+declare class StickyLineConstrainer<ElementType extends StickyLine = StickyLine, ViewType extends StickyLineView = StickyLineView, ModelType extends StickyLineModel = StickyLineModel, EmitterType extends GradumEmitter = GradumEmitter> extends GradumConstrainer<ElementType, ViewType, ModelType, EmitterType> {
     constrainerName: string;
     keyName: string;
     /**
@@ -127,11 +131,15 @@ declare class StickyLine extends GradumElement<StickyLineView, SyncedStickyLine,
 }
 
 /**
+ * @template {object} [ElementType=object] - The type of the element it is attached to.
+ * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its element's view.
+ * @template {GradumModel} [ModelType=GradumModel] - The type of its element's model.
+ * @template {GradumEmitter} [EmitterType=GradumEmitter] - The type of its element's emitter.
  * @description Draws a sticky line by dragging, on any element that has the sticky-lines substrate. An element
  * with a `createStickyLine(start, end)` method makes the line itself (see {@link StickyLineHost}). Otherwise
  * the line is added to it as a child.
  */
-declare class AddStickyLineTool extends GradumTool {
+declare class AddStickyLineTool<ElementType extends object = object, ViewType extends GradumView = GradumView<any, any>, ModelType extends GradumModel = GradumModel, EmitterType extends GradumEmitter = GradumEmitter> extends GradumTool<ElementType, ViewType, ModelType, EmitterType> {
     toolName: string;
     protected currentStickyLine: StickyLine;
     dragStart(e: GradumEvent, target: object): Propagation;
@@ -148,6 +156,10 @@ declare class AddStickyLineTool extends GradumTool {
 }
 
 /**
+ * @template {object} [ElementType=object] - The type of the element it is attached to.
+ * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its element's view.
+ * @template {GradumModel} [ModelType=GradumModel] - The type of its element's model.
+ * @template {GradumEmitter} [EmitterType=GradumEmitter] - The type of its element's emitter.
  * @description Decides which line holds what: a line picks up whatever it comes to cover, or is dragged or
  * pushed onto it, and lets go of what is dragged or pushed off it. Where a line then puts what it holds is the
  * line's own business.
@@ -156,7 +168,7 @@ declare class AddStickyLineTool extends GradumTool {
  * override {@link StickyLinesSubstrateConstrainer.createObjectList}, and
  * {@link StickyLinesSubstrateConstrainer.canBeHeld} for what a line may pick up.
  */
-declare class StickyLinesSubstrateConstrainer extends GradumConstrainer {
+declare class StickyLinesSubstrateConstrainer<ElementType extends object = object, ViewType extends GradumView = GradumView<any, any>, ModelType extends GradumModel = GradumModel, EmitterType extends GradumEmitter = GradumEmitter> extends GradumConstrainer<ElementType, ViewType, ModelType, EmitterType> {
     constrainerName: string;
     keyName: string;
     defaultQueue: any[];

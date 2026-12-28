@@ -1,32 +1,175 @@
-import { GradumTool, Color, GradumEvent, Propagation, GradumDragEvent, GradumMovable, GradumOperator, CloneElementOptions, Point, GradumInteractor, GradumContextManager, Anchor, ToolBehaviorOptions, GradumElement } from '@gradum-kit/core';
+import * as _gradum_kit_core from '@gradum-kit/core';
+import { GradumEvent, GradumView, GradumModel, GradumEmitter, GradumTool, Color, Propagation, GradumDragEvent, GradumMovable, GradumOperator, CloneElementOptions, Point, GradumInteractor, Delegate, GradumContextManager, Anchor, Axis, Space, ToolBehaviorOptions, GradumElement } from '@gradum-kit/core';
 
-declare class BucketTool extends GradumTool {
+/**
+ * @callback GroupRepeatCheck
+ * @description A check run before the {@link GroupInteractor} repeats an action on the other selected objects.
+ * @param {GradumEvent} e - The event acted with.
+ * @param {string} toolName - The tool the action is made with.
+ * @param {Node} original - The selected object the action was made on.
+ * @returns {boolean | void} `false` to keep the action to that object alone. Anything else lets it be repeated.
+ */
+type GroupRepeatCheck = (e: GradumEvent, toolName: string, original: Node) => boolean | void;
+/**
+ * @type {SelectionBoxPlacement}
+ * @description Where a {@link SelectionBox} sits, and the space it measures its target in:
+ * - `"screen"`: in the page's body, over the target as it appears on the screen. It works wherever the target
+ *   is, but has to follow it when anything pans or zooms it;
+ * - `"beside"`: in the target's own parent, measured in the scaled space (see `GradumEvent.scaledPosition`).
+ *   Whatever pans or zooms the parent carries the box along, so this suits a canvas whose objects are placed in
+ *   its scaled space;
+ * - `"inside"`: in the target itself, covering it. The box takes on the target's own transform and layout, so
+ *   it suits targets placed by their container rather than by a position, such as a strip in a timeline. The
+ *   target has to be positioned (not `static`) for the box to cover it.
+ */
+type SelectionBoxPlacement = "screen" | "beside" | "inside";
+declare module "@gradum-kit/core" {
+    interface MetadataKeys {
+        /**
+         * @description Whether the resize tool and the selection box's resize grips apply. When missing, the
+         * object's `modifiable` answers: see {@link hasTrait}.
+         */
+        resizable: string;
+        /**
+         * @description Whether the rotate tool and the selection box's rotate grips apply. When missing, the
+         * object's `modifiable` answers: see {@link hasTrait}.
+         */
+        rotatable: string;
+        /** @description Whether the delete tool applies. When missing, the object's `modifiable` answers. */
+        deletable: string;
+        /** @description Whether the select tool moves the object. When missing, the object's `modifiable` answers. */
+        movable: string;
+        /** @description Whether the bucket tool paints the object. When missing, the object's `modifiable` answers. */
+        paintable: string;
+        /**
+         * @description Which edge grips the selection box shows: `true` for all four, `Axis.horizontal` (or `"horizontal"`) for the left
+         * and right ones, `Axis.vertical` for the top and bottom ones. Read as none when missing. They show only for an
+         * object that can be resized.
+         */
+        edgeResizable: string;
+        /**
+         * @description Set on a part of an object, such as a slider in a card, whether a press that starts on it
+         * belongs to it: the tools then leave the object around it alone, neither selecting, moving, resizing,
+         * turning, painting nor deleting it. Tools carried by the part itself still apply, such as the selection
+         * box's grips. Read as `false` when missing. The selection box sets it on itself. See {@link hasTrait}.
+         */
+        preventModification: string;
+        /** @description Whether selecting the object shows a selection box. Read as `true` when missing. */
+        selectionBox: string;
+    }
+}
+
+/**
+ * @function isModificationPrevented
+ * @description Whether a press began on a part of the object marked `preventModification` (see
+ * {@link MetadataKey}), such as a slider in a card or the {@link SelectionBox}, which keeps the tools from changing
+ * the object. A press on the element carrying the tool, or inside it, belongs to that tool, so the selection box's
+ * grips still resize the object around them.
+ * @param {GradumEvent} e - The press, or an event of the gesture it began.
+ * @param {object} el - The object the tool is applied to.
+ * @param {object} [carrier] - The element carrying the tool in use. A tool gives its `element`.
+ * @returns {boolean} Whether the tool should leave the object alone.
+ */
+declare function isModificationPrevented(e: GradumEvent, el: object, carrier?: object): boolean;
+/**
+ * @function hasTrait
+ * @description Whether an object allows what a tool does to it, from its metadata: the trait's own key when it is
+ * set, such as `deletable`, and otherwise its `modifiable`. So `modifiable` allows every change at once, and each
+ * trait can take one back, or grant one to an object that is not modifiable. Read reactively: an effect reading it
+ * follows both keys. Keys are named in {@link MetadataKey}.
+ *
+ * Given the event, it is also `false` when the press began on a part of the object that prevents modification
+ * (see {@link isModificationPrevented}).
+ * @param {object} el - The object a tool is applied to.
+ * @param {string} key - The trait's key, such as `MetadataKey.resizable`.
+ * @param {GradumEvent} [e] - The event the tool is applied with.
+ * @param {object} [carrier] - The element carrying the tool in use, whose own parts never prevent it.
+ * @returns {boolean} Whether the object allows it.
+ *
+ * @example
+ * ```ts
+ * gradum(card).metadata.set(true, MetadataKey.modifiable);
+ * gradum(card).metadata.set(false, MetadataKey.deletable);
+ * hasTrait(card, MetadataKey.resizable); // true
+ * hasTrait(card, MetadataKey.deletable); // false
+ * ```
+ */
+declare function hasTrait(el: object, key: string, e?: GradumEvent, carrier?: object): boolean;
+
+/**
+ * @template {object} [ElementType=object] - The type of the element it is attached to.
+ * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its element's view.
+ * @template {GradumModel} [ModelType=GradumModel] - The type of its element's model.
+ * @template {GradumEmitter} [EmitterType=GradumEmitter] - The type of its element's emitter.
+ * @description Bucket tool. Paints the color it holds onto any target with a `color` that is `paintable`, or
+ * failing that `modifiable` (see {@link hasTrait}). Clicking an element
+ * that carries it opens a color picker, which sets that color.
+ */
+declare class BucketTool<ElementType extends object = object, ViewType extends GradumView = GradumView<any, any>, ModelType extends GradumModel = GradumModel, EmitterType extends GradumEmitter = GradumEmitter> extends GradumTool<ElementType, ViewType, ModelType, EmitterType> {
     toolName: string;
+    /**
+     * @description The color the bucket paints with. Shared by every element carrying the bucket.
+     */
     color: Color;
-    private colorInput;
+    /**
+     * @description The hidden color input the picker opens from, placed in the element carrying the tool. Its
+     * defaults are never prevented, so the picker opens inside a container that prevents them.
+     */
+    protected colorInput: HTMLInputElement;
+    /**
+     * @description Whether clicking the element that carries the tool opens the color picker. Defaults to true.
+     */
     openPickerOnClick: boolean;
-    click(e: GradumEvent, el: Element): Propagation;
+    click(e: GradumEvent, el: Element): Propagation.propagate | Propagation.stopPropagation;
+    /**
+     * @description Whether the tool may paint an object: its `paintable` if set, and otherwise its `modifiable`
+     * (see {@link hasTrait}).
+     * @param {object} el - The object the tool is applied to.
+     * @param {GradumEvent} [e] - The event the tool is applied with, to leave the object alone when the press began
+     * on a part of it that prevents modification.
+     * @param {object} [carrier] - The element carrying the tool, whose own parts never prevent it.
+     * @returns {boolean} Whether the tool applies.
+     */
+    static isPaintable(el: object, e?: GradumEvent, carrier?: object): boolean;
     protected setupUIElements(): void;
     protected setupUILayout(): void;
     protected setupUIListeners(): void;
-    private openPicker;
+    /**
+     * @description Open the color picker, if {@link openPickerOnClick} allows it.
+     */
+    protected openPicker: () => void;
     private updateBorderColor;
     detach(): void;
 }
 
 /**
- * @description Delete tool. Clicking a `"modifiable"` target calls its `delete(position)`. Dragging across one
+ * @template {object} [ElementType=object] - The type of the element it is attached to.
+ * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its element's view.
+ * @template {GradumModel} [ModelType=GradumModel] - The type of its element's model.
+ * @template {GradumEmitter} [EmitterType=GradumEmitter] - The type of its element's emitter.
+ * @description Delete tool. Clicking a target that is `deletable`, or failing that `modifiable` (see
+ * {@link hasTrait}), calls its `delete(position)`. Dragging across one
  * calls `startDeleteAt(position)` when the drag begins, `deleteAt(position)` as it moves, and
  * `endDeleteAt(position)` when it ends. A target only needs the methods for the gestures it supports.
  */
-declare class DeleteTool extends GradumTool {
+declare class DeleteTool<ElementType extends object = object, ViewType extends GradumView = GradumView<any, any>, ModelType extends GradumModel = GradumModel, EmitterType extends GradumEmitter = GradumEmitter> extends GradumTool<ElementType, ViewType, ModelType, EmitterType> {
     toolName: string;
     activeClasses: string;
     radius: number;
-    click(e: GradumEvent, el: Node): Propagation.propagate | Propagation.stopPropagation;
-    dragStart(e: GradumEvent, el: Node): Propagation.propagate | Propagation.stopPropagation;
-    drag(e: GradumDragEvent, el: Node): Propagation.propagate | Propagation.stopPropagation;
-    dragEnd(e: GradumDragEvent, el: Node): Propagation.propagate | Propagation.stopPropagation;
+    click(e: GradumEvent, el: object): Propagation.propagate | Propagation.stopPropagation;
+    dragStart(e: GradumEvent, el: object): Propagation.propagate | Propagation.stopPropagation;
+    drag(e: GradumDragEvent, el: object): Propagation.propagate | Propagation.stopPropagation;
+    dragEnd(e: GradumDragEvent, el: object): Propagation.propagate | Propagation.stopPropagation;
+    /**
+     * @description Whether the tool may delete an object: its `deletable` if set, and otherwise its `modifiable`
+     * (see {@link hasTrait}).
+     * @param {object} el - The object the tool is applied to.
+     * @param {GradumEvent} [e] - The event the tool is applied with, to leave the object alone when the press began
+     * on a part of it that prevents modification.
+     * @param {object} [carrier] - The element carrying the tool, whose own parts never prevent it.
+     * @returns {boolean} Whether the tool applies.
+     */
+    static isDeletable(el: object, e?: GradumEvent, carrier?: object): boolean;
 }
 
 /**
@@ -52,6 +195,10 @@ declare class DragAndDrop {
 }
 
 /**
+ * @template {Element} [ElementType=Element] - The type of the element it is attached to.
+ * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its element's view.
+ * @template {GradumModel} [ModelType=GradumModel] - The type of its element's model.
+ * @template {GradumEmitter} [EmitterType=GradumEmitter] - The type of its element's emitter.
  * @description Lets objects be dragged out of a container and dropped into one. Attach it to the container: its
  * objects can then be carried away with the select tool, and objects carried over it can be dropped in.
  *
@@ -63,7 +210,7 @@ declare class DragAndDrop {
  * {@link dragLeave}), and what dropping does ({@link drop}). A subclass keeps the key `"dragAndDrop"`, so it
  * replaces the one a component has by default.
  */
-declare class DragAndDropOperator<ElementType extends Element = Element> extends GradumOperator<ElementType> {
+declare class DragAndDropOperator<ElementType extends Element = Element, ViewType extends GradumView = GradumView<any, any>, ModelType extends GradumModel = GradumModel, EmitterType extends GradumEmitter = GradumEmitter> extends GradumOperator<ElementType, ViewType, ModelType, EmitterType> {
     keyName: string;
     /** @description How the carried copy is cloned: without the object's tools, so it activates nothing, and
      * with the nodes its fields hold, such as a button's icon, so it looks the same. */
@@ -105,7 +252,15 @@ declare class DragAndDropOperator<ElementType extends Element = Element> extends
     drop(object: Node, e: GradumDragEvent, from: DragAndDropOperator<any>): void;
 }
 
-declare class GroupInteractor extends GradumInteractor {
+/**
+ * @template {object} [ElementType=object] - The type of the element it is attached to.
+ * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its element's view.
+ * @template {GradumModel} [ModelType=GradumModel] - The type of its element's model.
+ * @template {GradumEmitter} [EmitterType=GradumEmitter] - The type of its element's emitter.
+ * @description Repeats what the user does to one selected object on the others, unless one of its
+ * {@link canRepeat} checks says no.
+ */
+declare class GroupInteractor<ElementType extends object = object, ViewType extends GradumView = GradumView<any, any>, ModelType extends GradumModel = GradumModel, EmitterType extends GradumEmitter = GradumEmitter> extends GradumInteractor<ElementType, ViewType, ModelType, EmitterType> {
     keyName: string;
     /**
      * @description Whether an action is repeated on selected objects at other levels than the one acted on (see
@@ -119,8 +274,33 @@ declare class GroupInteractor extends GradumInteractor {
      * dragging a clip in a card leaves a selected clip in a track where it is. Defaults to `true`.
      */
     acrossParents: boolean;
+    /**
+     * @description The tools whose clicks change the selection, which are therefore kept to the object clicked:
+     * see {@link skipSelectionClicks}. Add the name of a select tool of your own. Defaults to `["select"]`.
+     */
+    selectionToolNames: string[];
+    /**
+     * @description The check {@link canRepeat} starts with: a press or click with one of the
+     * {@link selectionToolNames} changes the selection, so it only concerns the object clicked.
+     */
+    readonly skipSelectionClicks: GroupRepeatCheck;
+    /**
+     * @description Checks run before an action is repeated on the other selected objects. If any returns
+     * `false`, the action stays with the object it was made on. Holds {@link skipSelectionClicks} to begin with.
+     *
+     * @example
+     * ```ts
+     * const group = gradum(canvas).getInteractor("group") as GroupInteractor;
+     * //Deleting stays with the object deleted.
+     * group.canRepeat.add((e, toolName) => toolName !== "delete");
+     * //Selection clicks are repeated after all.
+     * group.canRepeat.remove(group.skipSelectionClicks);
+     * ```
+     */
+    readonly canRepeat: Delegate<GroupRepeatCheck>;
     accessor target: Node;
     get context(): GradumContextManager;
+    initialize(): void;
     protected interact(e: GradumEvent): void;
     protected parentClassOf(object: object): Function;
     protected findAction(e: GradumEvent): {
@@ -130,24 +310,72 @@ declare class GroupInteractor extends GradumInteractor {
 }
 
 /**
- * @description Resize tool. Applies to any `"modifiable"` target that has a `resize(delta, anchor, keepRatio)`
- * method, or else a `size` it can add the drag's movement to.
+ * @template {object} [ElementType=object] - The type of the element it is attached to.
+ * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its element's view.
+ * @template {GradumModel} [ModelType=GradumModel] - The type of its element's model.
+ * @template {GradumEmitter} [EmitterType=GradumEmitter] - The type of its element's emitter.
+ * @description Resize tool. Applies to any target that is `resizable`, or failing that `modifiable` (see
+ * {@link hasTrait}), and has a `resize(delta, anchor, keepRatio)` method, or else a `size` it can add the
+ * drag's movement to.
  *
  * A target that needs to know when a drag begins or ends can also have `startResize(position)` and
- * `endResize(position)`.
+ * `endResize(position)`. Deltas and positions are in the tool's {@link space}, scaled by default: the space the
+ * target's own geometry is in, on a canvas that pans or zooms.
  */
-declare class ResizeTool extends GradumTool {
+declare class ResizeTool<ElementType extends object = object, ViewType extends GradumView = GradumView<any, any>, ModelType extends GradumModel = GradumModel, EmitterType extends GradumEmitter = GradumEmitter> extends GradumTool<ElementType, ViewType, ModelType, EmitterType> {
     toolName: string;
     activeClasses: string;
+    /**
+     * @description The point of the target held still while it is resized. Each element carrying the tool has its
+     * own.
+     */
     anchor: Anchor | Point;
+    /**
+     * @description Which way the tool may change its target, such as only its height for a grip on the top or
+     * bottom edge. `Axis.none` keeps it from resizing at all. Defaults to `Axis.both`. Each element carrying the
+     * tool has its own.
+     */
+    axis: Axis;
+    /**
+     * @description The space of the deltas and positions handed to the target: `Space.scaled` (the default) or
+     * `Space.screen`. See {@link Space}. Each element carrying the tool has its own.
+     */
+    space: Space;
+    /**
+     * @description Whether the tool may resize an object: its `resizable` if set, and otherwise its `modifiable`
+     * (see {@link hasTrait}).
+     * @param {Node} el - The object the tool is applied to.
+     * @param {GradumEvent} [e] - The event the tool is applied with, to leave the object alone when the press began
+     * on a part of it that prevents modification, other than the element carrying this tool.
+     * @returns {boolean} Whether the tool applies.
+     */
+    canResize(el: Node, e?: GradumEvent): boolean;
+    /**
+     * @description The change a drag makes to the target's size, kept to the tool's {@link axis}.
+     * @param {Point} delta - How far the pointer moved.
+     * @returns {Point} The part of it that applies.
+     */
+    restrict(delta: Point): Point;
+    /**
+     * @protected
+     * @description Where the pointer is, in the tool's {@link space}.
+     * @param {GradumEvent} e - The event.
+     * @returns {Point} The pointer's position.
+     */
+    protected positionOf(e: GradumEvent): Point;
     dragStart(e: GradumEvent, el: Node): Propagation.propagate | Propagation.stopPropagation;
     drag(e: GradumDragEvent, el: Node): Propagation.propagate | Propagation.stopPropagation;
     dragEnd(e: GradumDragEvent, el: Node): Propagation.propagate | Propagation.stopPropagation;
 }
 
 /**
- * @description Rotate tool. Applies to any `"modifiable"` target that has a `rotate(angle, anchor, position)`
- * method, or else a numerical `rotation` it can turn.
+ * @template {object} [ElementType=object] - The type of the element it is attached to.
+ * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its element's view.
+ * @template {GradumModel} [ModelType=GradumModel] - The type of its element's model.
+ * @template {GradumEmitter} [EmitterType=GradumEmitter] - The type of its element's emitter.
+ * @description Rotate tool. Applies to any target that is `rotatable`, or failing that `modifiable` (see
+ * {@link hasTrait}), and has a `rotate(angle, anchor, position)` method, or else a numerical `rotation` it
+ * can turn.
  *
  * The angle, in radians, is measured around the anchor of the object the pointer has hold of. It is
  * `undefined` when that object has no box to measure around, which is why the pointer's `position` is
@@ -156,10 +384,29 @@ declare class ResizeTool extends GradumTool {
  * A target that needs to know when a drag begins or ends can also have `startRotate(position)` and
  * `endRotate(position)`.
  */
-declare class RotateTool extends GradumTool {
+declare class RotateTool<ElementType extends object = object, ViewType extends GradumView = GradumView<any, any>, ModelType extends GradumModel = GradumModel, EmitterType extends GradumEmitter = GradumEmitter> extends GradumTool<ElementType, ViewType, ModelType, EmitterType> {
     toolName: string;
     activeClasses: string;
+    /**
+     * @description The point of the target held still while it is turned. Each element carrying the tool has its
+     * own.
+     */
     anchor: Anchor | Point;
+    /**
+     * @description The space of the deltas and positions handed to the target: `Space.scaled` (the default) or
+     * `Space.screen`. See {@link Space}. Each element carrying the tool has its own.
+     */
+    space: Space;
+    /**
+     * @description Whether the tool may turn an object: its `rotatable` if set, and otherwise its `modifiable`
+     * (see {@link hasTrait}).
+     * @param {Node} el - The object the tool is applied to.
+     * @param {GradumEvent} [e] - The event the tool is applied with, to leave the object alone when the press began
+     * on a part of it that prevents modification.
+     * @param {object} [carrier] - The element carrying the tool, whose own parts never prevent it.
+     * @returns {boolean} Whether the tool applies.
+     */
+    static isRotatable(el: Node, e?: GradumEvent, carrier?: object): boolean;
     dragStart(e: GradumEvent, el: Node): Propagation.propagate | Propagation.stopPropagation;
     drag(e: GradumDragEvent, el: Node, { originalTarget }: ToolBehaviorOptions): Propagation.propagate | Propagation.stopPropagation;
     dragEnd(e: GradumDragEvent, el: Node): Propagation.propagate | Propagation.stopPropagation;
@@ -172,48 +419,214 @@ declare class RotateTool extends GradumTool {
      * @protected
      */
     protected turn(el: any, angle: number): void;
+    /**
+     * @protected
+     * @description Where the pointer is, in the tool's {@link space}.
+     * @param {GradumEvent} e - The event.
+     * @returns {Point} The pointer's position.
+     */
+    protected positionOf(e: GradumEvent): Point;
+    /**
+     * @protected
+     * @description Where the pointer is, in the tool's {@link space}.
+     * @param {GradumDragEvent} e - The event.
+     * @returns {Point} The pointer's delta position.
+     */
+    protected deltaOf(e: GradumDragEvent): Point;
 }
 
-declare class SelectTool extends GradumTool {
+/**
+ * @template {object} [ElementType=object] - The type of the element it is attached to.
+ * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its element's view.
+ * @template {GradumModel} [ModelType=GradumModel] - The type of its element's model.
+ * @template {GradumEmitter} [EmitterType=GradumEmitter] - The type of its element's emitter.
+ * @description Select tool. Pressing an object selects it, and dragging moves it, or carries it away when its
+ * container lets it go (see {@link DragAndDropOperator}). The traits it reads from its objects' metadata are
+ * named in {@link MetadataKey}:
+ * - an object is selected if it is `selectable`, or failing that `modifiable` (see {@link hasTrait});
+ * - it is moved if it is `movable`, or failing that `modifiable` (see {@link hasTrait}), through the first of
+ *   `move(delta)`, `translate(delta)`, `translateBy(delta)` or a `position` it has. The delta is in the {@link space}, scaled by default: the
+ *   space the object's own position is in, on a canvas that pans or zooms;
+ * - a press that starts on a part of an object marked `preventModification` belongs to that part, and neither
+ *   selects nor moves what is around it (see {@link isModificationPrevented}). One that starts in a text field
+ *   selects, but does not move;
+ * - a click on the only object selected calls its `onReselect(e)`, if it has one, for the object to do whatever
+ *   clicking it again means to it: edit it, open it, show more about it...
+ */
+declare class SelectTool<ElementType extends object = object, ViewType extends GradumView = GradumView<any, any>, ModelType extends GradumModel = GradumModel, EmitterType extends GradumEmitter = GradumEmitter> extends GradumTool<ElementType, ViewType, ModelType, EmitterType> {
     toolName: string;
     activeClasses: string;
+    /**
+     * @description The space of the deltas handed to the objects moved: `Space.scaled` (the default) or
+     * `Space.screen`. See {@link Space}.
+     */
+    space: Space;
+    /** @description Whether a drag that starts in a text field leaves the object around it still. Defaults to true. */
+    textEntryHoldsDrags: boolean;
     /** @description The drag-and-drop under way, if any. */
     protected dragSession: DragAndDrop;
+    /** @description Whether the press under way began on the only object selected. */
+    protected pressedTheSelection: boolean;
     clickStart(e: GradumEvent, el: Node): Propagation.propagate | Propagation.stopPropagation;
     click(e: GradumEvent, el: Node): Propagation.propagate | Propagation.stopPropagation;
-    protected isSelectable(el: Node): boolean;
-    protected isOnSelectionBox(e: GradumEvent): boolean;
     dragStart(e: GradumDragEvent, el: Node): Propagation.propagate | Propagation.stopPropagation;
     dragEnd(e: GradumDragEvent, el: Node): Propagation.propagate | Propagation.stopPropagation;
     drag(e: GradumDragEvent, el: Node): Propagation.propagate | Propagation.stopPropagation;
+    /**
+     * @description Whether an object can be selected: its `selectable` if set, and otherwise its `modifiable` (see
+     * {@link hasTrait}).
+     * @param {Node} el - The object pressed.
+     * @param {GradumEvent} [e] - The press, to leave the object alone when it began on a part of it that prevents
+     * modification.
+     * @param {object} [carrier] - The element carrying the tool, whose own parts never prevent it.
+     * @returns {boolean} Whether pressing it selects it.
+     */
+    static isSelectable(el: Node, e?: GradumEvent, carrier?: object): boolean;
+    /**
+     * @description Whether an object can be moved by a drag: it has to be movable (see {@link hasTrait}), and the
+     * press must not have begun on a part of it that prevents modification, or, if {@link textEntryHoldsDrags}, in
+     * a text field.
+     * @param {GradumEvent} e - The drag.
+     * @param {Node} el - The object the tool is applied to.
+     * @returns {boolean} Whether the drag moves it.
+     */
+    isMovable(e: GradumEvent, el: Node): boolean;
+    /**
+     * @protected
+     * @description The movement of a drag, in the {@link space}.
+     * @param {GradumDragEvent} e - The drag.
+     * @returns {Point} How far to move the object.
+     */
+    protected deltaOf(e: GradumDragEvent): Point;
 }
 
-declare class SelectionBoxHandle extends GradumElement {
+/**
+ * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its view.
+ * @template {object} [DataType=object] - The type of its data.
+ * @template {GradumModel} [ModelType=GradumModel] - The type of its model.
+ * @template {GradumEmitter} [EmitterType=GradumEmitter<any>] - The type of its emitter.
+ * @description A grip on a {@link SelectionBox}: placed on one of its corners or edges, it applies the tool it
+ * carries to the box's target.
+ */
+declare class SelectionBoxHandle<ViewType extends GradumView = GradumView<any, any>, DataType extends object = object, ModelType extends GradumModel = GradumModel, EmitterType extends GradumEmitter = GradumEmitter<any>> extends GradumElement<ViewType, DataType, ModelType, EmitterType> {
+    /** @description Where on the box the handle sits. */
     anchor: Anchor;
+    /** @description Whether the handle sits next to its corner, outside the box, rather than centered on it. */
     outside: boolean;
     private updateAnchor;
     retarget(target: Node): void;
 }
 
-declare class SelectionBox extends GradumElement {
+/**
+ * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its view.
+ * @template {object} [DataType=object] - The type of its data.
+ * @template {GradumModel} [ModelType=GradumModel] - The type of its model.
+ * @template {GradumEmitter} [EmitterType=GradumEmitter<any>] - The type of its emitter.
+ * @description A frame around an object, with grips that resize and rotate it. Point it at an object with
+ * {@link retarget}: it places itself according to {@link placement}, and follows the object from then on.
+ *
+ * It shows only the grips the object supports, read from its metadata as the tools read it (see
+ * {@link hasTrait}): the corner resize grips if it is `resizable`, the rotate grips if it is `rotatable`, and the
+ * edge grips its `edgeResizable` asks for, if it is resizable. A grip that does not apply has the class
+ * `unavailable`, and is hidden.
+ */
+declare class SelectionBox<ViewType extends GradumView = GradumView<any, any>, DataType extends object = object, ModelType extends GradumModel = GradumModel, EmitterType extends GradumEmitter = GradumEmitter<any>> extends GradumElement<ViewType, DataType, ModelType, EmitterType> {
+    /** @description The grips that resize the target, one per corner. */
     resizeHandles: SelectionBoxHandle[];
+    /** @description The grips that rotate the target, one beside each corner. */
     rotateHandles: SelectionBoxHandle[];
-    /** @description The object the box frames, if any. */
+    /** @description The grips that resize the target along one axis, one on the middle of each edge. */
+    edgeHandles: SelectionBoxHandle[];
+    /**
+     * @description The object the box frames, if any. The box follows the one it is given by {@link retarget}, and
+     * stops when it is {@link clear}ed.
+     */
     target: Node;
-    protected stopTracking: () => void;
+    /**
+     * @description Where the box sits, and the space it measures its target in: see {@link SelectionBoxPlacement}.
+     * Defaults to `"screen"`. Changing it moves a box that has a target.
+     */
+    placement: SelectionBoxPlacement;
+    /**
+     * @description The box's z-index, or a function giving it from the target. Without one, the stylesheet's
+     * applies, which is 10. Placed `"beside"` its target, the box shares the target's stacking context, so it has
+     * to out-rank whatever raises the target, such as being pressed: a function reading the same state keeps it
+     * above. A function that reads signals is called again when they change.
+     */
+    zIndex: number | ((target: Node) => number);
     initialize(): void;
+    /**
+     * @description Stop following the target. The box stays where it is until it is given another.
+     */
     clear(): void;
     protected setupUIElements(): void;
     protected setupUILayout(): void;
+    protected createResizeGrip(anchor: Anchor, classes: string | string[], axis?: Axis): SelectionBoxHandle<any, any, any, any> & GradumElement<GradumView<any, any, GradumEmitter<GradumModel<any, any, any, any, any>, _gradum_kit_core.KeyType>>, object, GradumModel<any, any, any, any, any>, GradumEmitter<any, _gradum_kit_core.KeyType>>;
+    /**
+     * @description Frame another object, or none. The box moves to where {@link placement} puts it for that
+     * object, and follows it until the next call or {@link clear}.
+     * @param {Node} target - The object to frame. `undefined` hides the box.
+     */
     retarget(target: Node): void;
+    /** @description All its grips. */
+    get handles(): SelectionBoxHandle[];
+    protected updateHandles(): void;
+    protected updatePosition(): void;
+    /**
+     * @protected
+     * @description The grips that apply to a target, from what its metadata says it supports (see
+     * {@link MetadataKey}). Read reactively: the grips follow the target's metadata as it changes. Override it
+     * to decide from something else, such as the target's own properties.
+     * @param {Node} target - The object framed.
+     * @returns {SelectionBoxHandle[]} The grips to show. The others are marked `unavailable`.
+     */
+    protected supportedHandles(target: Node): SelectionBoxHandle[];
+    /**
+     * @protected
+     * @description The node the box goes in, for a target and a placement. Override it to put the box
+     * somewhere else, such as an overlay layer of the application's own. Read reactively: the box moves when a
+     * signal read here changes.
+     * @param {Node} target - The object framed.
+     * @param {SelectionBoxPlacement} placement - The box's {@link placement}.
+     * @returns {Node} The node to add the box to, or `undefined` to leave it where it is.
+     */
+    protected hostFor(target: Node, placement: SelectionBoxPlacement): Node;
+    /**
+     * @protected
+     * @description The styles that lay the box over its target, for a placement. Read reactively: the box
+     * follows any signal read here, such as the target's position.
+     * @param {Node} target - The object framed.
+     * @param {SelectionBoxPlacement} placement - The box's {@link placement}.
+     * @returns {Record<string, string>} The box's `transform`, `width` and `height`, or `undefined` while the
+     * target cannot be measured, which leaves them as they are.
+     */
+    protected measure(target: Node, placement: SelectionBoxPlacement): Record<string, string>;
 }
 
-declare class SelectionBoxOperator extends GradumOperator<Element> {
+/**
+ * @template {Element} [ElementType=Element] - The type of the element it is attached to.
+ * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its element's view.
+ * @template {GradumModel} [ModelType=GradumModel] - The type of its element's model.
+ * @template {GradumEmitter} [EmitterType=GradumEmitter] - The type of its element's emitter.
+ * @description Shows a {@link SelectionBox} around its element for as long as the element is selected.
+ */
+declare class SelectionBoxOperator<ElementType extends Element = Element, ViewType extends GradumView = GradumView<any, any>, ModelType extends GradumModel = GradumModel, EmitterType extends GradumEmitter = GradumEmitter> extends GradumOperator<ElementType, ViewType, ModelType, EmitterType> {
     keyName: string;
-    protected box: SelectionBox;
+    /**
+     * @description The class of box to show, such as a subclass of {@link SelectionBox}. Read when the box is
+     * first needed.
+     */
+    boxType: typeof SelectionBox;
+    /**
+     * @description Properties given to the box when it is created, such as its `placement` or `zIndex`.
+     */
+    boxProperties: Partial<Pick<SelectionBox, "placement" | "zIndex">> & Record<string, any>;
+    /** @description The box, once the element has been selected. */
+    box: SelectionBox;
     protected readonly updateBox: (selected: boolean) => void;
     protected setupChangedCallbacks(): void;
     detach(): void;
 }
 
-export { BucketTool, DeleteTool, DragAndDrop, DragAndDropOperator, GroupInteractor, ResizeTool, RotateTool, SelectTool, SelectionBox, SelectionBoxHandle, SelectionBoxOperator };
+export { BucketTool, DeleteTool, DragAndDrop, DragAndDropOperator, GroupInteractor, ResizeTool, RotateTool, SelectTool, SelectionBox, SelectionBoxHandle, SelectionBoxOperator, hasTrait, isModificationPrevented };
+export type { GroupRepeatCheck, SelectionBoxPlacement };

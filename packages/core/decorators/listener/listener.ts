@@ -141,12 +141,24 @@ function attachListenersAndBehaviors(context: any) {
 
         if (listener.kind === "behavior") {
             if (!tool) continue;
-            const callback = (e: Event, el: Node, options?: ToolBehaviorOptions) =>
-                method.call(context, e, el, options);
+            const methodName = listener.methodName;
+            const type = listener.type;
+            //A behavior is registered once per tool name, event and method name. It runs the method of that name on
+            //the tool object of the element the tool is used through, when that object declares it as a behavior for
+            //the same event: each element carrying the tool keeps its own fields, and a subclass its own overrides.
+            //Otherwise, it runs as registered, on the object that registered it.
+            const callback = (e: Event, el: Node, options?: ToolBehaviorOptions) => {
+                const instance: any = options?.toolInstance;
+                if (instance && instance !== context) {
+                    const declared = utils.getAllListeners(instance).get(methodName);
+                    if (declared?.kind === "behavior" && declared.type === type && typeof instance[methodName] === "function")
+                        return instance[methodName].call(instance, e, el, options);
+                }
+                return method.call(context, e, el, options);
+            };
             (callback as any).sourceFunction = method;
-            //Which object the behavior runs against. A behavior is registered once per tool name, so this is
-            //the one instance every element carrying that name shares — what `onEngage` is handed so an
-            //element can set it up without having to guess which of them it is.
+            (callback as any).methodName = methodName;
+            //The object that registered it, which runs it while no element with a tool object of its own is used.
             (callback as any).instance = context;
             gradum(context).addToolBehavior(listener.type, callback, tool, manager);
             utils.addAttachment(context, {kind: "behavior", type: listener.type, toolName: tool, callback, manager});

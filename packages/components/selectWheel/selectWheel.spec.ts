@@ -2,7 +2,7 @@ import {describe, it, expect, vi, beforeEach, afterEach} from "vitest";
 import {GradumSelectWheel} from "./selectWheel";
 import {gradum} from "@gradum-kit/core";
 import {GradumEventManager} from "@gradum-kit/core";
-import {Direction} from "@gradum-kit/core";
+import {Axis} from "@gradum-kit/core";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -143,7 +143,7 @@ describe("GradumSelectWheel — reloadEntrySizes zero-size retry (Bug 2)", () =>
 
     it("uses offsetHeight instead of offsetWidth when direction is vertical", () => {
         const wheel = makeWheel(["A"]);
-        wheel.direction = Direction.vertical;
+        wheel.direction = Axis.vertical;
 
         const fakeEntry = document.createElement("div");
         Object.defineProperty(fakeEntry, "offsetWidth", {get: () => 200, configurable: true});

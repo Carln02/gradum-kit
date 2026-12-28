@@ -7,6 +7,7 @@ import {MatchListenerProperties} from "../../datatypes/listener/listener.types";
 import {ListenerSet} from "../../datatypes/listener/listenerSet";
 import {HitResolver} from "./event.types";
 import {parentOf} from "../hierarchy/hierarchy.virtual";
+import {isTextEntry} from "../../utils/dataManipulation/element";
 
 /**
  * @internal
@@ -24,13 +25,6 @@ type ObjectListeners = {
     hitResolver?: HitResolver
 };
 
-/**
- * @internal
- * @description The `<input>` types that are not text entry. Everything else an `<input>` can be — including
- * a type the browser does not recognise, which it reports as `"text"` — is somewhere you can type.
- */
-const nonTextInputTypes = new Set(["button", "checkbox", "color", "file", "hidden", "image", "radio",
-    "range", "reset", "submit"]);
 
 /**
  * @internal
@@ -66,17 +60,6 @@ export class EventFunctionsUtils {
         return element ? this.dataMap.get(element) : undefined;
     }
 
-    /**
-     * @function parentOf
-     * @description One step up the tree, for a DOM node or a virtual object alike. See
-     * {@link GradumSelector.parent}.
-     * @param {object} node - The node or object to climb from.
-     * @returns {object} The parent, or `undefined` at the top of the chain.
-     */
-    public parentOf(node: any): object | undefined {
-        return parentOf(node);
-    }
-
     public getBoundListenersSet(element: object): ListenerSet {
         let set = this.data(element).boundListeners;
         if (!set) {
@@ -105,20 +88,6 @@ export class EventFunctionsUtils {
     }
 
     /**
-     * @function isTextEntry
-     * @description Whether a node is somewhere the platform lets you type: a text `<input>`, a `<textarea>`,
-     * or anything editable in place. The browser answers this itself, so no element has to say so.
-     * @param {any} node - The node to test.
-     * @returns {boolean} Whether it is text entry.
-     */
-    public isTextEntry(node: any): boolean {
-        if (!(node instanceof HTMLElement)) return false;
-        if (node.isContentEditable) return true;
-        if (node instanceof HTMLTextAreaElement) return true;
-        return node instanceof HTMLInputElement && !nonTextInputTypes.has(node.type);
-    }
-
-    /**
      * @function shouldPreventDefaults
      * @description Whether the manager may cancel the browser's own handling of an interaction that started
      * on this node.
@@ -139,10 +108,10 @@ export class EventFunctionsUtils {
             const set = this.peek(node)?.preventDefaults;
             if (typeof set === "function") return !!set(type, e);
             if (set !== undefined) return set;
-            if (this.isTextEntry(node)) return false;
+            if (isTextEntry(node)) return false;
             //The same climb a dispatch makes, plus the hop a shadow root needs: its host is not its parent,
             //and without it a field inside a component would answer for nothing above itself.
-            node = this.parentOf(node) ?? node.host;
+            node = parentOf(node) ?? node.host;
         }
         return true;
     }

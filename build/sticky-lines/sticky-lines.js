@@ -58,6 +58,10 @@ var GradumStickyLines = (function (exports, core) {
     };
 
     /**
+     * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its view.
+     * @template {object} [DataType=object] - The type of its data.
+     * @template {GradumModel} [ModelType=GradumModel] - The type of its model.
+     * @template {GradumEmitter} [EmitterType=GradumEmitter<any>] - The type of its emitter.
      * @description One end of a sticky line, as it is shown and dragged. A round handle centred on its
      * `position`. The line puts it where its end is, and decides what moving or deleting it does.
      */
@@ -87,7 +91,7 @@ var GradumStickyLines = (function (exports, core) {
             initialize() {
                 super.initialize();
                 //Movable and deletable like any object, so tools act on the handle rather than on the whole line.
-                core.gradum(this).metadata.set(true, "modifiable");
+                core.gradum(this).metadata.set(true, core.MetadataKey.modifiable);
             }
             move(delta) {
                 this.position = this.position.add(delta);
@@ -163,7 +167,7 @@ var GradumStickyLines = (function (exports, core) {
                         return true;
                     };
                     handle.move = (delta) => this.element.moveEnd(end, delta);
-                    core.gradum(handle).metadata.set(false, "selectionBox");
+                    core.gradum(handle).metadata.set(false, core.MetadataKey.selectable);
                 }
             }
             setupUILayout() {
@@ -278,7 +282,7 @@ var GradumStickyLines = (function (exports, core) {
       }
     }
 
-    var css_248z = ".sticky-line>svg{height:1px;left:0;overflow:visible;pointer-events:none;top:0;touch-action:none;width:1px}.sticky-line>*,.sticky-line>svg{position:absolute}.sticky-line>.handle{border:1px solid #000;border-radius:50%}sticky-line-handle{background:#fff;box-sizing:border-box;left:0;position:absolute;top:0}";
+    var css_248z = ".sticky-line>svg{height:1px;left:0;overflow:visible;pointer-events:none;top:0;touch-action:none;width:1px}.sticky-line>*,.sticky-line>svg{position:absolute}.sticky-line>.handle{border:1px solid #000;border-radius:50%}.sticky-line-handle{background:#fff;box-sizing:border-box;left:0;position:absolute;top:0}";
     styleInject(css_248z);
 
     /**
@@ -372,7 +376,7 @@ var GradumStickyLines = (function (exports, core) {
                 //follow a frame behind, where a solver runs several times within the one event.
                 const start = new core.Point(this.model.start);
                 const end = new core.Point(this.model.end);
-                const anchor = core.gradum(target, true).getRect({ space: "scaled" })?.origin;
+                const anchor = core.gradum(target, true).getRect({ space: core.Space.scaled })?.origin;
                 if (!anchor)
                     return;
                 //The object being dragged stays under the pointer, and its feedforward goes on the line instead.
@@ -408,7 +412,7 @@ var GradumStickyLines = (function (exports, core) {
                 const placed = dragged ? this.feedforwards.get(target) : target;
                 //Facing is part of the constraint, so it is put back whether or not the object has drifted.
                 this.applyRotation(placed, Math.atan2(end.y - start.y, end.x - start.x));
-                const current = core.gradum(placed, true).getRect({ space: "scaled" })?.origin;
+                const current = core.gradum(placed, true).getRect({ space: core.Space.scaled })?.origin;
                 if (current && core.Point.dist(current, destination) < Epsilon)
                     return;
                 this.applyPosition(placed, destination);
@@ -506,8 +510,8 @@ var GradumStickyLines = (function (exports, core) {
             }
             initialize() {
                 super.initialize();
-                core.gradum(this).metadata.set(true, "modifiable");
-                core.gradum(this).metadata.set(false, "selectionBox");
+                core.gradum(this).metadata.set(true, core.MetadataKey.modifiable);
+                core.gradum(this).metadata.set(false, core.MetadataKey.selectable);
             }
             move(delta) {
                 this.moveEnd("start", delta);
@@ -540,6 +544,10 @@ var GradumStickyLines = (function (exports, core) {
     const StickyLinesSubstrateName = "stickyLines";
 
     /**
+     * @template {object} [ElementType=object] - The type of the element it is attached to.
+     * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its element's view.
+     * @template {GradumModel} [ModelType=GradumModel] - The type of its element's model.
+     * @template {GradumEmitter} [EmitterType=GradumEmitter] - The type of its element's emitter.
      * @description Draws a sticky line by dragging, on any element that has the sticky-lines substrate. An element
      * with a `createStickyLine(start, end)` method makes the line itself (see {@link StickyLineHost}). Otherwise
      * the line is added to it as a child.
@@ -599,6 +607,10 @@ var GradumStickyLines = (function (exports, core) {
     })();
 
     /**
+     * @template {object} [ElementType=object] - The type of the element it is attached to.
+     * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its element's view.
+     * @template {GradumModel} [ModelType=GradumModel] - The type of its element's model.
+     * @template {GradumEmitter} [EmitterType=GradumEmitter] - The type of its element's emitter.
      * @description Decides which line holds what: a line picks up whatever it comes to cover, or is dragged or
      * pushed onto it, and lets go of what is dragged or pushed off it. Where a line then puts what it holds is the
      * line's own business.
@@ -632,7 +644,7 @@ var GradumStickyLines = (function (exports, core) {
              */
             canBeHeld(entry) {
                 //Not what something else places, such as the middles of an object list.
-                return core.gradum(entry).metadata?.get("modifiable") !== false;
+                return core.gradum(entry).metadata?.get(core.MetadataKey.modifiable) !== false;
             }
             refreshStickyLinesLists(properties) {
                 const type = properties.eventType;

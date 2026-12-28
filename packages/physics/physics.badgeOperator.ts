@@ -1,4 +1,4 @@
-import {div, effect, gradum, GradumOperator} from "@gradum-kit/core";
+import {div, effect, gradum, GradumOperator, GradumEmitter, GradumModel, GradumView} from "@gradum-kit/core";
 import "./physics.badgeOperator.css";
 import {isPusher, isSpacer} from "./physics.roles";
 
@@ -6,6 +6,10 @@ import {isPusher, isSpacer} from "./physics.roles";
 const PhysicsBadgeKey = "physicsBadge";
 
 /**
+ * @template {Element} [ElementType=Element] - The type of the element it is attached to.
+ * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its element's view.
+ * @template {GradumModel} [ModelType=GradumModel] - The type of its element's model.
+ * @template {GradumEmitter} [EmitterType=GradumEmitter] - The type of its element's emitter.
  * @description Shows in the object's corner that it pushes or spaces, which otherwise looks exactly
  * like any other card.
  *
@@ -15,7 +19,12 @@ const PhysicsBadgeKey = "physicsBadge";
  * Nothing lists this operator: the physics substrate puts one on everything it holds and takes it
  * off what leaves, so anything that can be given a role can show one.
  */
-class PhysicsBadgeOperator extends GradumOperator<Element> {
+class PhysicsBadgeOperator<
+    ElementType extends Element = Element,
+    ViewType extends GradumView = GradumView<any, any>,
+    ModelType extends GradumModel = GradumModel,
+    EmitterType extends GradumEmitter = GradumEmitter
+> extends GradumOperator<ElementType, ViewType, ModelType, EmitterType> {
     public keyName = PhysicsBadgeKey;
 
     private badges: HTMLElement;

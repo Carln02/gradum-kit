@@ -43,4 +43,29 @@ function createProxy<SelfType extends object, ProxiedType extends object>(self: 
     }) as SelfType & ProxiedType;
 }
 
-export {textToElement, createProxy};
+/**
+ * @internal
+ * @description The `<input>` types that are not text entry. Everything else an `<input>` can be — including
+ * a type the browser does not recognise, which it reports as `"text"` — is somewhere you can type.
+ */
+const nonTextInputTypes = new Set(["button", "checkbox", "color", "file", "hidden", "image", "radio",
+    "range", "reset", "submit"]);
+
+/**
+ * @function isTextEntry
+ * @group Utilities
+ * @category DOM
+ *
+ * @description Whether a node is somewhere the platform lets you type: a text `<input>`, a `<textarea>`, or
+ * anything editable in place. The browser answers this itself, so no element has to say so.
+ * @param {any} node - The node to test.
+ * @returns {boolean} Whether it is text entry.
+ */
+function isTextEntry(node: any): boolean {
+    if (typeof HTMLElement === "undefined" || !(node instanceof HTMLElement)) return false;
+    if (node.isContentEditable) return true;
+    if (node instanceof HTMLTextAreaElement) return true;
+    return node instanceof HTMLInputElement && !nonTextInputTypes.has(node.type);
+}
+
+export {textToElement, createProxy, isTextEntry};

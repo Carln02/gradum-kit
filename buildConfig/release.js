@@ -65,14 +65,16 @@ async function importsOf(entry) {
 }
 
 //What it says about its dependencies. Another of these packages: a peer, so that an application gets one copy,
-//except for gradum-kit, which is made of them. Anything else: a peer, with the range the root package gives it.
+//except for gradum-kit, which is made of them and depends on exactly the versions released with it. Anything
+//else: a peer, with the range the root package gives it.
 function dependenciesOf(entry, imports) {
     const dependencies = {}, peerDependencies = {};
     for (const module of imports) {
         const other = byName.get(module);
         if (other) {
             const [major, minor] = other.manifest.version.split(".");
-            (entry.source === "package.json" ? dependencies : peerDependencies)[module] = `^${major}.${minor}.0`;
+            if (entry.source === "package.json") dependencies[module] = other.manifest.version;
+            else peerDependencies[module] = `^${major}.${minor}.0`;
             continue;
         }
         const range = root.peerDependencies?.[module] ?? root.dependencies?.[module] ?? root.devDependencies?.[module];

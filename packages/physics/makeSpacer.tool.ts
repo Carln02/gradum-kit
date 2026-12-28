@@ -1,8 +1,13 @@
-import {behavior, gradum, GradumEvent, GradumTool, Propagation} from "@gradum-kit/core";
+import {behavior, gradum, GradumEvent, GradumTool, Propagation, GradumEmitter, GradumModel, GradumView} from "@gradum-kit/core";
 import {toggleIsSpacer} from "./physics.roles";
 import {PhysicsSubstrateConstrainer} from "./physics.substrateConstrainer";
 
-class MakeSpacerTool extends GradumTool {
+class MakeSpacerTool<
+    ElementType extends object = object,
+    ViewType extends GradumView = GradumView<any, any>,
+    ModelType extends GradumModel = GradumModel,
+    EmitterType extends GradumEmitter = GradumEmitter
+> extends GradumTool<ElementType, ViewType, ModelType, EmitterType> {
     public toolName: string = "makeSpacer"; //Define tool name
 
     @behavior() public click(e: GradumEvent, target: object) {

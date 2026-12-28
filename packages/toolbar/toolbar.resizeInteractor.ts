@@ -9,12 +9,20 @@ import {
     GradumElement,
     GradumInteractor,
     Propagation,
-    signal
+    signal,
+    GradumEmitter,
+    GradumModel,
+    GradumView
 } from "@gradum-kit/core";
 import type {Toolbar} from "./toolbar";
 
 /** @description A grip on one corner of a toolbar. */
-class ToolbarResizeHandle extends GradumElement {
+class ToolbarResizeHandle<
+    ViewType extends GradumView = GradumView<any, any>,
+    DataType extends object = object,
+    ModelType extends GradumModel = GradumModel,
+    EmitterType extends GradumEmitter = GradumEmitter<any>
+> extends GradumElement<ViewType, DataType, ModelType, EmitterType> {
     @signal public corner: Anchor = Anchor.TopRight;
 
     public initialize() {
@@ -31,10 +39,19 @@ class ToolbarResizeHandle extends GradumElement {
 define(ToolbarResizeHandle, "toolbar-resize-handle");
 
 /**
+ * @template {Toolbar} [ElementType=Toolbar] - The type of the element it is attached to.
+ * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its element's view.
+ * @template {GradumModel} [ModelType=GradumModel] - The type of its element's model.
+ * @template {GradumEmitter} [EmitterType=GradumEmitter] - The type of its element's emitter.
  * @description Gives a toolbar a grip on each of its {@link Toolbar.resizeCorners}. Dragging one resizes the
  * toolbar, whichever tool is out.
  */
-class ToolbarResizeInteractor extends GradumInteractor<Toolbar> {
+class ToolbarResizeInteractor<
+    ElementType extends Toolbar = Toolbar,
+    ViewType extends GradumView = GradumView<any, any>,
+    ModelType extends GradumModel = GradumModel,
+    EmitterType extends GradumEmitter = GradumEmitter
+> extends GradumInteractor<ElementType, ViewType, ModelType, EmitterType> {
     public handles: ToolbarResizeHandle[] = [];
 
     protected setupUIElements() {

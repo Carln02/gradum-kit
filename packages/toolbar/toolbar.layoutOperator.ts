@@ -1,13 +1,22 @@
-import {effect, GradumOperator, Point} from "@gradum-kit/core";
+import {effect, GradumOperator, Point, GradumEmitter, GradumModel, GradumView} from "@gradum-kit/core";
 import type {Toolbar} from "./toolbar";
 import {extentForLines, linesThatFit} from "./toolbar.layout";
 
 /**
+ * @template {Toolbar} [ElementType=Toolbar] - The type of the element it is attached to.
+ * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its element's view.
+ * @template {GradumModel} [ModelType=GradumModel] - The type of its element's model.
+ * @template {GradumEmitter} [EmitterType=GradumEmitter] - The type of its element's emitter.
  * @description Lays a toolbar's tools out in as many lines as its size fits, and makes the lines long enough
  * to hold every tool, so what does not fit scrolls. It also keeps the toolbar's minimum size, and turns the
  * mouse wheel into scrolling along the lines.
  */
-class ToolbarLayoutOperator extends GradumOperator<Toolbar> {
+class ToolbarLayoutOperator<
+    ElementType extends Toolbar = Toolbar,
+    ViewType extends GradumView = GradumView<any, any>,
+    ModelType extends GradumModel = GradumModel,
+    EmitterType extends GradumEmitter = GradumEmitter
+> extends GradumOperator<ElementType, ViewType, ModelType, EmitterType> {
     protected resizeObserver: ResizeObserver;
     protected mutationObserver: MutationObserver;
     protected frame: number;

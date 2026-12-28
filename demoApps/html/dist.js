@@ -10231,19 +10231,39 @@
   }
 
   /**
-   * @enum {Direction}
+   * @enum {Axis}
    * @group Core Types
    * @category Enums
    *
    * @description The axis a component lays out, scrolls, or moves along.
-   * @property {Direction.vertical} vertical - Along the y axis.
-   * @property {Direction.horizontal} horizontal - Along the x axis.
+   * @property {Axis.vertical} vertical - Along the y axis.
+   * @property {Axis.horizontal} horizontal - Along the x axis.
+   * @property {Axis.both} both - Along both axes.
+   * @property {Axis.none} none - Along neither.
    */
-  var Direction;
-  (function (Direction) {
-      Direction["vertical"] = "vertical";
-      Direction["horizontal"] = "horizontal";
-  })(Direction || (Direction = {}));
+  var Axis;
+  (function (Axis) {
+      Axis["vertical"] = "vertical";
+      Axis["horizontal"] = "horizontal";
+      Axis["both"] = "both";
+      Axis["none"] = "none";
+  })(Axis || (Axis = {}));
+  /**
+   * @enum {Space}
+   * @group Core Types
+   * @category Enums
+   *
+   * @description The coordinates a position, a delta or a rectangle is given in.
+   * @property {Space.scaled} scaled - The event manager's scaled space, as `GradumEvent.scaledPosition` gives it.
+   * For a panned or zoomed canvas, that is the canvas's own space, the one its objects' `position` is in.
+   * @property {Space.screen} screen - The viewport, in screen pixels, as `GradumEvent.position` and
+   * `getBoundingClientRect()` give it.
+   */
+  var Space;
+  (function (Space) {
+      Space["scaled"] = "scaled";
+      Space["screen"] = "screen";
+  })(Space || (Space = {}));
   /**
    * @enum {SideH}
    * @group Core Types
@@ -11482,6 +11502,26 @@
               }
           }
           return returnValue;
+      }
+      /**
+       * @function every
+       * @description Ask every registered callback, in the order they were added, whether something may happen.
+       * Stops at the first that returns `false`, so a delegate of checks can veto. A callback returning anything
+       * else, `undefined` included, has no objection. A callback that throws is logged and skipped.
+       * @param {...Parameters<CallbackType>} args - Arguments passed to each callback.
+       * @returns {boolean} `false` if a callback returned `false`, otherwise `true`.
+       */
+      every(...args) {
+          for (const callback of this.callbacks) {
+              try {
+                  if (callback(...args) === false)
+                      return false;
+              }
+              catch (error) {
+                  console.error("Error invoking callback:", error);
+              }
+          }
+          return true;
       }
       /**
        * @function clear
@@ -14201,23 +14241,19 @@
   function markDirtyPath(target, keys) {
       utils$a.markDirtyPath(target, keys);
   }
-  /**
-   * @function initializeEffects
-   * @group Decorators
-   * @category Effect
-   *
-   * @description Initializes and runs all the effects attached to the given `target`, building any that
-   * were disposed — so a target may be initialized, {@link disposeEffect}ed and initialized again.
-   * @param {object} target - The target to which the effects are bound.
-   */
-  function initializeEffects(target) {
-      for (const [, entry] of utils$a.data(target).propertyKeyMap) {
+  function initializeEffects(target, key) {
+      const start = (entry) => {
           //Rebuilt where one was disposed, so a piece taken off an element and put back on starts following
           //its signals again rather than quietly never running.
           if (!entry.effect && entry.makeEffect)
               entry.effect = entry.makeEffect();
           entry.effect?.run();
-      }
+      };
+      if (key !== undefined)
+          start(utils$a.getReactivityData(target, key));
+      else
+          for (const [, entry] of utils$a.data(target).propertyKeyMap)
+              start(entry);
   }
   function disposeEffect(target, key) {
       const dispose = (data) => {
@@ -18832,11 +18868,24 @@
           if (listener.kind === "behavior") {
               if (!tool)
                   continue;
-              const callback = (e, el, options) => method.call(context, e, el, options);
+              const methodName = listener.methodName;
+              const type = listener.type;
+              //A behavior is registered once per tool name, event and method name. It runs the method of that name on
+              //the tool object of the element the tool is used through, when that object declares it as a behavior for
+              //the same event: each element carrying the tool keeps its own fields, and a subclass its own overrides.
+              //Otherwise, it runs as registered, on the object that registered it.
+              const callback = (e, el, options) => {
+                  const instance = options?.toolInstance;
+                  if (instance && instance !== context) {
+                      const declared = utils$7.getAllListeners(instance).get(methodName);
+                      if (declared?.kind === "behavior" && declared.type === type && typeof instance[methodName] === "function")
+                          return instance[methodName].call(instance, e, el, options);
+                  }
+                  return method.call(context, e, el, options);
+              };
               callback.sourceFunction = method;
-              //Which object the behavior runs against. A behavior is registered once per tool name, so this is
-              //the one instance every element carrying that name shares — what `onEngage` is handed so an
-              //element can set it up without having to guess which of them it is.
+              callback.methodName = methodName;
+              //The object that registered it, which runs it while no element with a tool object of its own is used.
               callback.instance = context;
               gradum(context).addToolBehavior(listener.type, callback, tool, manager);
               utils$7.addAttachment(context, { kind: "behavior", type: listener.type, toolName: tool, callback, manager });
@@ -20720,12 +20769,47 @@
   }
 
   /**
+   * @function textToElement
+   * @group Utilities
+   * @category DOM
+   *
+   * @description Parse a string of HTML into a live element. Only the first top-level element of the string is
+   * returned, so wrap multiple siblings in a container if you need all of them.
+   * @param {string} text - The markup to parse.
+   * @returns {Element} The parsed element, or `undefined` if the string held no element.
+   */
+  function textToElement(text) {
+      let wrapper = document.createElement("div");
+      wrapper.innerHTML = text;
+      return wrapper.children[0];
+  }
+  /**
    * @internal
    * @description The `<input>` types that are not text entry. Everything else an `<input>` can be — including
    * a type the browser does not recognise, which it reports as `"text"` — is somewhere you can type.
    */
   const nonTextInputTypes = new Set(["button", "checkbox", "color", "file", "hidden", "image", "radio",
       "range", "reset", "submit"]);
+  /**
+   * @function isTextEntry
+   * @group Utilities
+   * @category DOM
+   *
+   * @description Whether a node is somewhere the platform lets you type: a text `<input>`, a `<textarea>`, or
+   * anything editable in place. The browser answers this itself, so no element has to say so.
+   * @param {any} node - The node to test.
+   * @returns {boolean} Whether it is text entry.
+   */
+  function isTextEntry(node) {
+      if (typeof HTMLElement === "undefined" || !(node instanceof HTMLElement))
+          return false;
+      if (node.isContentEditable)
+          return true;
+      if (node instanceof HTMLTextAreaElement)
+          return true;
+      return node instanceof HTMLInputElement && !nonTextInputTypes.has(node.type);
+  }
+
   /**
    * @internal
    * @class EventFunctionsUtils
@@ -20760,16 +20844,6 @@
               element = element.element;
           return element ? this.dataMap.get(element) : undefined;
       }
-      /**
-       * @function parentOf
-       * @description One step up the tree, for a DOM node or a virtual object alike. See
-       * {@link GradumSelector.parent}.
-       * @param {object} node - The node or object to climb from.
-       * @returns {object} The parent, or `undefined` at the top of the chain.
-       */
-      parentOf(node) {
-          return parentOf(node);
-      }
       getBoundListenersSet(element) {
           let set = this.data(element).boundListeners;
           if (!set) {
@@ -20797,22 +20871,6 @@
           return map;
       }
       /**
-       * @function isTextEntry
-       * @description Whether a node is somewhere the platform lets you type: a text `<input>`, a `<textarea>`,
-       * or anything editable in place. The browser answers this itself, so no element has to say so.
-       * @param {any} node - The node to test.
-       * @returns {boolean} Whether it is text entry.
-       */
-      isTextEntry(node) {
-          if (!(node instanceof HTMLElement))
-              return false;
-          if (node.isContentEditable)
-              return true;
-          if (node instanceof HTMLTextAreaElement)
-              return true;
-          return node instanceof HTMLInputElement && !nonTextInputTypes.has(node.type);
-      }
-      /**
        * @function shouldPreventDefaults
        * @description Whether the manager may cancel the browser's own handling of an interaction that started
        * on this node.
@@ -20835,11 +20893,11 @@
                   return !!set(type, e);
               if (set !== undefined)
                   return set;
-              if (this.isTextEntry(node))
+              if (isTextEntry(node))
                   return false;
               //The same climb a dispatch makes, plus the hop a shadow root needs: its host is not its parent,
               //and without it a field inside a component would answer for nothing above itself.
-              node = this.parentOf(node) ?? node.host;
+              node = parentOf(node) ?? node.host;
           }
           return true;
       }
@@ -21875,7 +21933,7 @@
               }
               //Climbs with parentOf rather than parentNode, so a target contributed by a hit resolver still
               //reaches the constrainers of the element that drew it.
-              checkConstrainers(utils$5.parentOf(target), tool);
+              checkConstrainers(parentOf(target), tool);
           };
           const runListeners = (target, tool) => {
               if (tool && (gradum(target).isToolIgnored(tool, type, manager) || originIgnoresTool(tool)))
@@ -21954,7 +22012,7 @@
                   //down to it when capturing.
                   const tools = objectTools.filter(toolName => !isInsideIgnoring(embeddedTarget, toolName));
                   const path = [];
-                  for (let node = embeddedTarget; node; node = utils$5.parentOf(node))
+                  for (let node = embeddedTarget; node; node = parentOf(node))
                       path.push(node);
                   if (options.capture)
                       path.reverse();
@@ -22345,12 +22403,12 @@
   function measure(object, options) {
       const resolved = resolvers.get(object)?.(options);
       if (resolved)
-          return resolved instanceof GradumRect ? { rect: resolved, space: "scaled" } : resolved;
+          return resolved instanceof GradumRect ? { rect: resolved, space: Space.scaled } : resolved;
       const source = options.source ?? "auto";
       if (source !== "painted") {
           const declared = GradumRect.declaredOf(object);
           if (declared)
-              return { rect: declared, space: "scaled" };
+              return { rect: declared, space: Space.scaled };
           if (source === "declared")
               return undefined;
       }
@@ -22360,7 +22418,7 @@
           painted = object instanceof Element ? Element.prototype.getBoundingClientRect.call(object) : undefined;
       if (!painted?.width || !painted.height)
           return undefined;
-      return { rect: GradumRect.fromDOMRect(painted), space: "screen" };
+      return { rect: GradumRect.fromDOMRect(painted), space: Space.screen };
   }
   /**
    * @internal
@@ -22369,13 +22427,13 @@
    */
   function convert(measured, space, manager) {
       const scale = scalingOf(manager);
-      if (space === "scaled")
-          return measured.space === "screen" && scale ? measured.rect.mapped(scale) : measured.rect;
-      const unscale = measured.space === "scaled" && scale ? invertAffine(scale) : undefined;
+      if (space === Space.scaled)
+          return measured.space === Space.screen && scale ? measured.rect.mapped(scale) : measured.rect;
+      const unscale = measured.space === Space.scaled && scale ? invertAffine(scale) : undefined;
       const screen = unscale ? measured.rect.mapped(unscale) : measured.rect;
-      if (space === "screen" || space === undefined)
+      if (space === Space.screen || space === undefined)
           return screen;
-      const frame = getRectOf(space, { space: "screen", manager });
+      const frame = getRectOf(space, { space: Space.screen, manager });
       if (!frame)
           return undefined;
       const corner = frame.pointAt(Anchor.TopLeft), angle = frame.angleRad;
@@ -22392,7 +22450,7 @@
       const measured = measure(object, options);
       if (!measured)
           return undefined;
-      return convert(measured, options.space ?? "screen", options.manager ?? GradumEventManager.instance);
+      return convert(measured, options.space ?? Space.screen, options.manager ?? GradumEventManager.instance);
   }
   /**
    * @internal
@@ -22429,6 +22487,7 @@
   class ToolFunctionsUtils {
       elements = new WeakMap();
       tools = new WeakMap();
+      warnedBehaviors = new Set();
       getOrCreate(map, key, factory) {
           let value = map.get(key);
           if (!value) {
@@ -22449,6 +22508,7 @@
               deactivationDelegates: new Map(),
               engagementDelegates: new Map(),
               disengagementDelegates: new Map(),
+              instances: new Map(),
               undo: new Map(),
           }));
       }
@@ -22499,26 +22559,29 @@
           const previousHost = data.engagedHost?.deref();
           if (previousHost === host)
               return;
-          const toolInstance = this.getToolInstance(toolName, manager);
           //The one being let go of is told what it was working on, not what the new one is about to.
           if (previousHost)
               this.getDisengagementDelegate(previousHost, toolName, manager)
-                  .fire(data.engagedTarget?.deref(), toolInstance);
+                  .fire(data.engagedTarget?.deref(), this.getToolInstance(toolName, manager, previousHost));
           data.engagedHost = host ? new WeakRef(host) : undefined;
           data.engagedTarget = target ? new WeakRef(target) : undefined;
           if (host)
-              this.getEngagementDelegate(host, toolName, manager).fire(target, toolInstance);
+              this.getEngagementDelegate(host, toolName, manager)
+                  .fire(target, this.getToolInstance(toolName, manager, host));
       }
       /**
        * @function getToolInstance
-       * @description The tool object a named tool's behaviors run against. A behavior is registered once per
-       * name, by whichever element carrying it got there first, so every element sharing that name shares this
-       * one object — which is what an element sets up when it is engaged.
+       * @description The tool object a named tool's behaviors run against, through a given element: that element's
+       * own if it was given one, otherwise the first registered, which runs the behaviors when no element is.
        * @param {string} toolName - The name of the tool.
        * @param {GradumEventManager} manager - The associated event manager.
+       * @param {Node} [host] - The element the tool is used through. Defaults to the engaged one.
        * @returns {object} The tool object, or `undefined` if nothing has registered a behavior for that name.
        */
-      getToolInstance(toolName, manager) {
+      getToolInstance(toolName, manager, host = this.getEngagedTool(toolName, manager)) {
+          const own = this.getOwnToolInstance(host, toolName, manager);
+          if (own)
+              return own;
           const behaviors = this.getToolsData(manager, toolName).behaviors?.getListeners({ toolName, manager });
           for (const behavior of behaviors ?? []) {
               const instance = behavior.callback?.instance;
@@ -22536,6 +22599,28 @@
        */
       getEngagedTool(toolName, manager) {
           return this.getToolsData(manager, toolName).engagedHost?.deref();
+      }
+      /**
+       * @function getOwnToolInstance
+       * @description The tool object an element was given for a named tool, if any.
+       * @param {Node} [element] - The element carrying the tool.
+       * @param {string} toolName - The name of the tool.
+       * @param {GradumEventManager} manager - The associated event manager.
+       * @returns {object} The element's tool object, or `undefined`.
+       */
+      getOwnToolInstance(element, toolName, manager) {
+          if (element instanceof GradumSelector)
+              element = element.element;
+          if (!element)
+              return undefined;
+          return this.elements.get(element)?.get(manager)?.instances.get(toolName);
+      }
+      setOwnToolInstance(element, toolName, instance, manager) {
+          if (element instanceof GradumSelector)
+              element = element.element;
+          if (!element)
+              return;
+          this.getElementData(element, manager).instances.set(toolName, instance);
       }
       saveTool(element, toolName, manager) {
           if (element instanceof GradumSelector)
@@ -22576,6 +22661,7 @@
           manager.removeTool(toolName, element);
           data.undo.get(toolName)?.forEach(undo => undo());
           data.undo.delete(toolName);
+          data.instances.delete(toolName);
           data.tools.delete(toolName);
           if (!data.tools.size)
               data.embeddedTarget = undefined;
@@ -22607,12 +22693,42 @@
           const behaviors = this.getToolsData(manager, toolName).behaviors;
           if (!behaviors)
               return;
+          //A decorated behavior is one per method name: whichever element carrying the tool is used runs its own
+          //method of that name. Anything else is told apart by its function.
           const identity = callback?.sourceFunction ?? callback;
+          const methodName = callback?.methodName;
           for (const existing of behaviors.getListeners({ toolName, manager, type })) {
-              if ((existing.callback?.sourceFunction ?? existing.callback) === identity)
+              const other = existing.callback;
+              if (methodName !== undefined && other?.methodName === methodName) {
+                  if (other.sourceFunction !== identity)
+                      this.warnSharedBehavior(toolName, type, methodName, other, callback);
+                  return;
+              }
+              if ((other?.sourceFunction ?? other) === identity)
                   return;
           }
           behaviors.addListener({ callback, type, toolName, manager });
+      }
+      /**
+       * @function warnSharedBehavior
+       * @description Warn, once per tool, event and method name, that two classes define the same behavior for one
+       * tool name, such as a subclass overriding it.
+       * @param {string} toolName - The name of the tool.
+       * @param {string} type - The event the behavior answers.
+       * @param {string} methodName - The name of the behavior's method.
+       * @param {any} registered - The behavior registered first.
+       * @param {any} incoming - The other one.
+       */
+      warnSharedBehavior(toolName, type, methodName, registered, incoming) {
+          const key = `${toolName}\u0000${type}\u0000${methodName}`;
+          if (this.warnedBehaviors.has(key))
+              return;
+          this.warnedBehaviors.add(key);
+          const name = (behavior) => behavior?.instance?.constructor?.name ?? "an anonymous class";
+          console.warn(`Gradum: the tool "${toolName}" has more than one "${methodName}" behavior, from `
+              + `${name(registered)} and ${name(incoming)}. Each element carrying the tool runs its own class's method, `
+              + `or the one registered first if its class has no such behavior, which can cause unexpected behavior. Give the classes different `
+              + `tool names, or their behaviors different method names.`);
       }
       getToolBehaviors(toolName, type, manager) {
           return this.getToolsData(manager, toolName).behaviors?.getListeners({ toolName, manager, type });
@@ -22723,6 +22839,8 @@
               onForget(() => this.removeListener(options.activationEvent, activate, manager));
           }
           utils$3.saveTool(this, toolName, manager);
+          if (options.instance)
+              utils$3.setOwnToolInstance(this.element, toolName, options.instance, manager);
           if (options.variationOf)
               utils$3.setVariationOf(toolName, options.variationOf, manager);
           if (options.curryOf)
@@ -22857,6 +22975,9 @@
           options.embeddedTarget = utils$3.getEmbeddedToolTarget(this.element, manager);
           options.isEmbedded = !!options.embeddedTarget;
           options.originalTarget = originalTarget;
+          //Behaviors run on the tool object of the element the tool is used through, when it has one.
+          const engaged = utils$3.getEngagedTool(toolName, manager);
+          options.toolInstance = utils$3.getOwnToolInstance(engaged, toolName, manager);
           for (const behavior of behaviors) {
               propagation = utils$3.processPropagation(behavior.executeOn(event, this.element, options), propagation, Propagation.propagate);
               if (propagation === Propagation.stopImmediatePropagation)
@@ -23408,14 +23529,15 @@
       priority;
       /**
        * @description The list of objects constrained by the constrainer. To manipulate, check {@link GradumNodeList}.
-       * Defaults to the children of the element the constrainer is attached to: see {@link createObjectList}.
+       * Defaults to the children of the element the constrainer is attached to: see {@link createObjectList}, which
+       * makes it as the constrainer initializes, unless one was assigned before.
        */
       objectList;
       /**
        * @description The list of objects that trigger the constrainer to resolve.
        * Interacting with any of these objects would typically lead to the solving of the given constrainer.
        * To manipulate, check {@link GradumNodeList}. Defaults to the objects in this.objectList: see
-       * {@link createTriggerList}.
+       * {@link createTriggerList}, which makes it as the constrainer initializes, unless one was assigned before.
        */
       triggerList;
       /**
@@ -23452,7 +23574,7 @@
       /**
        * @constructor
        * @description Create a constrainer bound to an element. Its object list comes from {@link createObjectList},
-       * and its trigger list from {@link createTriggerList}.
+       * and its trigger list from {@link createTriggerList}, both made as it initializes.
        * @param {GradumConstrainerProperties} properties - The element to attach to, plus the constrainer name,
        * priority, active state, and activation callbacks.
        */
@@ -23467,10 +23589,6 @@
               this.active = properties.active;
           if (typeof properties.priority === "number")
               this.priority = properties.priority;
-          if (!this.objectList)
-              this.objectList = this.createObjectList();
-          if (!this.triggerList)
-              this.triggerList = this.createTriggerList();
           this.setup();
       }
       /**
@@ -23478,7 +23596,8 @@
        * @protected
        * @description The objects the constrainer applies to, as it starts. Override it when they are not the
        * element's own children, such as when the element wraps them in a content layer, or keeps only its painted
-       * ones. Called from the constructor, so it can rely on {@link element} but not on the subclass's fields.
+       * ones. Called as the constrainer initializes, unless an {@link objectList} was assigned before: by then its
+       * element's view and the subclass's fields are set up, so it can rely on them.
        * @returns {GradumNodeList} The element's children, virtual ones included, followed as they change.
        */
       createObjectList() {
@@ -23490,8 +23609,8 @@
        * @function createTriggerList
        * @protected
        * @description The objects whose events start a solve, as the constrainer starts. Override it when others
-       * should wake it, such as a line that moves what it holds. Called from the constructor, after
-       * {@link createObjectList}.
+       * should wake it, such as a line that moves what it holds. Called as the constrainer initializes, after
+       * {@link createObjectList}, unless a {@link triggerList} was assigned before.
        * @returns {GradumNodeList} A list following {@link objectList}.
        */
       createTriggerList() {
@@ -23504,6 +23623,10 @@
        * it up, and attaches all the defined solvers.
        */
       initialize() {
+          if (!this.objectList)
+              this.objectList = this.createObjectList();
+          if (!this.triggerList)
+              this.triggerList = this.createTriggerList();
           super.initialize();
           if (!this.constrainerName)
               return;
@@ -28989,21 +29112,23 @@
        * @function initialize
        * @override
        * @description Initialization function that calls {@link GradumSelector.makeTool} on `this.element`, sets it up,
-       * and attaches all the defined tool behaviors.
+       * and attaches all the defined tool behaviors. `onActivate`, `onDeactivate`, `onEngage` and `onDisengage` are
+       * looked up each time they fire, so assigning them after this still takes effect.
        */
       initialize() {
           if (this.toolName)
               gradum(this).makeTool(this.toolName, {
-                  onActivate: typeof this.onActivate === "function" ? this.onActivate.bind(this) : undefined,
-                  onDeactivate: typeof this.onDeactivate === "function" ? this.onDeactivate.bind(this) : undefined,
-                  onEngage: typeof this.onEngage === "function" ? this.onEngage.bind(this) : undefined,
-                  onDisengage: typeof this.onDisengage === "function" ? this.onDisengage.bind(this) : undefined,
+                  onActivate: () => this.onActivate?.(),
+                  onDeactivate: () => this.onDeactivate?.(),
+                  onEngage: (target, toolInstance) => this.onEngage?.(target, toolInstance),
+                  onDisengage: (target, toolInstance) => this.onDisengage?.(target, toolInstance),
                   activationEvent: this.activationEvent,
                   clickMode: this.clickMode,
                   customActivation: typeof this.customActivation === "function" ? this.customActivation.bind(this) : undefined,
                   key: this.key,
                   variationOf: this.variationOf,
                   curryOf: this.curryOf,
+                  instance: this,
                   activeClasses: this.activeClasses,
                   activeClassesTarget: this.activeClassesTarget,
                   manager: this.manager,
@@ -29214,6 +29339,27 @@
   define(GradumView);
 
   /**
+   * @type {MetadataKeysTypes}
+   * @group GradumSelector
+   * @category MVC
+   *
+   * @description The metadata key each trait is stored under: see {@link MetadataKeysTypes}. Assign another name to
+   * have every tool and constrainer read the trait from there, so the names can match an application's own.
+   * Assign it before the objects are created, as some tools read their objects' traits when they first meet them.
+   *
+   * @example
+   * ```ts
+   * MetadataKey.selectable = "canSelect";
+   * gradum(card).metadata.set(true, MetadataKey.selectable);
+   * ```
+   */
+  const MetadataKey = {
+      modifiable: "modifiable",
+      selectable: "selectable",
+      substrate: "substrate"
+  };
+
+  /**
    * @function getFileExtension
    * @group Utilities
    * @category String
@@ -29257,22 +29403,6 @@
               x = xMin;
       }
       return y1 + ((x - x1) * (y2 - y1)) / (x2 - x1);
-  }
-
-  /**
-   * @function textToElement
-   * @group Utilities
-   * @category DOM
-   *
-   * @description Parse a string of HTML into a live element. Only the first top-level element of the string is
-   * returned, so wrap multiple siblings in a container if you need all of them.
-   * @param {string} text - The markup to parse.
-   * @returns {Element} The parsed element, or `undefined` if the string held no element.
-   */
-  function textToElement(text) {
-      let wrapper = document.createElement("div");
-      wrapper.innerHTML = text;
-      return wrapper.children[0];
   }
 
   /**
@@ -29364,7 +29494,7 @@
     }
   }
 
-  var css_248z$5$1 = "gradum-button{align-items:center;background-color:#dadada;border:1px solid #000;border-radius:.4em;color:#000;display:inline-flex;flex-direction:row;gap:.4em;padding:.5em .7em;text-decoration:none}gradum-button>h4{flex-grow:1}";
+  var css_248z$5$1 = ".gradum-button{align-items:center;background-color:#dadada;border:1px solid #000;border-radius:.4em;color:#000;display:inline-flex;flex-direction:row;gap:.4em;padding:.5em .7em;text-decoration:none}.gradum-button>h4{flex-grow:1}";
   styleInject$1(css_248z$5$1);
 
   /******************************************************************************
@@ -30103,8 +30233,8 @@
               //a placement computed from a rect measured before it was last moved is simply wrong.
               clearCache(this);
               gradum(this).setStyles({ maxHeight: "", maxWidth: "" }, true);
-              const left = this.computeAxis(Direction.horizontal);
-              const top = this.computeAxis(Direction.vertical);
+              const left = this.computeAxis(Axis.horizontal);
+              const top = this.computeAxis(Axis.vertical);
               //Written instantly, so this method means "placed" rather than "placed once a frame comes round".
               //A popup opened in a background tab used to be shown unplaced and stay that way.
               gradum(this).setStyles({ left: `${left}px`, top: `${top}px` }, true);
@@ -30114,10 +30244,10 @@
               gradum(this).setStyle("maxHeight", `${maxHeight}px`, true);
           }
           computeAxis(direction) {
-              const axis = direction === Direction.horizontal ? "x" : "y";
-              const sizeAxis = direction === Direction.horizontal ? "width" : "height";
-              const viewportSize = direction === Direction.horizontal ? window.innerWidth : window.innerHeight;
-              const parentStart = this.anchorRect[direction === Direction.horizontal ? "left" : "top"];
+              const axis = direction === Axis.horizontal ? "x" : "y";
+              const sizeAxis = direction === Axis.horizontal ? "width" : "height";
+              const viewportSize = direction === Axis.horizontal ? window.innerWidth : window.innerHeight;
+              const parentStart = this.anchorRect[direction === Axis.horizontal ? "left" : "top"];
               const popupSize = this.rect[sizeAxis] + this.computedMargins[axis];
               const min = this.viewportMargin[axis];
               const max = viewportSize - this.viewportMargin[axis] - popupSize;
@@ -30272,7 +30402,7 @@
   })();
   define(GradumButtonPopup);
 
-  var css_248z$3$1 = "gradum-content-switch{align-items:flex-start;display:flex;flex-direction:column;overflow:hidden;position:relative}gradum-content-switch>*{box-sizing:border-box;left:0;position:absolute;top:0}";
+  var css_248z$3$1 = ".gradum-content-switch{align-items:flex-start;display:flex;flex-direction:column;overflow:hidden;position:relative}.gradum-content-switch>*{box-sizing:border-box;left:0;position:absolute;top:0}";
   styleInject$1(css_248z$3$1);
 
   /**
@@ -32044,7 +32174,7 @@
   })();
   define(GradumDrawer);
 
-  var css_248z$1$1 = "gradum-dropdown{display:inline-block;position:relative}gradum-dropdown>.gradum-popup{background-color:#fff;border:.1em solid #5e5e5e;border-radius:.4em;display:flex;flex-direction:column;overflow:hidden}gradum-dropdown>.gradum-popup>gradum-select-entry{padding:.5em}gradum-dropdown>.gradum-popup>gradum-select-entry:not(:last-child){border-bottom:.1em solid #bdbdbd}gradum-dropdown>gradum-select-entry{padding:.5em .7em;width:100%}gradum-dropdown>gradum-select-entry:hover{background-color:#d7d7d7}gradum-dropdown>gradum-select-entry:not(:last-child){border-bottom:.1em solid #bdbdbd}";
+  var css_248z$1$1 = ".gradum-dropdown{display:inline-block;position:relative}.gradum-dropdown>.gradum-popup{background-color:#fff;border:.1em solid #5e5e5e;border-radius:.4em;display:flex;flex-direction:column;overflow:hidden}.gradum-dropdown>.gradum-popup>gradum-select-entry{padding:.5em}.gradum-dropdown>.gradum-popup>gradum-select-entry:not(:last-child){border-bottom:.1em solid #bdbdbd}.gradum-dropdown>gradum-select-entry{padding:.5em .7em;width:100%}.gradum-dropdown>gradum-select-entry:hover{background-color:#d7d7d7}.gradum-dropdown>gradum-select-entry:not(:last-child){border-bottom:.1em solid #bdbdbd}";
   styleInject$1(css_248z$1$1);
 
   /**
@@ -33370,7 +33500,7 @@
           /**
            * @description The axis the wheel scrolls along.
            */
-          direction = Direction.horizontal;
+          direction = Axis.horizontal;
           /**
            * @description The scale applied to entries at the centre of the wheel and at its edges. Entries in
            * between are scaled proportionally, producing the wheel's depth effect.
@@ -33522,7 +33652,7 @@
            * @description Whether the wheel scrolls vertically.
            */
           get isVertical() {
-              return this.direction === Direction.vertical;
+              return this.direction === Axis.vertical;
           }
           /** Fractional index — integer when snapped, fractional mid-drag. */
           get index() {
@@ -33884,7 +34014,14 @@
       return e.name = "SuppressedError", e.error = error, e.suppressed = suppressed, e;
   };
 
-  //Repeats what the user does to one selected object on the others.
+  /**
+   * @template {object} [ElementType=object] - The type of the element it is attached to.
+   * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its element's view.
+   * @template {GradumModel} [ModelType=GradumModel] - The type of its element's model.
+   * @template {GradumEmitter} [EmitterType=GradumEmitter] - The type of its element's emitter.
+   * @description Repeats what the user does to one selected object on the others, unless one of its
+   * {@link canRepeat} checks says no.
+   */
   let GroupInteractor = (() => {
       let _classSuper = GradumInteractor;
       let _instanceExtraInitializers = [];
@@ -33909,11 +34046,43 @@
            * dragging a clip in a card leaves a selected clip in a track where it is. Defaults to `true`.
            */
           acrossParents = true;
+          /**
+           * @description The tools whose clicks change the selection, which are therefore kept to the object clicked:
+           * see {@link skipSelectionClicks}. Add the name of a select tool of your own. Defaults to `["select"]`.
+           */
+          selectionToolNames = ["select"];
+          /**
+           * @description The check {@link canRepeat} starts with: a press or click with one of the
+           * {@link selectionToolNames} changes the selection, so it only concerns the object clicked.
+           */
+          skipSelectionClicks = (e, toolName) => {
+              const type = e.inputEventName;
+              return !(this.selectionToolNames.includes(toolName)
+                  && (type === GradumEventName.clickStart || type === GradumEventName.click));
+          };
+          /**
+           * @description Checks run before an action is repeated on the other selected objects. If any returns
+           * `false`, the action stays with the object it was made on. Holds {@link skipSelectionClicks} to begin with.
+           *
+           * @example
+           * ```ts
+           * const group = gradum(canvas).getInteractor("group") as GroupInteractor;
+           * //Deleting stays with the object deleted.
+           * group.canRepeat.add((e, toolName) => toolName !== "delete");
+           * //Selection clicks are repeated after all.
+           * group.canRepeat.remove(group.skipSelectionClicks);
+           * ```
+           */
+          canRepeat = new Delegate();
           #target_accessor_storage = document.body;
           get target() { return this.#target_accessor_storage; }
           set target(value) { this.#target_accessor_storage = value; }
           get context() {
               return this.manager.contextManager;
+          }
+          initialize() {
+              super.initialize();
+              this.canRepeat.add(this.skipSelectionClicks);
           }
           //Fires right before any input event. The event itself then takes care of the object it landed on.
           interact(e) {
@@ -33921,8 +34090,7 @@
               const { original, toolName } = this.findAction(e);
               if (!this.context.has(original) || !toolName)
                   return;
-              //Clicks with the select tool are what changes the selection, so they only concern the object clicked.
-              if (toolName === "select" && (type === GradumEventName.clickStart || type === GradumEventName.click))
+              if (!this.canRepeat.every(e, toolName, original))
                   return;
               const level = this.context.getLevel(original);
               const parentClass = this.parentClassOf(original);
@@ -33989,6 +34157,10 @@
   }
 
   /**
+   * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its view.
+   * @template {object} [DataType=object] - The type of its data.
+   * @template {GradumModel} [ModelType=GradumModel] - The type of its model.
+   * @template {GradumEmitter} [EmitterType=GradumEmitter<any>] - The type of its emitter.
    * @description One end of a sticky line, as it is shown and dragged. A round handle centred on its
    * `position`. The line puts it where its end is, and decides what moving or deleting it does.
    */
@@ -34018,7 +34190,7 @@
           initialize() {
               super.initialize();
               //Movable and deletable like any object, so tools act on the handle rather than on the whole line.
-              gradum(this).metadata.set(true, "modifiable");
+              gradum(this).metadata.set(true, MetadataKey.modifiable);
           }
           move(delta) {
               this.position = this.position.add(delta);
@@ -34094,7 +34266,7 @@
                       return true;
                   };
                   handle.move = (delta) => this.element.moveEnd(end, delta);
-                  gradum(handle).metadata.set(false, "selectionBox");
+                  gradum(handle).metadata.set(false, MetadataKey.selectable);
               }
           }
           setupUILayout() {
@@ -34182,7 +34354,7 @@
       };
   })();
 
-  var css_248z$7 = ".sticky-line>svg{height:1px;left:0;overflow:visible;pointer-events:none;top:0;touch-action:none;width:1px}.sticky-line>*,.sticky-line>svg{position:absolute}.sticky-line>.handle{border:1px solid #000;border-radius:50%}sticky-line-handle{background:#fff;box-sizing:border-box;left:0;position:absolute;top:0}";
+  var css_248z$7 = ".sticky-line>svg{height:1px;left:0;overflow:visible;pointer-events:none;top:0;touch-action:none;width:1px}.sticky-line>*,.sticky-line>svg{position:absolute}.sticky-line>.handle{border:1px solid #000;border-radius:50%}.sticky-line-handle{background:#fff;box-sizing:border-box;left:0;position:absolute;top:0}";
   styleInject(css_248z$7);
 
   //How close to its spot on the line an object has to be before it is left alone. Solvers run several times
@@ -34247,7 +34419,7 @@
               //follow a frame behind, where a solver runs several times within the one event.
               const start = new Point(this.model.start);
               const end = new Point(this.model.end);
-              const anchor = gradum(target, true).getRect({ space: "scaled" })?.origin;
+              const anchor = gradum(target, true).getRect({ space: Space.scaled })?.origin;
               if (!anchor)
                   return;
               //The object being dragged stays under the pointer, and its feedforward goes on the line instead.
@@ -34283,7 +34455,7 @@
               const placed = dragged ? this.feedforwards.get(target) : target;
               //Facing is part of the constraint, so it is put back whether or not the object has drifted.
               this.applyRotation(placed, Math.atan2(end.y - start.y, end.x - start.x));
-              const current = gradum(placed, true).getRect({ space: "scaled" })?.origin;
+              const current = gradum(placed, true).getRect({ space: Space.scaled })?.origin;
               if (current && Point.dist(current, destination) < Epsilon)
                   return;
               this.applyPosition(placed, destination);
@@ -34381,8 +34553,8 @@
           }
           initialize() {
               super.initialize();
-              gradum(this).metadata.set(true, "modifiable");
-              gradum(this).metadata.set(false, "selectionBox");
+              gradum(this).metadata.set(true, MetadataKey.modifiable);
+              gradum(this).metadata.set(false, MetadataKey.selectable);
           }
           move(delta) {
               this.moveEnd("start", delta);
@@ -34415,6 +34587,10 @@
   const StickyLinesSubstrateName = "stickyLines";
 
   /**
+   * @template {object} [ElementType=object] - The type of the element it is attached to.
+   * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its element's view.
+   * @template {GradumModel} [ModelType=GradumModel] - The type of its element's model.
+   * @template {GradumEmitter} [EmitterType=GradumEmitter] - The type of its element's emitter.
    * @description Decides which line holds what: a line picks up whatever it comes to cover, or is dragged or
    * pushed onto it, and lets go of what is dragged or pushed off it. Where a line then puts what it holds is the
    * line's own business.
@@ -34448,7 +34624,7 @@
            */
           canBeHeld(entry) {
               //Not what something else places, such as the middles of an object list.
-              return gradum(entry).metadata?.get("modifiable") !== false;
+              return gradum(entry).metadata?.get(MetadataKey.modifiable) !== false;
           }
           refreshStickyLinesLists(properties) {
               const type = properties.eventType;
@@ -34590,6 +34766,10 @@
   /** @description The key a role badge is attached under. */
   const PhysicsBadgeKey = "physicsBadge";
   /**
+   * @template {Element} [ElementType=Element] - The type of the element it is attached to.
+   * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its element's view.
+   * @template {GradumModel} [ModelType=GradumModel] - The type of its element's model.
+   * @template {GradumEmitter} [EmitterType=GradumEmitter] - The type of its element's emitter.
    * @description Shows in the object's corner that it pushes or spaces, which otherwise looks exactly
    * like any other card.
    *
@@ -34693,7 +34873,7 @@
    */
   function boxOf(obj) {
       //In the space of the objects' positions, so that a push measured here moves them by as much.
-      const rect = gradum(obj, true).getRect({ space: "scaled" });
+      const rect = gradum(obj, true).getRect({ space: Space.scaled });
       if (!rect)
           return undefined;
       //Straight off the rect: it already knows where its centre is for its own anchor, how far it
@@ -34774,6 +34954,10 @@
   const PhysicsSubstrateName = "physics";
 
   /**
+   * @template {object} [ElementType=object] - The type of the element it is attached to.
+   * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its element's view.
+   * @template {GradumModel} [ModelType=GradumModel] - The type of its element's model.
+   * @template {GradumEmitter} [EmitterType=GradumEmitter] - The type of its element's emitter.
    * @description Physics for the objects of the element it is added to: pushers push what they are dragged
    * into, and spacers keep what they meet away. Each object it holds shows its role in a badge.
    *
@@ -34824,7 +35008,7 @@
           isPhysical(object) {
               const selector = gradum(object);
               return !hasFlag(object, "physicsDisabled") && !selector.isFeedforward
-                  && selector.metadata?.get("modifiable") !== false;
+                  && selector.metadata?.get(MetadataKey.modifiable) !== false;
           }
           /**
            * @description Which of its objects something belongs to: itself, or the nearest above it that this
@@ -35049,6 +35233,24 @@
   var css_248z$5 = ".demo-square{align-items:center;box-sizing:border-box;display:flex;height:100px;justify-content:center;position:absolute;width:100px}";
   styleInject(css_248z$5);
 
+  //Names already set, before the package loaded, are kept.
+  MetadataKey.resizable ??= "resizable";
+  MetadataKey.rotatable ??= "rotatable";
+  MetadataKey.deletable ??= "deletable";
+  MetadataKey.movable ??= "movable";
+  MetadataKey.paintable ??= "paintable";
+  MetadataKey.edgeResizable ??= "edgeResizable";
+  MetadataKey.preventModification ??= "preventModification";
+  MetadataKey.selectionBox ??= "selectionBox";
+
+  /**
+   * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its view.
+   * @template {object} [DataType=object] - The type of its data.
+   * @template {GradumModel} [ModelType=GradumModel] - The type of its model.
+   * @template {GradumEmitter} [EmitterType=GradumEmitter<any>] - The type of its emitter.
+   * @description A grip on a {@link SelectionBox}: placed on one of its corners or edges, it applies the tool it
+   * carries to the box's target.
+   */
   let SelectionBoxHandle = (() => {
       let _classSuper = GradumElement;
       let _instanceExtraInitializers = [];
@@ -35070,8 +35272,10 @@
               __esDecorate(null, null, _outside_decorators, { kind: "field", name: "outside", static: false, private: false, access: { has: obj => "outside" in obj, get: obj => obj.outside, set: (obj, value) => { obj.outside = value; } }, metadata: _metadata }, _outside_initializers, _outside_extraInitializers);
               if (_metadata) Object.defineProperty(this, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
           }
+          /** @description Where on the box the handle sits. */
           anchor = (__runInitializers(this, _instanceExtraInitializers), __runInitializers(this, _anchor_initializers, void 0));
-          outside = (__runInitializers(this, _anchor_extraInitializers), __runInitializers(this, _outside_initializers, false)); //Next to the corner, out of the box, rather than centered on it
+          /** @description Whether the handle sits next to its corner, outside the box, rather than centered on it. */
+          outside = (__runInitializers(this, _anchor_extraInitializers), __runInitializers(this, _outside_initializers, false));
           updateAnchor() {
               const corner = AnchorPoint.enumToPoint(this.anchor);
               const shift = (side) => !this.outside ? -50 : side < 0 ? -100 : 0;
@@ -35092,12 +35296,74 @@
   })();
   define(SelectionBoxHandle, "selection-box-handle");
 
-  var css_248z$4 = "selection-box{border:1px dashed #3b82f6;box-sizing:border-box;display:none;left:0;pointer-events:none;position:absolute;top:0;z-index:10}body:not(.selecting) :is(selection-box-handle){display:none}selection-box-handle.rotate-handle{box-sizing:border-box;cursor:grab;height:24px;pointer-events:auto;position:absolute;width:24px}selection-box-handle.rotate-handle:active{cursor:grabbing}selection-box-handle.resize-handle{background-color:#fff;border:1px solid #3b82f6;border-radius:2px;box-sizing:border-box;cursor:pointer;height:10px;pointer-events:auto;position:absolute;width:10px}";
+  var css_248z$4 = ".selection-box{border:1px dashed #3b82f6;box-sizing:border-box;display:none;left:0;pointer-events:none;position:absolute;top:0;z-index:10}body:not(.selecting) :is(.selection-box-handle){display:none}.selection-box-handle.unavailable{display:none}.selection-box-handle.rotate-handle{box-sizing:border-box;cursor:grab;height:24px;pointer-events:auto;position:absolute;width:24px}.selection-box-handle.rotate-handle:active{cursor:grabbing}.selection-box-handle.resize-handle{background-color:#fff;border:1px solid #3b82f6;border-radius:2px;box-sizing:border-box;cursor:pointer;height:10px;pointer-events:auto;position:absolute;width:10px}.selection-box-handle.edge-handle.horizontal{cursor:ew-resize}.selection-box-handle.edge-handle.vertical{cursor:ns-resize}";
   styleInject(css_248z$4);
 
   /**
-   * @description Rotate tool. Applies to any `"modifiable"` target that has a `rotate(angle, anchor, position)`
-   * method, or else a numerical `rotation` it can turn.
+   * @function isModificationPrevented
+   * @description Whether a press began on a part of the object marked `preventModification` (see
+   * {@link MetadataKey}), such as a slider in a card or the {@link SelectionBox}, which keeps the tools from changing
+   * the object. A press on the element carrying the tool, or inside it, belongs to that tool, so the selection box's
+   * grips still resize the object around them.
+   * @param {GradumEvent} e - The press, or an event of the gesture it began.
+   * @param {object} el - The object the tool is applied to.
+   * @param {object} [carrier] - The element carrying the tool in use. A tool gives its `element`.
+   * @returns {boolean} Whether the tool should leave the object alone.
+   */
+  function isModificationPrevented(e, el, carrier) {
+      //What the event was dispatched over before reaching the object: the parts of it the press began on.
+      const path = e?.dispatchPath ?? [];
+      for (const part of path.slice(0, Math.max(path.indexOf(el), 0))) {
+          if (part === carrier)
+              return false;
+          if (gradum(part).metadata?.get(MetadataKey.preventModification))
+              return true;
+      }
+      return false;
+  }
+  /**
+   * @function hasTrait
+   * @description Whether an object allows what a tool does to it, from its metadata: the trait's own key when it is
+   * set, such as `deletable`, and otherwise its `modifiable`. So `modifiable` allows every change at once, and each
+   * trait can take one back, or grant one to an object that is not modifiable. Read reactively: an effect reading it
+   * follows both keys. Keys are named in {@link MetadataKey}.
+   *
+   * Given the event, it is also `false` when the press began on a part of the object that prevents modification
+   * (see {@link isModificationPrevented}).
+   * @param {object} el - The object a tool is applied to.
+   * @param {string} key - The trait's key, such as `MetadataKey.resizable`.
+   * @param {GradumEvent} [e] - The event the tool is applied with.
+   * @param {object} [carrier] - The element carrying the tool in use, whose own parts never prevent it.
+   * @returns {boolean} Whether the object allows it.
+   *
+   * @example
+   * ```ts
+   * gradum(card).metadata.set(true, MetadataKey.modifiable);
+   * gradum(card).metadata.set(false, MetadataKey.deletable);
+   * hasTrait(card, MetadataKey.resizable); // true
+   * hasTrait(card, MetadataKey.deletable); // false
+   * ```
+   */
+  function hasTrait(el, key, e, carrier) {
+      if (isModificationPrevented(e, el, carrier))
+          return false;
+      const metadata = gradum(el).metadata;
+      if (!metadata)
+          return false;
+      const trait = metadata.makeSignal(key).value;
+      if (trait !== undefined && trait !== null)
+          return !!trait;
+      return !!metadata.makeSignal(MetadataKey.modifiable).value;
+  }
+
+  /**
+   * @template {object} [ElementType=object] - The type of the element it is attached to.
+   * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its element's view.
+   * @template {GradumModel} [ModelType=GradumModel] - The type of its element's model.
+   * @template {GradumEmitter} [EmitterType=GradumEmitter] - The type of its element's emitter.
+   * @description Rotate tool. Applies to any target that is `rotatable`, or failing that `modifiable` (see
+   * {@link hasTrait}), and has a `rotate(angle, anchor, position)` method, or else a numerical `rotation` it
+   * can turn.
    *
    * The angle, in radians, is measured around the anchor of the object the pointer has hold of. It is
    * `undefined` when that object has no box to measure around, which is why the pointer's `position` is
@@ -35125,12 +35391,33 @@
           }
           toolName = (__runInitializers(this, _instanceExtraInitializers), "rotate"); //Define the tool name
           activeClasses = "rotating"; //Marks the page while this tool is out
+          /**
+           * @description The point of the target held still while it is turned. Each element carrying the tool has its
+           * own.
+           */
           anchor = Anchor.Center;
+          /**
+           * @description The space of the deltas and positions handed to the target: `Space.scaled` (the default) or
+           * `Space.screen`. See {@link Space}. Each element carrying the tool has its own.
+           */
+          space = Space.scaled;
+          /**
+           * @description Whether the tool may turn an object: its `rotatable` if set, and otherwise its `modifiable`
+           * (see {@link hasTrait}).
+           * @param {Node} el - The object the tool is applied to.
+           * @param {GradumEvent} [e] - The event the tool is applied with, to leave the object alone when the press began
+           * on a part of it that prevents modification.
+           * @param {object} [carrier] - The element carrying the tool, whose own parts never prevent it.
+           * @returns {boolean} Whether the tool applies.
+           */
+          static isRotatable(el, e, carrier) {
+              return hasTrait(el, MetadataKey.rotatable, e, carrier);
+          }
           dragStart(e, el) {
-              if (!gradum(el).metadata?.get("modifiable"))
+              if (!RotateTool.isRotatable(el, e, this.element))
                   return Propagation.propagate;
               if ("startRotate" in el && typeof el.startRotate === "function")
-                  el.startRotate(e.position);
+                  el.startRotate(this.positionOf(e));
               else
                   return Propagation.propagate;
               return Propagation.stopPropagation;
@@ -35138,17 +35425,22 @@
           //Equivalent to gradum(tool).addToolBehavior("gradum-drag", "rotate", (e, el) => {...});
           drag(e, el, { originalTarget }) {
               try {
-                  if (!gradum(el).metadata?.get("modifiable"))
+                  if (!RotateTool.isRotatable(el, e, this.element))
                       return Propagation.propagate;
+                  const position = this.positionOf(e);
+                  const delta = this.deltaOf(e);
+                  const oldPosition = position.sub(delta);
+                  if ("rotateBetween" in el && typeof el.rotateBetween === "function")
+                      el.rotateBetween(oldPosition, position, this.anchor);
                   //Measured around the object the pointer has hold of, so that a whole selection turns by the same angle.
                   //On the screen, where the pointer is.
                   const rect = gradum(originalTarget, true).getRect();
-                  const angle = rect?.pointAt(this.anchor).angleBetween(e.position.sub(e.deltaPosition), e.position);
+                  const angle = rect?.pointAt(this.anchor).angleBetween(oldPosition, position);
                   //No turn to make: the pointer moved straight towards or away from the pivot.
                   if (rect && !angle)
                       return Propagation.stopPropagation;
                   if ("rotate" in el && typeof el.rotate === "function")
-                      el.rotate(angle, this.anchor, e.position);
+                      el.rotate(angle, this.anchor, position);
                   else if ("rotation" in el && typeof el.rotation === "number" && angle)
                       this.turn(el, angle);
                   else
@@ -35160,10 +35452,10 @@
               }
           }
           dragEnd(e, el) {
-              if (!gradum(el).metadata?.get("modifiable"))
+              if (!RotateTool.isRotatable(el, e, this.element))
                   return Propagation.propagate;
               if ("endRotate" in el && typeof el.endRotate === "function")
-                  el.endRotate(e.position);
+                  el.endRotate(this.positionOf(e));
               else
                   return Propagation.propagate;
               return Propagation.stopPropagation;
@@ -35178,7 +35470,7 @@
            */
           turn(el, angle) {
               //In the space of the target's own position, which is what gets written back.
-              const pivot = gradum(el, true).getRect({ space: "scaled" })?.pointAt(this.anchor);
+              const pivot = gradum(el, true).getRect({ space: Space.scaled })?.pointAt(this.anchor);
               if (!pivot)
                   return;
               el.rotation += angle;
@@ -35186,15 +35478,39 @@
               if (position)
                   el.position = pivot.add(position.sub(pivot).rotate(angle));
           }
+          /**
+           * @protected
+           * @description Where the pointer is, in the tool's {@link space}.
+           * @param {GradumEvent} e - The event.
+           * @returns {Point} The pointer's position.
+           */
+          positionOf(e) {
+              return this.space === Space.screen ? e.position : e.scaledPosition;
+          }
+          /**
+           * @protected
+           * @description Where the pointer is, in the tool's {@link space}.
+           * @param {GradumDragEvent} e - The event.
+           * @returns {Point} The pointer's delta position.
+           */
+          deltaOf(e) {
+              return this.space === Space.screen ? e.deltaPosition : e.scaledDeltaPosition;
+          }
       };
   })();
 
   /**
-   * @description Resize tool. Applies to any `"modifiable"` target that has a `resize(delta, anchor, keepRatio)`
-   * method, or else a `size` it can add the drag's movement to.
+   * @template {object} [ElementType=object] - The type of the element it is attached to.
+   * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its element's view.
+   * @template {GradumModel} [ModelType=GradumModel] - The type of its element's model.
+   * @template {GradumEmitter} [EmitterType=GradumEmitter] - The type of its element's emitter.
+   * @description Resize tool. Applies to any target that is `resizable`, or failing that `modifiable` (see
+   * {@link hasTrait}), and has a `resize(delta, anchor, keepRatio)` method, or else a `size` it can add the
+   * drag's movement to.
    *
    * A target that needs to know when a drag begins or ends can also have `startResize(position)` and
-   * `endResize(position)`.
+   * `endResize(position)`. Deltas and positions are in the tool's {@link space}, scaled by default: the space the
+   * target's own geometry is in, on a canvas that pans or zooms.
    */
   let ResizeTool = (() => {
       let _classSuper = GradumTool;
@@ -35215,12 +35531,61 @@
           }
           toolName = (__runInitializers(this, _instanceExtraInitializers), "resize"); //Define the tool name
           activeClasses = "resizing"; //Marks the page while this tool is out
+          /**
+           * @description The point of the target held still while it is resized. Each element carrying the tool has its
+           * own.
+           */
           anchor = Anchor.Center;
+          /**
+           * @description Which way the tool may change its target, such as only its height for a grip on the top or
+           * bottom edge. `Axis.none` keeps it from resizing at all. Defaults to `Axis.both`. Each element carrying the
+           * tool has its own.
+           */
+          axis = Axis.both;
+          /**
+           * @description The space of the deltas and positions handed to the target: `Space.scaled` (the default) or
+           * `Space.screen`. See {@link Space}. Each element carrying the tool has its own.
+           */
+          space = Space.scaled;
+          /**
+           * @description Whether the tool may resize an object: its `resizable` if set, and otherwise its `modifiable`
+           * (see {@link hasTrait}).
+           * @param {Node} el - The object the tool is applied to.
+           * @param {GradumEvent} [e] - The event the tool is applied with, to leave the object alone when the press began
+           * on a part of it that prevents modification, other than the element carrying this tool.
+           * @returns {boolean} Whether the tool applies.
+           */
+          canResize(el, e) {
+              return hasTrait(el, MetadataKey.resizable, e, this.element);
+          }
+          /**
+           * @description The change a drag makes to the target's size, kept to the tool's {@link axis}.
+           * @param {Point} delta - How far the pointer moved.
+           * @returns {Point} The part of it that applies.
+           */
+          restrict(delta) {
+              if (this.axis === Axis.horizontal)
+                  return new Point(delta.x, 0);
+              if (this.axis === Axis.vertical)
+                  return new Point(0, delta.y);
+              if (this.axis === Axis.none)
+                  return new Point(0, 0);
+              return delta;
+          }
+          /**
+           * @protected
+           * @description Where the pointer is, in the tool's {@link space}.
+           * @param {GradumEvent} e - The event.
+           * @returns {Point} The pointer's position.
+           */
+          positionOf(e) {
+              return this.space === Space.screen ? e.position : e.scaledPosition;
+          }
           dragStart(e, el) {
-              if (!gradum(el).metadata?.get("modifiable"))
+              if (!this.canResize(el, e))
                   return Propagation.propagate;
               if ("startResize" in el && typeof el.startResize === "function")
-                  el.startResize(e.position);
+                  el.startResize(this.positionOf(e));
               else
                   return Propagation.propagate;
               return Propagation.stopPropagation;
@@ -35228,12 +35593,13 @@
           //Equivalent to gradum(tool).addToolBehavior("gradum-drag", "resize", (e, el) => {...});
           drag(e, el) {
               try {
-                  if (!gradum(el).metadata?.get("modifiable"))
+                  if (!this.canResize(el, e))
                       return Propagation.propagate;
+                  const delta = this.restrict(this.space === Space.screen ? e.deltaPosition : e.scaledDeltaPosition);
                   if ("resize" in el && typeof el.resize === "function")
-                      el.resize(e.deltaPosition, this.anchor, e.keys.includes("Shift"));
+                      el.resize(delta, this.anchor, e.keys.includes("Shift"));
                   else if ("size" in el && typeof el.size === "object")
-                      el.size = e.deltaPosition.add(el.size);
+                      el.size = delta.add(el.size);
                   else
                       return Propagation.propagate;
                   return Propagation.stopPropagation;
@@ -35243,10 +35609,10 @@
               }
           }
           dragEnd(e, el) {
-              if (!gradum(el).metadata?.get("modifiable"))
+              if (!this.canResize(el, e))
                   return Propagation.propagate;
               if ("endResize" in el && typeof el.endResize === "function")
-                  el.endResize(e.position);
+                  el.endResize(this.positionOf(e));
               else
                   return Propagation.propagate;
               return Propagation.stopPropagation;
@@ -35256,63 +35622,249 @@
 
   //Module-level rather than a static: a private static makes TypeScript reduce `Gradum<this>` to `never`.
   const corners = [Anchor.TopLeft, Anchor.TopRight, Anchor.BottomLeft, Anchor.BottomRight];
-  class SelectionBox extends GradumElement {
-      resizeHandles = [];
-      rotateHandles = [];
-      /** @description The object the box frames, if any. */
-      target;
-      stopTracking;
-      initialize() {
-          gradum(this).showTransition = gradum().makeDisplayTransition("block");
-          super.initialize();
-      }
-      clear() {
-          this.stopTracking?.();
-          this.stopTracking = undefined;
-      }
-      setupUIElements() {
-          super.setupUIElements();
-          this.rotateHandles = corners.map(anchor => SelectionBoxHandle.create({ anchor, outside: true, classes: "rotate-handle", tools: RotateTool }));
-          this.resizeHandles = corners.map(anchor => SelectionBoxHandle.create({ anchor, classes: "resize-handle", tools: ResizeTool }));
-      }
-      setupUILayout() {
-          super.setupUILayout();
-          gradum(this).addChild([...this.rotateHandles, ...this.resizeHandles]);
-      }
-      retarget(target) {
-          this.clear();
-          this.target = target;
-          gradum(this).show(!!target);
-          if (!target)
-              return;
-          this.resizeHandles.forEach(handle => handle.retarget(target));
-          this.rotateHandles.forEach(handle => handle.retarget(target));
-          this.stopTracking = effect(() => {
-              //On the screen: the box sits in the body, whatever pans or zooms the target.
-              const rect = gradum(target, true).getRect();
+  //Each edge grip, with the one way it resizes.
+  const edges = [
+      [Anchor.TopMiddle, Axis.vertical], [Anchor.BottomMiddle, Axis.vertical],
+      [Anchor.CenterLeft, Axis.horizontal], [Anchor.CenterRight, Axis.horizontal]
+  ];
+  //The point across the box from an anchor, which a resize grip on that anchor holds still.
+  const oppositeOf = (anchor) => AnchorPoint.pointToEnum(AnchorPoint.enumToPoint(anchor).mul(-1));
+  /**
+   * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its view.
+   * @template {object} [DataType=object] - The type of its data.
+   * @template {GradumModel} [ModelType=GradumModel] - The type of its model.
+   * @template {GradumEmitter} [EmitterType=GradumEmitter<any>] - The type of its emitter.
+   * @description A frame around an object, with grips that resize and rotate it. Point it at an object with
+   * {@link retarget}: it places itself according to {@link placement}, and follows the object from then on.
+   *
+   * It shows only the grips the object supports, read from its metadata as the tools read it (see
+   * {@link hasTrait}): the corner resize grips if it is `resizable`, the rotate grips if it is `rotatable`, and the
+   * edge grips its `edgeResizable` asks for, if it is resizable. A grip that does not apply has the class
+   * `unavailable`, and is hidden.
+   */
+  let SelectionBox = (() => {
+      let _classSuper = GradumElement;
+      let _instanceExtraInitializers = [];
+      let _target_decorators;
+      let _target_initializers = [];
+      let _target_extraInitializers = [];
+      let _placement_decorators;
+      let _placement_initializers = [];
+      let _placement_extraInitializers = [];
+      let _zIndex_decorators;
+      let _zIndex_initializers = [];
+      let _zIndex_extraInitializers = [];
+      let _updateHandles_decorators;
+      let _updatePosition_decorators;
+      return class SelectionBox extends _classSuper {
+          static {
+              const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
+              _target_decorators = [signal];
+              _placement_decorators = [signal];
+              _zIndex_decorators = [signal];
+              _updateHandles_decorators = [effect];
+              _updatePosition_decorators = [effect];
+              __esDecorate(this, null, _updateHandles_decorators, { kind: "method", name: "updateHandles", static: false, private: false, access: { has: obj => "updateHandles" in obj, get: obj => obj.updateHandles }, metadata: _metadata }, null, _instanceExtraInitializers);
+              __esDecorate(this, null, _updatePosition_decorators, { kind: "method", name: "updatePosition", static: false, private: false, access: { has: obj => "updatePosition" in obj, get: obj => obj.updatePosition }, metadata: _metadata }, null, _instanceExtraInitializers);
+              __esDecorate(null, null, _target_decorators, { kind: "field", name: "target", static: false, private: false, access: { has: obj => "target" in obj, get: obj => obj.target, set: (obj, value) => { obj.target = value; } }, metadata: _metadata }, _target_initializers, _target_extraInitializers);
+              __esDecorate(null, null, _placement_decorators, { kind: "field", name: "placement", static: false, private: false, access: { has: obj => "placement" in obj, get: obj => obj.placement, set: (obj, value) => { obj.placement = value; } }, metadata: _metadata }, _placement_initializers, _placement_extraInitializers);
+              __esDecorate(null, null, _zIndex_decorators, { kind: "field", name: "zIndex", static: false, private: false, access: { has: obj => "zIndex" in obj, get: obj => obj.zIndex, set: (obj, value) => { obj.zIndex = value; } }, metadata: _metadata }, _zIndex_initializers, _zIndex_extraInitializers);
+              if (_metadata) Object.defineProperty(this, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
+          }
+          /** @description The grips that resize the target, one per corner. */
+          resizeHandles = (__runInitializers(this, _instanceExtraInitializers), []);
+          /** @description The grips that rotate the target, one beside each corner. */
+          rotateHandles = [];
+          /** @description The grips that resize the target along one axis, one on the middle of each edge. */
+          edgeHandles = [];
+          /**
+           * @description The object the box frames, if any. The box follows the one it is given by {@link retarget}, and
+           * stops when it is {@link clear}ed.
+           */
+          target = __runInitializers(this, _target_initializers, void 0);
+          /**
+           * @description Where the box sits, and the space it measures its target in: see {@link SelectionBoxPlacement}.
+           * Defaults to `"screen"`. Changing it moves a box that has a target.
+           */
+          placement = (__runInitializers(this, _target_extraInitializers), __runInitializers(this, _placement_initializers, "screen"));
+          /**
+           * @description The box's z-index, or a function giving it from the target. Without one, the stylesheet's
+           * applies, which is 10. Placed `"beside"` its target, the box shares the target's stacking context, so it has
+           * to out-rank whatever raises the target, such as being pressed: a function reading the same state keeps it
+           * above. A function that reads signals is called again when they change.
+           */
+          zIndex = (__runInitializers(this, _placement_extraInitializers), __runInitializers(this, _zIndex_initializers, void 0));
+          initialize() {
+              gradum(this).showTransition = gradum().makeDisplayTransition("block");
+              //A press on the box is for its grips: the other tools leave the selection, and the target, alone.
+              gradum(this).metadata.set(true, MetadataKey.preventModification);
+              super.initialize();
+          }
+          /**
+           * @description Stop following the target. The box stays where it is until it is given another.
+           */
+          clear() {
+              this.target = undefined;
+          }
+          setupUIElements() {
+              super.setupUIElements();
+              this.rotateHandles = corners.map(anchor => SelectionBoxHandle.create({
+                  anchor,
+                  outside: true,
+                  classes: "rotate-handle",
+                  tools: RotateTool
+              }));
+              this.resizeHandles = corners.map(anchor => this.createResizeGrip(anchor, "resize-handle"));
+              this.edgeHandles = edges.map(([anchor, axis]) => this.createResizeGrip(anchor, ["resize-handle", "edge-handle", axis], axis));
+          }
+          setupUILayout() {
+              super.setupUILayout();
+              gradum(this).addChild([...this.rotateHandles, ...this.resizeHandles, ...this.edgeHandles]);
+          }
+          createResizeGrip(anchor, classes, axis = Axis.both) {
+              const handle = SelectionBoxHandle.create({ anchor, classes, tools: ResizeTool });
+              for (const tool of gradum(handle).tools)
+                  if (tool instanceof ResizeTool) {
+                      tool.anchor = oppositeOf(anchor);
+                      tool.axis = axis;
+                  }
+              return handle;
+          }
+          /**
+           * @description Frame another object, or none. The box moves to where {@link placement} puts it for that
+           * object, and follows it until the next call or {@link clear}.
+           * @param {Node} target - The object to frame. `undefined` hides the box.
+           */
+          retarget(target) {
+              this.target = target;
+              gradum(this).show(!!target);
+              if (!target)
+                  return;
+              this.handles.forEach(handle => handle.retarget(target));
+              //Placed now rather than when the effects next rerun, so the box is in the page as soon as it is retargeted.
+              initializeEffects(this, "updateHandles");
+              initializeEffects(this, "updatePosition");
+          }
+          /** @description All its grips. */
+          get handles() {
+              return [...this.resizeHandles, ...this.rotateHandles, ...this.edgeHandles];
+          }
+          //Shows the grips the target supports, and hides the others.
+          updateHandles() {
+              if (!this.target)
+                  return;
+              const shown = new Set(this.supportedHandles(this.target));
+              this.handles.forEach(handle => gradum(handle).toggleClass("unavailable", !shown.has(handle)));
+          }
+          //Lays the box over the target, where its placement puts it.
+          updatePosition() {
+              if (!this.target)
+                  return;
+              const styles = {
+                  ...this.measure(this.target, this.placement),
+                  zIndex: typeof this.zIndex === "function"
+                      ? `${this.zIndex(this.target)}`
+                      : this.zIndex === undefined ? "" : `${this.zIndex}`
+              };
+              //A host that depends on signals moves the box when they change.
+              const host = this.hostFor(this.target, this.placement);
+              if (host && this.parentNode !== host)
+                  gradum(host).addChild(this);
+              gradum(this).setStyles(styles);
+          }
+          /**
+           * @protected
+           * @description The grips that apply to a target, from what its metadata says it supports (see
+           * {@link MetadataKey}). Read reactively: the grips follow the target's metadata as it changes. Override it
+           * to decide from something else, such as the target's own properties.
+           * @param {Node} target - The object framed.
+           * @returns {SelectionBoxHandle[]} The grips to show. The others are marked `unavailable`.
+           */
+          supportedHandles(target) {
+              const resizable = hasTrait(target, MetadataKey.resizable);
+              const edgeResizable = resizable && gradum(target).metadata?.makeSignal(MetadataKey.edgeResizable).value;
+              const handles = [];
+              if (resizable)
+                  handles.push(...this.resizeHandles);
+              if (hasTrait(target, MetadataKey.rotatable))
+                  handles.push(...this.rotateHandles);
+              if (edgeResizable)
+                  handles.push(...this.edgeHandles.filter((_handle, index) => edgeResizable === true || edgeResizable === edges[index][1]));
+              return handles;
+          }
+          /**
+           * @protected
+           * @description The node the box goes in, for a target and a placement. Override it to put the box
+           * somewhere else, such as an overlay layer of the application's own. Read reactively: the box moves when a
+           * signal read here changes.
+           * @param {Node} target - The object framed.
+           * @param {SelectionBoxPlacement} placement - The box's {@link placement}.
+           * @returns {Node} The node to add the box to, or `undefined` to leave it where it is.
+           */
+          hostFor(target, placement) {
+              if (placement === "inside")
+                  return target instanceof Element ? target : undefined;
+              if (placement === "beside")
+                  return target?.parentNode ?? undefined;
+              return document.body;
+          }
+          /**
+           * @protected
+           * @description The styles that lay the box over its target, for a placement. Read reactively: the box
+           * follows any signal read here, such as the target's position.
+           * @param {Node} target - The object framed.
+           * @param {SelectionBoxPlacement} placement - The box's {@link placement}.
+           * @returns {Record<string, string>} The box's `transform`, `width` and `height`, or `undefined` while the
+           * target cannot be measured, which leaves them as they are.
+           */
+          measure(target, placement) {
+              if (placement === "inside")
+                  return { transform: "", width: "100%", height: "100%" };
+              const rect = gradum(target, true).getRect(placement === "beside" ? { space: Space.scaled } : undefined);
               if (!rect)
                   return;
-              gradum(this).setStyles({
+              return {
                   transform: `translate(${rect.topLeft.x}px, ${rect.topLeft.y}px) rotate(${rect.angleRad ?? 0}rad)`,
                   width: `${rect.width}px`,
                   height: `${rect.height}px`,
-              });
-          });
-      }
-  }
+              };
+          }
+          constructor() {
+              super(...arguments);
+              __runInitializers(this, _zIndex_extraInitializers);
+          }
+      };
+  })();
   define(SelectionBox, "selection-box");
 
-  //Shows a selection box over the element for as long as it is selected.
+  /**
+   * @template {Element} [ElementType=Element] - The type of the element it is attached to.
+   * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its element's view.
+   * @template {GradumModel} [ModelType=GradumModel] - The type of its element's model.
+   * @template {GradumEmitter} [EmitterType=GradumEmitter] - The type of its element's emitter.
+   * @description Shows a {@link SelectionBox} around its element for as long as the element is selected.
+   */
   class SelectionBoxOperator extends GradumOperator {
       keyName = "selectionBox";
+      /**
+       * @description The class of box to show, such as a subclass of {@link SelectionBox}. Read when the box is
+       * first needed.
+       */
+      boxType = SelectionBox;
+      /**
+       * @description Properties given to the box when it is created, such as its `placement` or `zIndex`.
+       */
+      boxProperties = {};
+      /** @description The box, once the element has been selected. */
       box;
       updateBox = (selected) => {
+          //An element that turns its box off is still selected, only without the box.
+          if (selected && gradum(this.element).metadata?.get(MetadataKey.selectionBox) === false)
+              selected = false;
           if (selected && !this.box)
-              this.box = SelectionBox.create();
-          if (selected) {
+              this.box = this.boxType.create({ ...this.boxProperties });
+          if (selected)
               this.box.retarget(this.element);
-              gradum(document.body).addChild(this.box);
-          }
           else {
               this.box?.clear();
               this.box?.remove();
@@ -35598,6 +36150,10 @@
   }
 
   /**
+   * @template {Element} [ElementType=Element] - The type of the element it is attached to.
+   * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its element's view.
+   * @template {GradumModel} [ModelType=GradumModel] - The type of its element's model.
+   * @template {GradumEmitter} [EmitterType=GradumEmitter] - The type of its element's emitter.
    * @description Lets objects be dragged out of a container and dropped into one. Attach it to the container: its
    * objects can then be carried away with the select tool, and objects carried over it can be dropped in.
    *
@@ -35683,7 +36239,24 @@
       }
   }
 
-  //Select tool
+  /**
+   * @template {object} [ElementType=object] - The type of the element it is attached to.
+   * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its element's view.
+   * @template {GradumModel} [ModelType=GradumModel] - The type of its element's model.
+   * @template {GradumEmitter} [EmitterType=GradumEmitter] - The type of its element's emitter.
+   * @description Select tool. Pressing an object selects it, and dragging moves it, or carries it away when its
+   * container lets it go (see {@link DragAndDropOperator}). The traits it reads from its objects' metadata are
+   * named in {@link MetadataKey}:
+   * - an object is selected if it is `selectable`, or failing that `modifiable` (see {@link hasTrait});
+   * - it is moved if it is `movable`, or failing that `modifiable` (see {@link hasTrait}), through the first of
+   *   `move(delta)`, `translate(delta)`, `translateBy(delta)` or a `position` it has. The delta is in the {@link space}, scaled by default: the
+   *   space the object's own position is in, on a canvas that pans or zooms;
+   * - a press that starts on a part of an object marked `preventModification` belongs to that part, and neither
+   *   selects nor moves what is around it (see {@link isModificationPrevented}). One that starts in a text field
+   *   selects, but does not move;
+   * - a click on the only object selected calls its `onReselect(e)`, if it has one, for the object to do whatever
+   *   clicking it again means to it: edit it, open it, show more about it...
+   */
   let SelectTool = (() => {
       let _classSuper = GradumTool;
       let _instanceExtraInitializers = [];
@@ -35709,52 +36282,61 @@
           }
           toolName = (__runInitializers(this, _instanceExtraInitializers), "select"); //Define the tool name
           activeClasses = "selecting"; //Marks the page while this tool is out, which is when the handles show
+          /**
+           * @description The space of the deltas handed to the objects moved: `Space.scaled` (the default) or
+           * `Space.screen`. See {@link Space}.
+           */
+          space = Space.scaled;
+          /** @description Whether a drag that starts in a text field leaves the object around it still. Defaults to true. */
+          textEntryHoldsDrags = true;
           /** @description The drag-and-drop under way, if any. */
           dragSession;
+          /** @description Whether the press under way began on the only object selected. */
+          pressedTheSelection = false;
           //Pressing an object selects it, or toggles it with shift held. Pressing one that is already selected leaves
           //the others selected, so that they can be dragged together. Pressing the background clears the selection.
           clickStart(e, el) {
-              if (this.isOnSelectionBox(e))
+              if (isModificationPrevented(e, el, this.element))
                   return Propagation.propagate;
               const context = this.manager.contextManager;
               const shift = e.keys.includes("Shift");
-              if (this.isSelectable(el)) {
-                  if (!shift)
-                      context.has(el) || context.set(el);
-                  else if (context.has(el))
+              if (SelectTool.isSelectable(el)) {
+                  this.pressedTheSelection = !shift && context.size === 1 && context.has(el);
+                  if (!shift && !context.has(el))
+                      context.set(el);
+                  else if (shift && context.has(el))
                       context.remove(el);
-                  else
+                  else if (shift)
                       context.add(el);
                   return Propagation.stopPropagation;
               }
               //The canvas rather than the page, so that picking a tool in the toolbar leaves the selection alone.
-              if (gradum(el).metadata?.get("substrate") && !shift)
+              if (gradum(el).metadata?.get(MetadataKey.substrate) && !shift)
                   context.clear();
           }
-          //Released without dragging: only the object clicked stays selected.
+          //Released without dragging: only the object clicked stays selected, and clicking the only one again reselects it.
           click(e, el) {
-              if (this.isOnSelectionBox(e) || e.keys.includes("Shift") || !this.isSelectable(el))
+              if (isModificationPrevented(e, el, this.element))
+                  return Propagation.propagate;
+              if (e.keys.includes("Shift") || !SelectTool.isSelectable(el))
                   return Propagation.propagate;
               this.manager.contextManager.set(el);
+              if (this.pressedTheSelection && "onReselect" in el && typeof el.onReselect === "function")
+                  el.onReselect(e);
+              this.pressedTheSelection = false;
               return Propagation.stopPropagation;
-          }
-          isSelectable(el) {
-              const metadata = gradum(el).metadata;
-              return !!metadata?.get("modifiable") && metadata.get("selectionBox") !== false;
-          }
-          isOnSelectionBox(e) {
-              return !!gradum(e.target).closest(SelectionBox);
           }
           //An object whose container has a drag-and-drop operator letting it go is carried to wherever it is dropped,
           //rather than moved where it is.
           dragStart(e, el) {
               const source = gradum(el.parentNode).closestPiece(DragAndDropOperator);
-              if (!source?.canDrag(el))
+              if (!source?.canDrag(el) || isModificationPrevented(e, el, this.element))
                   return Propagation.propagate;
               this.dragSession = source.startDrag(el, e);
               return Propagation.stopPropagation;
           }
           dragEnd(e, el) {
+              this.pressedTheSelection = false;
               if (this.dragSession?.object !== el)
                   return Propagation.propagate;
               this.dragSession.end(e);
@@ -35768,14 +36350,17 @@
                   return Propagation.stopPropagation;
               }
               try {
-                  if (!gradum(el).metadata?.get("modifiable"))
+                  if (!this.isMovable(e, el))
                       return Propagation.propagate;
+                  const delta = this.deltaOf(e);
                   if ("move" in el && typeof el.move === "function")
-                      el.move(e.deltaPosition);
+                      el.move(delta);
                   else if ("translate" in el && typeof el.translate === "function")
-                      el.translate(e.deltaPosition);
+                      el.translate(delta);
+                  else if ("translateBy" in el && typeof el.translateBy === "function")
+                      el.translateBy(delta);
                   else if ("position" in el && typeof el.position === "object")
-                      el.position = e.deltaPosition.add(el.position);
+                      el.position = delta.add(el.position);
                   else
                       return Propagation.propagate;
                   return Propagation.stopPropagation;
@@ -35783,6 +36368,44 @@
               catch (e) {
                   return Propagation.stopPropagation;
               }
+          }
+          /**
+           * @description Whether an object can be selected: its `selectable` if set, and otherwise its `modifiable` (see
+           * {@link hasTrait}).
+           * @param {Node} el - The object pressed.
+           * @param {GradumEvent} [e] - The press, to leave the object alone when it began on a part of it that prevents
+           * modification.
+           * @param {object} [carrier] - The element carrying the tool, whose own parts never prevent it.
+           * @returns {boolean} Whether pressing it selects it.
+           */
+          static isSelectable(el, e, carrier) {
+              return hasTrait(el, MetadataKey.selectable, e, carrier);
+          }
+          /**
+           * @description Whether an object can be moved by a drag: it has to be movable (see {@link hasTrait}), and the
+           * press must not have begun on a part of it that prevents modification, or, if {@link textEntryHoldsDrags}, in
+           * a text field.
+           * @param {GradumEvent} e - The drag.
+           * @param {Node} el - The object the tool is applied to.
+           * @returns {boolean} Whether the drag moves it.
+           */
+          isMovable(e, el) {
+              if (!hasTrait(el, MetadataKey.movable, e, this.element))
+                  return false;
+              if (!this.textEntryHoldsDrags)
+                  return true;
+              //The parts of the object the drag began on, as the event was dispatched over them.
+              const path = e.dispatchPath ?? [];
+              return !path.slice(0, Math.max(path.indexOf(el), 0)).some(node => isTextEntry(node));
+          }
+          /**
+           * @protected
+           * @description The movement of a drag, in the {@link space}.
+           * @param {GradumDragEvent} e - The drag.
+           * @returns {Point} How far to move the object.
+           */
+          deltaOf(e) {
+              return this.space === Space.screen ? e.deltaPosition : e.scaledDeltaPosition;
           }
       };
   })();
@@ -36098,7 +36721,7 @@
   })();
   define(ToolglassSlot, "demo-toolglass-slot");
 
-  var css_248z$1 = "demo-toolglass{-webkit-user-select:none;-moz-user-select:none;user-select:none;z-index:10}.toolglass-slot{align-items:center;background-color:hsla(0,0%,100%,.7);border:1px solid var(--line);border-radius:50%;box-shadow:0 4px 12px rgb(0 0 0/8%);box-sizing:border-box;display:flex;height:56px;justify-content:center;width:56px}.toolglass-slot:not(.filled){border-color:var(--muted);border-style:dashed}.toolglass-slot.targeted,.toolglass-slot:hover{background-color:var(--hover)}.toolglass-slot>.gradum-icon{display:block;height:20px;width:20px}.toolglass-slot svg{fill:var(--muted)}.toolglass-slot>span{font-size:10px;line-height:1.1;padding:4px;text-align:center}.toolglass-slot>span:empty{display:none}.toolglass-preview>demo-handle{background:url(assets/resize.svg) 50%/contain no-repeat;border:none;height:20px;margin:0;opacity:.5;width:20px}.toolglass-preview>demo-handle.rotate-handle{background-image:url(assets/rotate.svg)}.editing .toolglass-slot.filled{cursor:grab}.toolglass-edit{background-color:var(--surface);border:1px solid var(--line);border-radius:50%;box-shadow:0 2px 6px rgba(0,0,0,.12);box-sizing:border-box;cursor:pointer;height:30px;left:100px;padding:6px;position:absolute;top:0;transform:translate(-50%,-50%);width:30px}.toolglass-edit .gradum-icon{display:block;height:16px;margin:0;width:16px}.toolglass-edit svg{fill:var(--muted);stroke:none}.toolglass-edit:hover{background-color:var(--hover)}.editing>.toolglass-edit{background-color:var(--active)}.toolglass-curry{background-color:var(--surface);border:1px solid var(--line);border-radius:100px;box-shadow:0 2px 6px rgba(0,0,0,.12);box-sizing:border-box;color:var(--text);cursor:pointer;display:none;padding:6px 10px;position:absolute;transform:translate(-50%,-50%);-webkit-user-select:none;-moz-user-select:none;user-select:none;white-space:nowrap}.toolglass-curry>*{font-size:13px;font-weight:500;line-height:1;margin:0}.editing .toolglass-curry.shown{display:block}.toolglass-curry:hover{background-color:var(--active)}.toolglass-preview{opacity:.5;pointer-events:none;z-index:20}.toolglass-preview *{pointer-events:none!important}.toolglass-handle{background-color:var(--surface);border:1px solid var(--muted);border-radius:50%;box-shadow:0 2px 6px rgba(0,0,0,.12);box-sizing:border-box;cursor:grab;display:none;height:32px;position:absolute;transform:translate(-50%,-50%);width:32px}.pinned>.toolglass-handle{display:block}.toolglass-handle:active{cursor:grabbing}";
+  var css_248z$1 = ".demo-toolglass{-webkit-user-select:none;-moz-user-select:none;user-select:none;z-index:10}.toolglass-slot{align-items:center;background-color:hsla(0,0%,100%,.7);border:1px solid var(--line);border-radius:50%;box-shadow:0 4px 12px rgb(0 0 0/8%);box-sizing:border-box;display:flex;height:56px;justify-content:center;width:56px}.toolglass-slot:not(.filled){border-color:var(--muted);border-style:dashed}.toolglass-slot.targeted,.toolglass-slot:hover{background-color:var(--hover)}.toolglass-slot>.gradum-icon{display:block;height:20px;width:20px}.toolglass-slot svg{fill:var(--muted)}.toolglass-slot>span{font-size:10px;line-height:1.1;padding:4px;text-align:center}.toolglass-slot>span:empty{display:none}.toolglass-preview>demo-handle{background:url(assets/resize.svg) 50%/contain no-repeat;border:none;height:20px;margin:0;opacity:.5;width:20px}.toolglass-preview>demo-handle.rotate-handle{background-image:url(assets/rotate.svg)}.editing .toolglass-slot.filled{cursor:grab}.toolglass-edit{background-color:var(--surface);border:1px solid var(--line);border-radius:50%;box-shadow:0 2px 6px rgba(0,0,0,.12);box-sizing:border-box;cursor:pointer;height:30px;left:100px;padding:6px;position:absolute;top:0;transform:translate(-50%,-50%);width:30px}.toolglass-edit .gradum-icon{display:block;height:16px;margin:0;width:16px}.toolglass-edit svg{fill:var(--muted);stroke:none}.toolglass-edit:hover{background-color:var(--hover)}.editing>.toolglass-edit{background-color:var(--active)}.toolglass-curry{background-color:var(--surface);border:1px solid var(--line);border-radius:100px;box-shadow:0 2px 6px rgba(0,0,0,.12);box-sizing:border-box;color:var(--text);cursor:pointer;display:none;padding:6px 10px;position:absolute;transform:translate(-50%,-50%);-webkit-user-select:none;-moz-user-select:none;user-select:none;white-space:nowrap}.toolglass-curry>*{font-size:13px;font-weight:500;line-height:1;margin:0}.editing .toolglass-curry.shown{display:block}.toolglass-curry:hover{background-color:var(--active)}.toolglass-preview{opacity:.5;pointer-events:none;z-index:20}.toolglass-preview *{pointer-events:none!important}.toolglass-handle{background-color:var(--surface);border:1px solid var(--muted);border-radius:50%;box-shadow:0 2px 6px rgba(0,0,0,.12);box-sizing:border-box;cursor:grab;display:none;height:32px;position:absolute;transform:translate(-50%,-50%);width:32px}.pinned>.toolglass-handle{display:block}.toolglass-handle:active{cursor:grabbing}";
   styleInject(css_248z$1);
 
   //A ring of slots, each holding a tool that acts on what is under it. Shown while space is held, or pinned on screen,
@@ -36273,6 +36896,10 @@
   }
 
   /**
+   * @template {Toolbar} [ElementType=Toolbar] - The type of the element it is attached to.
+   * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its element's view.
+   * @template {GradumModel} [ModelType=GradumModel] - The type of its element's model.
+   * @template {GradumEmitter} [EmitterType=GradumEmitter] - The type of its element's emitter.
    * @description Lays a toolbar's tools out in as many lines as its size fits, and makes the lines long enough
    * to hold every tool, so what does not fit scrolls. It also keeps the toolbar's minimum size, and turns the
    * mouse wheel into scrolling along the lines.
@@ -36373,7 +37000,15 @@
       }
   }
 
-  //Bucket tool
+  /**
+   * @template {object} [ElementType=object] - The type of the element it is attached to.
+   * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its element's view.
+   * @template {GradumModel} [ModelType=GradumModel] - The type of its element's model.
+   * @template {GradumEmitter} [EmitterType=GradumEmitter] - The type of its element's emitter.
+   * @description Bucket tool. Paints the color it holds onto any target with a `color` that is `paintable`, or
+   * failing that `modifiable` (see {@link hasTrait}). Clicking an element
+   * that carries it opens a color picker, which sets that color.
+   */
   let BucketTool = (() => {
       let _classSuper = GradumTool;
       let _instanceExtraInitializers = [];
@@ -36394,20 +37029,46 @@
               if (_metadata) Object.defineProperty(this, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
           }
           toolName = (__runInitializers(this, _instanceExtraInitializers), "bucket"); //Define the tool name
-          color = __runInitializers(this, _color_initializers, new Color()); //Shared by every element carrying the bucket
+          /**
+           * @description The color the bucket paints with. Shared by every element carrying the bucket.
+           */
+          color = __runInitializers(this, _color_initializers, new Color());
+          /**
+           * @description The hidden color input the picker opens from, placed in the element carrying the tool. Its
+           * defaults are never prevented, so the picker opens inside a container that prevents them.
+           */
           colorInput = __runInitializers(this, _color_extraInitializers);
+          /**
+           * @description Whether clicking the element that carries the tool opens the color picker. Defaults to true.
+           */
           openPickerOnClick = true;
           //Equivalent to gradum(tool).addToolBehavior("click", "bucket", (e, el) => {...});
           click(e, el) {
+              if (!BucketTool.isPaintable(el, e, this.element))
+                  return Propagation.propagate;
               if ("color" in el && el.color instanceof Color) {
                   el.color = this.color;
                   return Propagation.stopPropagation;
               }
           }
+          /**
+           * @description Whether the tool may paint an object: its `paintable` if set, and otherwise its `modifiable`
+           * (see {@link hasTrait}).
+           * @param {object} el - The object the tool is applied to.
+           * @param {GradumEvent} [e] - The event the tool is applied with, to leave the object alone when the press began
+           * on a part of it that prevents modification.
+           * @param {object} [carrier] - The element carrying the tool, whose own parts never prevent it.
+           * @returns {boolean} Whether the tool applies.
+           */
+          static isPaintable(el, e, carrier) {
+              return hasTrait(el, MetadataKey.paintable, e, carrier);
+          }
           //Function that sets up sub-elements. Called on creation.
           setupUIElements() {
               super.setupUIElements();
               this.colorInput = input({ type: "color", style: "visibility: hidden; position: absolute" });
+              //Only the tool clicks the input, so its default, opening the picker, is always wanted.
+              gradum(this.colorInput).preventDefaults = false;
           }
           //Function that adds the sub-elements to the document. Called on creation.
           setupUILayout() {
@@ -36422,6 +37083,9 @@
                   this.color = Color.from(this.colorInput.value);
               });
           }
+          /**
+           * @description Open the color picker, if {@link openPickerOnClick} allows it.
+           */
           openPicker = () => {
               if (this.openPickerOnClick)
                   this.colorInput.click();
@@ -36439,7 +37103,12 @@
   })();
 
   /**
-   * @description Delete tool. Clicking a `"modifiable"` target calls its `delete(position)`. Dragging across one
+   * @template {object} [ElementType=object] - The type of the element it is attached to.
+   * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its element's view.
+   * @template {GradumModel} [ModelType=GradumModel] - The type of its element's model.
+   * @template {GradumEmitter} [EmitterType=GradumEmitter] - The type of its element's emitter.
+   * @description Delete tool. Clicking a target that is `deletable`, or failing that `modifiable` (see
+   * {@link hasTrait}), calls its `delete(position)`. Dragging across one
    * calls `startDeleteAt(position)` when the drag begins, `deleteAt(position)` as it moves, and
    * `endDeleteAt(position)` when it ends. A target only needs the methods for the gestures it supports.
    */
@@ -36467,7 +37136,7 @@
           activeClasses = "deleting"; //Marks the page while this tool is out
           radius = 12;
           click(e, el) {
-              if (!gradum(el).metadata?.get("modifiable"))
+              if (!DeleteTool.isDeletable(el, e, this.element))
                   return Propagation.propagate;
               if ("delete" in el && typeof el.delete === "function")
                   el.delete(e.position);
@@ -36476,7 +37145,7 @@
               return Propagation.stopPropagation;
           }
           dragStart(e, el) {
-              if (!gradum(el).metadata?.get("modifiable"))
+              if (!DeleteTool.isDeletable(el, e, this.element))
                   return Propagation.propagate;
               if ("startDeleteAt" in el && typeof el.startDeleteAt === "function")
                   el.startDeleteAt(e.position);
@@ -36486,7 +37155,7 @@
           }
           //Equivalent to gradum(tool).addToolBehavior("gradum-drag", "delete", (e, el) => {...});
           drag(e, el) {
-              if (!gradum(el).metadata?.get("modifiable"))
+              if (!DeleteTool.isDeletable(el, e, this.element))
                   return Propagation.propagate;
               if ("deleteAt" in el && typeof el.deleteAt === "function")
                   el.deleteAt(e.position);
@@ -36495,7 +37164,7 @@
               return Propagation.stopPropagation;
           }
           dragEnd(e, el) {
-              if (!gradum(el).metadata?.get("modifiable"))
+              if (!DeleteTool.isDeletable(el, e, this.element))
                   return Propagation.propagate;
               if ("endDeleteAt" in el && typeof el.endDeleteAt === "function")
                   el.endDeleteAt(e.position);
@@ -36503,10 +37172,26 @@
                   return Propagation.propagate;
               return Propagation.stopPropagation;
           }
+          /**
+           * @description Whether the tool may delete an object: its `deletable` if set, and otherwise its `modifiable`
+           * (see {@link hasTrait}).
+           * @param {object} el - The object the tool is applied to.
+           * @param {GradumEvent} [e] - The event the tool is applied with, to leave the object alone when the press began
+           * on a part of it that prevents modification.
+           * @param {object} [carrier] - The element carrying the tool, whose own parts never prevent it.
+           * @returns {boolean} Whether the tool applies.
+           */
+          static isDeletable(el, e, carrier) {
+              return hasTrait(el, MetadataKey.deletable, e, carrier);
+          }
       };
   })();
 
   /**
+   * @template {Toolbar} [ElementType=Toolbar] - The type of the element it is attached to.
+   * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its element's view.
+   * @template {GradumModel} [ModelType=GradumModel] - The type of its element's model.
+   * @template {GradumEmitter} [EmitterType=GradumEmitter] - The type of its element's emitter.
    * @description Lets a toolbar's tools be dragged into a new order, or into another toolbar of the same
    * {@link Toolbar.dragGroup}. While a tool is carried over it, a faded copy shows where it would land.
    */
@@ -36603,6 +37288,10 @@
   })();
   define(ToolbarResizeHandle, "toolbar-resize-handle");
   /**
+   * @template {Toolbar} [ElementType=Toolbar] - The type of the element it is attached to.
+   * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its element's view.
+   * @template {GradumModel} [ModelType=GradumModel] - The type of its element's model.
+   * @template {GradumEmitter} [EmitterType=GradumEmitter] - The type of its element's emitter.
    * @description Gives a toolbar a grip on each of its {@link Toolbar.resizeCorners}. Dragging one resizes the
    * toolbar, whichever tool is out.
    */
@@ -36625,10 +37314,14 @@
       }
   }
 
-  var css_248z = "tool-bar{box-sizing:border-box;display:block;overflow:visible;position:relative}.toolbar-viewport{height:100%;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin;width:100%}tool-bar.vertical>.toolbar-viewport{overflow-x:hidden;overflow-y:auto}.toolbar-track{align-content:flex-start;align-items:center;display:flex;flex-direction:row;flex-wrap:wrap;gap:6px}tool-bar.vertical .toolbar-track{flex-direction:column}.toolbar-track>*{flex:none}.toolbar-drop-preview{opacity:.35;pointer-events:none}.toolbar-track>.drop-pending{display:none!important}.toolbar-divider{background-color:currentColor;border-radius:100px;flex:none;height:1.6em;margin:0 4px;opacity:.2;width:2px}tool-bar.vertical .toolbar-divider{height:2px;margin:4px 0;width:1.6em}toolbar-resize-handle{background-color:#fff;border:1px solid rgba(0,0,0,.25);border-radius:50%;height:12px;opacity:0;position:absolute;transform:translate(-50%,-50%);transition:opacity .12s ease;width:12px;z-index:1}tool-bar:hover>toolbar-resize-handle{opacity:1}";
+  var css_248z = ".tool-bar{box-sizing:border-box;display:block;overflow:visible;position:relative}.toolbar-viewport{height:100%;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin;width:100%}.tool-bar.vertical>.toolbar-viewport{overflow-x:hidden;overflow-y:auto}.toolbar-track{align-content:flex-start;align-items:center;display:flex;flex-direction:row;flex-wrap:wrap;gap:6px}.tool-bar.vertical .toolbar-track{flex-direction:column}.toolbar-track>*{flex:none}.toolbar-drop-preview{opacity:.35;pointer-events:none}.toolbar-track>.drop-pending{display:none!important}.toolbar-divider{background-color:currentColor;border-radius:100px;flex:none;height:1.6em;margin:0 4px;opacity:.2;width:2px}.tool-bar.vertical .toolbar-divider{height:2px;margin:4px 0;width:1.6em}.toolbar-resize-handle{background-color:#fff;border:1px solid rgba(0,0,0,.25);border-radius:50%;height:12px;opacity:0;position:absolute;transform:translate(-50%,-50%);transition:opacity .12s ease;width:12px;z-index:1}.tool-bar:hover>.toolbar-resize-handle{opacity:1}";
   styleInject(css_248z);
 
   /**
+   * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its view.
+   * @template {object} [DataType=object] - The type of its data.
+   * @template {GradumModel} [ModelType=GradumModel] - The type of its model.
+   * @template {GradumEmitter} [EmitterType=GradumEmitter<any>] - The type of its emitter.
    * @description A bar of tools. Its tools wrap into as many lines as its size allows, and scroll when more
    * lines would be needed. It can run horizontally or vertically, be resized from a corner, and, with
    * {@link reorderable}, have its tools dragged into a new order or into another toolbar.
@@ -36759,6 +37452,10 @@
   define(Toolbar, "tool-bar");
 
   /**
+   * @template {object} [ElementType=object] - The type of the element it is attached to.
+   * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its element's view.
+   * @template {GradumModel} [ModelType=GradumModel] - The type of its element's model.
+   * @template {GradumEmitter} [EmitterType=GradumEmitter] - The type of its element's emitter.
    * @description Draws a sticky line by dragging, on any element that has the sticky-lines substrate. An element
    * with a `createStickyLine(start, end)` method makes the line itself (see {@link StickyLineHost}). Otherwise
    * the line is added to it as a child.
@@ -36884,7 +37581,7 @@
                   this.objects.push(this.adopt(this.createObject(this.objects.length)));
               if (!this.objects.length)
                   return;
-              this.objects.forEach((object, index) => gradum(object).metadata.set(index === 0 || index === this.objects.length - 1, "modifiable"));
+              this.objects.forEach((object, index) => gradum(object).metadata.set(index === 0 || index === this.objects.length - 1, MetadataKey.modifiable));
               this.reifect.detach(this.start, this.end);
               this.reifect.attach(...this.objects.slice(1, -1));
               this.reifect.apply(undefined, { recomputeProperties: true });
@@ -36934,6 +37631,10 @@
   define(ObjectList);
 
   /**
+   * @template {object} [ElementType=object] - The type of the element it is attached to.
+   * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its element's view.
+   * @template {GradumModel} [ModelType=GradumModel] - The type of its element's model.
+   * @template {GradumEmitter} [EmitterType=GradumEmitter] - The type of its element's emitter.
    * @description Draws an {@link ObjectList} by dragging on a substrate: one end where the drag starts, the other
    * following the pointer.
    *
@@ -36967,7 +37668,7 @@
           objectType;
           currentList;
           dragStart(e, target) {
-              if (!this.objectType || !gradum(target).metadata.get("substrate"))
+              if (!this.objectType || !gradum(target).metadata.get(MetadataKey.substrate))
                   return Propagation.propagate;
               this.currentList = ObjectList.create({ createObject: () => this.createObject(target) });
               this.currentList.start.position = e.scaledPosition;

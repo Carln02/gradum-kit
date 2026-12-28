@@ -1,17 +1,42 @@
-import {GradumOperator, gradum} from "@gradum-kit/core";
+import {GradumOperator, gradum, GradumEmitter, GradumModel, GradumView, MetadataKey} from "@gradum-kit/core";
+import "../basicTools.types";
 import {SelectionBox} from "./selectionBox";
 
-//Shows a selection box over the element for as long as it is selected.
-class SelectionBoxOperator extends GradumOperator<Element> {
+/**
+ * @template {Element} [ElementType=Element] - The type of the element it is attached to.
+ * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its element's view.
+ * @template {GradumModel} [ModelType=GradumModel] - The type of its element's model.
+ * @template {GradumEmitter} [EmitterType=GradumEmitter] - The type of its element's emitter.
+ * @description Shows a {@link SelectionBox} around its element for as long as the element is selected.
+ */
+class SelectionBoxOperator<
+    ElementType extends Element = Element,
+    ViewType extends GradumView = GradumView<any, any>,
+    ModelType extends GradumModel = GradumModel,
+    EmitterType extends GradumEmitter = GradumEmitter
+> extends GradumOperator<ElementType, ViewType, ModelType, EmitterType> {
     public keyName = "selectionBox";
-    protected box: SelectionBox;
+
+    /**
+     * @description The class of box to show, such as a subclass of {@link SelectionBox}. Read when the box is
+     * first needed.
+     */
+    public boxType: typeof SelectionBox = SelectionBox;
+
+    /**
+     * @description Properties given to the box when it is created, such as its `placement` or `zIndex`.
+     */
+    public boxProperties: Partial<Pick<SelectionBox, "placement" | "zIndex">> & Record<string, any> = {};
+
+    /** @description The box, once the element has been selected. */
+    public box: SelectionBox;
 
     protected readonly updateBox = (selected: boolean) => {
-        if (selected && !this.box) this.box = SelectionBox.create();
-        if (selected) {
-            this.box.retarget(this.element);
-            gradum(document.body).addChild(this.box);
-        } else {
+        //An element that turns its box off is still selected, only without the box.
+        if (selected && gradum(this.element).metadata?.get(MetadataKey.selectionBox) === false) selected = false;
+        if (selected && !this.box) this.box = this.boxType.create({...this.boxProperties}) as SelectionBox;
+        if (selected) this.box.retarget(this.element);
+        else {
             this.box?.clear();
             this.box?.remove();
         }

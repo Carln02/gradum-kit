@@ -1,13 +1,22 @@
-import {gradum, GradumDragEvent} from "@gradum-kit/core";
+import {gradum, GradumDragEvent, GradumEmitter, GradumModel, GradumView} from "@gradum-kit/core";
 import type {Toolbar} from "./toolbar";
 import {insertionIndex} from "./toolbar.layout";
 import {DragAndDropOperator} from "@gradum-kit/basic-tools";
 
 /**
+ * @template {Toolbar} [ElementType=Toolbar] - The type of the element it is attached to.
+ * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its element's view.
+ * @template {GradumModel} [ModelType=GradumModel] - The type of its element's model.
+ * @template {GradumEmitter} [EmitterType=GradumEmitter] - The type of its element's emitter.
  * @description Lets a toolbar's tools be dragged into a new order, or into another toolbar of the same
  * {@link Toolbar.dragGroup}. While a tool is carried over it, a faded copy shows where it would land.
  */
-class ToolbarDragAndDropOperator extends DragAndDropOperator<Toolbar> {
+class ToolbarDragAndDropOperator<
+    ElementType extends Toolbar = Toolbar,
+    ViewType extends GradumView = GradumView<any, any>,
+    ModelType extends GradumModel = GradumModel,
+    EmitterType extends GradumEmitter = GradumEmitter
+> extends DragAndDropOperator<ElementType, ViewType, ModelType, EmitterType> {
     /** @description Where the carried tool would land, or -1 when none is carried over the toolbar. */
     public dropIndex: number = -1;
     /** @description The faded copy showing where it would land. */

@@ -5,7 +5,9 @@ import {
     Point,
     solver,
     gradum,
-    GradumConstrainer
+    GradumConstrainer,
+    GradumEmitter,
+    Space
 } from "@gradum-kit/core";
 import {StickyLine} from "./stickyLine";
 import {StickyLineView} from "./stickyLine.view";
@@ -16,7 +18,12 @@ import {overlaps} from "./stickyLines.overlap";
 //per pointer event, so without it every pass would rewrite a position that is already right.
 const Epsilon = 0.25;
 
-class StickyLineConstrainer extends GradumConstrainer<StickyLine, StickyLineView, StickyLineModel> {
+class StickyLineConstrainer<
+    ElementType extends StickyLine = StickyLine,
+    ViewType extends StickyLineView = StickyLineView,
+    ModelType extends StickyLineModel = StickyLineModel,
+    EmitterType extends GradumEmitter = GradumEmitter
+> extends GradumConstrainer<ElementType, ViewType, ModelType, EmitterType> {
     public constrainerName = "stickyLine";
     //Derived from the class name this would be `stickyLine` too, now that an empty derivation falls
     //back to the element's name. Said outright anyway, so the two cannot drift apart.
@@ -70,7 +77,7 @@ class StickyLineConstrainer extends GradumConstrainer<StickyLine, StickyLineView
         const start = new Point(this.model.start);
         const end = new Point(this.model.end);
 
-        const anchor = gradum(target, true).getRect({space: "scaled"})?.origin;
+        const anchor = gradum(target, true).getRect({space: Space.scaled})?.origin;
         if (!anchor) return;
 
         //The object being dragged stays under the pointer, and its feedforward goes on the line instead.
@@ -107,7 +114,7 @@ class StickyLineConstrainer extends GradumConstrainer<StickyLine, StickyLineView
 
         //Facing is part of the constraint, so it is put back whether or not the object has drifted.
         this.applyRotation(placed, Math.atan2(end.y - start.y, end.x - start.x));
-        const current = gradum(placed, true).getRect({space: "scaled"})?.origin;
+        const current = gradum(placed, true).getRect({space: Space.scaled})?.origin;
         if (current && Point.dist(current, destination) < Epsilon) return;
         this.applyPosition(placed, destination);
     }

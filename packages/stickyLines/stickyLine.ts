@@ -2,7 +2,7 @@ import {StickyLineView} from "./stickyLine.view";
 import {StickyLineModel} from "./stickyLine.model";
 import "./stickyLine.css";
 import {StickyLineConstrainer} from "./stickyLine.constrainer";
-import {Coordinate, define, expose, Point, gradum, GradumElement, GradumRect} from "@gradum-kit/core";
+import {Coordinate, define, expose, Point, gradum, GradumElement, GradumRect, MetadataKey} from "@gradum-kit/core";
 import {SyncedStickyLine} from "./stickyLine.types";
 import {StickyLineHandle} from "./stickyLine.handle";
 
@@ -34,8 +34,8 @@ class StickyLine extends GradumElement<StickyLineView, SyncedStickyLine, StickyL
 
     public initialize() {
         super.initialize();
-        gradum(this).metadata.set(true, "modifiable");
-        gradum(this).metadata.set(false, "selectionBox");
+        gradum(this).metadata.set(true, MetadataKey.modifiable);
+        gradum(this).metadata.set(false, MetadataKey.selectable);
     }
 
     public move(delta: Point) {

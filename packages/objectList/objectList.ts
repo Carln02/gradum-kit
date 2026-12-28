@@ -7,8 +7,7 @@ import {
     initializeEffects,
     Point,
     Reifect,
-    signal
-} from "@gradum-kit/core";
+    signal, MetadataKey} from "@gradum-kit/core";
 
 /**
  * @description A row of objects between two ends. The ends are placed by hand; the objects between them are
@@ -69,7 +68,7 @@ class ObjectList extends GradumBaseElement {
         if (!this.objects.length) return;
 
         this.objects.forEach((object, index) =>
-            gradum(object).metadata.set(index === 0 || index === this.objects.length - 1, "modifiable"));
+            gradum(object).metadata.set(index === 0 || index === this.objects.length - 1, MetadataKey.modifiable));
         this.reifect.detach(this.start, this.end);
         this.reifect.attach(...this.objects.slice(1, -1));
         this.reifect.apply(undefined, {recomputeProperties: true});

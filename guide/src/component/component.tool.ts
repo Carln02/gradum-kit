@@ -42,7 +42,7 @@ export class ComponentTool extends GradumTool<Component, ComponentView, Componen
     //== Hooks =========================================================================================================
     public onActivate() {}                  //Picked up.
     public onDeactivate() {}                //Put down.
-    public onEngage(target: Node) {}        //This element's copy of the tool started acting on target.
+    public onEngage(target: Node) {}        //This element's tool started acting on target (behaviors run on it).
     public onDisengage(target: Node) {}     //Another element carrying the same tool took over (four resize handles).
 
     //== Cheat sheet ===================================================================================================

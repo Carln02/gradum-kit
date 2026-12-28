@@ -1,6 +1,6 @@
 {
   "name": "@gradum-kit/core",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "The core of Gradum Kit: the selector, event management, the MVC pieces, reactivity, decorators and data types.",
   "author": "Carln02",
   "license": "MIT",

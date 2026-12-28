@@ -199,20 +199,22 @@ class GradumTool<
      * @function initialize
      * @override
      * @description Initialization function that calls {@link GradumSelector.makeTool} on `this.element`, sets it up,
-     * and attaches all the defined tool behaviors.
+     * and attaches all the defined tool behaviors. `onActivate`, `onDeactivate`, `onEngage` and `onDisengage` are
+     * looked up each time they fire, so assigning them after this still takes effect.
      */
     public initialize(): void {
         if (this.toolName) gradum(this).makeTool(this.toolName, {
-            onActivate: typeof this.onActivate === "function" ? this.onActivate.bind(this) : undefined,
-            onDeactivate: typeof this.onDeactivate === "function" ? this.onDeactivate.bind(this) : undefined,
-            onEngage: typeof this.onEngage === "function" ? this.onEngage.bind(this) : undefined,
-            onDisengage: typeof this.onDisengage === "function" ? this.onDisengage.bind(this) : undefined,
+            onActivate: () => this.onActivate?.(),
+            onDeactivate: () => this.onDeactivate?.(),
+            onEngage: (target: Node, toolInstance: GradumTool) => this.onEngage?.(target, toolInstance),
+            onDisengage: (target: Node, toolInstance: GradumTool) => this.onDisengage?.(target, toolInstance),
             activationEvent: this.activationEvent,
             clickMode: this.clickMode,
             customActivation: typeof this.customActivation === "function" ? this.customActivation.bind(this) : undefined,
             key: this.key,
             variationOf: this.variationOf,
             curryOf: this.curryOf,
+            instance: this,
             activeClasses: this.activeClasses,
             activeClassesTarget: this.activeClassesTarget,
             manager: this.manager,

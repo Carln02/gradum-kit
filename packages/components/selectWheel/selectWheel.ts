@@ -8,7 +8,7 @@ import {GradumModel} from "@gradum-kit/core";
 import {$, gradum} from "@gradum-kit/core";
 import {auto} from "@gradum-kit/core";
 import {GradumDragEvent} from "@gradum-kit/core";
-import {Direction, Range} from "@gradum-kit/core";
+import {Axis, Range} from "@gradum-kit/core";
 import {DefaultEventName} from "@gradum-kit/core";
 import {Point} from "@gradum-kit/core";
 import {PartialRecord} from "@gradum-kit/core";
@@ -81,7 +81,7 @@ class GradumSelectWheel<
     /**
      * @description The axis the wheel scrolls along.
      */
-    public direction: Direction = Direction.horizontal;
+    public direction: Axis = Axis.horizontal;
     /**
      * @description The scale applied to entries at the centre of the wheel and at its edges. Entries in
      * between are scaled proportionally, producing the wheel's depth effect.
@@ -266,7 +266,7 @@ class GradumSelectWheel<
      * @description Whether the wheel scrolls vertically.
      */
     public get isVertical() {
-        return this.direction === Direction.vertical;
+        return this.direction === Axis.vertical;
     }
 
     /** Fractional index — integer when snapped, fractional mid-drag. */

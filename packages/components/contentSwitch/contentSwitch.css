@@ -1,4 +1,4 @@
-gradum-content-switch {
+.gradum-content-switch {
     display: flex;
     flex-direction: column;
     align-items: flex-start;
@@ -6,7 +6,7 @@ gradum-content-switch {
     overflow: hidden;
 }
 
-gradum-content-switch > * {
+.gradum-content-switch > * {
     top: 0;
     left: 0;
     box-sizing: border-box;

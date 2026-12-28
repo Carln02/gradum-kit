@@ -1,4 +1,4 @@
-import { GradumBaseElement, Reifect, initializeEffects, gradum, Point, Color, define, signal, effect, GradumTool, behavior, Propagation } from '@gradum-kit/core';
+import { GradumBaseElement, Reifect, initializeEffects, gradum, MetadataKey, Point, Color, define, signal, effect, GradumTool, behavior, Propagation } from '@gradum-kit/core';
 
 /******************************************************************************
 Copyright (c) Microsoft Corporation.
@@ -123,7 +123,7 @@ let ObjectList = (() => {
                 this.objects.push(this.adopt(this.createObject(this.objects.length)));
             if (!this.objects.length)
                 return;
-            this.objects.forEach((object, index) => gradum(object).metadata.set(index === 0 || index === this.objects.length - 1, "modifiable"));
+            this.objects.forEach((object, index) => gradum(object).metadata.set(index === 0 || index === this.objects.length - 1, MetadataKey.modifiable));
             this.reifect.detach(this.start, this.end);
             this.reifect.attach(...this.objects.slice(1, -1));
             this.reifect.apply(undefined, { recomputeProperties: true });
@@ -173,6 +173,10 @@ function blend(a, b, t) {
 define(ObjectList);
 
 /**
+ * @template {object} [ElementType=object] - The type of the element it is attached to.
+ * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its element's view.
+ * @template {GradumModel} [ModelType=GradumModel] - The type of its element's model.
+ * @template {GradumEmitter} [EmitterType=GradumEmitter] - The type of its element's emitter.
  * @description Draws an {@link ObjectList} by dragging on a substrate: one end where the drag starts, the other
  * following the pointer.
  *
@@ -206,7 +210,7 @@ let AddObjectListTool = (() => {
         objectType;
         currentList;
         dragStart(e, target) {
-            if (!this.objectType || !gradum(target).metadata.get("substrate"))
+            if (!this.objectType || !gradum(target).metadata.get(MetadataKey.substrate))
                 return Propagation.propagate;
             this.currentList = ObjectList.create({ createObject: () => this.createObject(target) });
             this.currentList.start.position = e.scaledPosition;

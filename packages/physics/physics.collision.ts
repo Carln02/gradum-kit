@@ -1,4 +1,4 @@
-import {gradum, Point} from "@gradum-kit/core";
+import {gradum, Point, Space} from "@gradum-kit/core";
 import {OrientedBox} from "./physics.types";
 
 /**
@@ -59,7 +59,7 @@ export function overlaps(obj1: object, obj2: object): boolean {
  */
 export function boxOf(obj: object): OrientedBox {
     //In the space of the objects' positions, so that a push measured here moves them by as much.
-    const rect = gradum(obj, true).getRect({space: "scaled"});
+    const rect = gradum(obj, true).getRect({space: Space.scaled});
     if (!rect) return undefined;
 
     //Straight off the rect: it already knows where its centre is for its own anchor, how far it

@@ -1,7 +1,7 @@
 import {GradumSelector} from "../gradumSelector";
 import {GradumRect} from "../../datatypes/rect/rect";
 import {Point} from "../../datatypes/point/point";
-import {Anchor} from "../../types/enums.types";
+import {Anchor, Space} from "../../types/enums.types";
 import {GradumEventManager} from "../../eventHandling/gradumEventManager/gradumEventManager";
 import {invertAffine} from "../../utils/geometry/affine";
 import {GetRectOptions, RectResolver, RectSpace} from "./geometry.types";
@@ -10,7 +10,7 @@ import {GetRectOptions, RectResolver, RectSpace} from "./geometry.types";
 const resolvers = new WeakMap<object, RectResolver>();
 
 /** @internal @description A rectangle, and the space it is in. */
-type Measured = { rect: GradumRect, space: "screen" | "scaled" };
+type Measured = { rect: GradumRect, space: Space | `${Space}` };
 
 /**
  * @internal
@@ -32,12 +32,12 @@ function scalingOf(manager: GradumEventManager): (point: Point) => Point {
  */
 function measure(object: any, options: GetRectOptions): Measured {
     const resolved = resolvers.get(object)?.(options);
-    if (resolved) return resolved instanceof GradumRect ? {rect: resolved, space: "scaled"} : resolved;
+    if (resolved) return resolved instanceof GradumRect ? {rect: resolved, space: Space.scaled} : resolved;
 
     const source = options.source ?? "auto";
     if (source !== "painted") {
         const declared = GradumRect.declaredOf(object);
-        if (declared) return {rect: declared, space: "scaled"};
+        if (declared) return {rect: declared, space: Space.scaled};
         if (source === "declared") return undefined;
     }
     let painted = object?.getBoundingClientRect?.();
@@ -45,7 +45,7 @@ function measure(object: any, options: GetRectOptions): Measured {
     if (painted instanceof GradumRect)
         painted = object instanceof Element ? Element.prototype.getBoundingClientRect.call(object) : undefined;
     if (!painted?.width || !painted.height) return undefined;
-    return {rect: GradumRect.fromDOMRect(painted), space: "screen"};
+    return {rect: GradumRect.fromDOMRect(painted), space: Space.screen};
 }
 
 /**
@@ -55,13 +55,13 @@ function measure(object: any, options: GetRectOptions): Measured {
  */
 function convert(measured: Measured, space: RectSpace, manager: GradumEventManager): GradumRect {
     const scale = scalingOf(manager);
-    if (space === "scaled") return measured.space === "screen" && scale ? measured.rect.mapped(scale) : measured.rect;
+    if (space === Space.scaled) return measured.space === Space.screen && scale ? measured.rect.mapped(scale) : measured.rect;
 
-    const unscale = measured.space === "scaled" && scale ? invertAffine(scale) : undefined;
+    const unscale = measured.space === Space.scaled && scale ? invertAffine(scale) : undefined;
     const screen = unscale ? measured.rect.mapped(unscale) : measured.rect;
-    if (space === "screen" || space === undefined) return screen;
+    if (space === Space.screen || space === undefined) return screen;
 
-    const frame = getRectOf(space, {space: "screen", manager});
+    const frame = getRectOf(space, {space: Space.screen, manager});
     if (!frame) return undefined;
     const corner = frame.pointAt(Anchor.TopLeft), angle = frame.angleRad;
     return screen.mapped(point => point.sub(corner).rotate(-angle));
@@ -76,7 +76,7 @@ function getRectOf(object: any, options: GetRectOptions = {}): GradumRect {
     if (!object || typeof object !== "object") return undefined;
     const measured = measure(object, options);
     if (!measured) return undefined;
-    return convert(measured, options.space ?? "screen", options.manager ?? GradumEventManager.instance);
+    return convert(measured, options.space ?? Space.screen, options.manager ?? GradumEventManager.instance);
 }
 
 /**

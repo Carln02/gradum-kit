@@ -1,5 +1,5 @@
 /* Positioned, so its grips sit on its corners. An app placing it absolutely overrides this. */
-tool-bar {
+.tool-bar {
     position: relative;
     display: block;
     box-sizing: border-box;
@@ -14,7 +14,7 @@ tool-bar {
     scrollbar-width: thin;
 }
 
-tool-bar.vertical > .toolbar-viewport {
+.tool-bar.vertical > .toolbar-viewport {
     overflow-x: hidden;
     overflow-y: auto;
 }
@@ -29,7 +29,7 @@ tool-bar.vertical > .toolbar-viewport {
     gap: 6px;
 }
 
-tool-bar.vertical .toolbar-track {
+.tool-bar.vertical .toolbar-track {
     flex-direction: column;
 }
 
@@ -57,13 +57,13 @@ tool-bar.vertical .toolbar-track {
     border-radius: 100px;
 }
 
-tool-bar.vertical .toolbar-divider {
+.tool-bar.vertical .toolbar-divider {
     width: 1.6em;
     height: 2px;
     margin: 4px 0;
 }
 
-toolbar-resize-handle {
+.toolbar-resize-handle {
     position: absolute;
     z-index: 1;
     width: 12px;
@@ -76,6 +76,6 @@ toolbar-resize-handle {
     transition: opacity 120ms ease;
 }
 
-tool-bar:hover > toolbar-resize-handle {
+.tool-bar:hover > .toolbar-resize-handle {
     opacity: 1;
 }

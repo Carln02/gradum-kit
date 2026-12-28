@@ -1,4 +1,4 @@
-import {ConstrainerCallbackProperties, gradum, GradumConstrainer, Point, solver} from "@gradum-kit/core";
+import {ConstrainerCallbackProperties, gradum, GradumConstrainer, Point, solver, GradumEmitter, GradumModel, GradumView, MetadataKey} from "@gradum-kit/core";
 import {hasFlag, isPusher, isSpacer} from "./physics.roles";
 import {PhysicsBadgeKey, PhysicsBadgeOperator} from "./physics.badgeOperator";
 import {mtvAxis, overlaps} from "./physics.collision";
@@ -6,12 +6,21 @@ import {DragMotion, moveBy} from "./physics.motion";
 import {PhysicsMode, PhysicsSubstrateName} from "./physics.types";
 
 /**
+ * @template {object} [ElementType=object] - The type of the element it is attached to.
+ * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its element's view.
+ * @template {GradumModel} [ModelType=GradumModel] - The type of its element's model.
+ * @template {GradumEmitter} [EmitterType=GradumEmitter] - The type of its element's emitter.
  * @description Physics for the objects of the element it is added to: pushers push what they are dragged
  * into, and spacers keep what they meet away. Each object it holds shows its role in a badge.
  *
  * It holds the element's children. For other objects, override `createObjectList`.
  */
-class PhysicsSubstrateConstrainer extends GradumConstrainer {
+class PhysicsSubstrateConstrainer<
+    ElementType extends object = object,
+    ViewType extends GradumView = GradumView<any, any>,
+    ModelType extends GradumModel = GradumModel,
+    EmitterType extends GradumEmitter = GradumEmitter
+> extends GradumConstrainer<ElementType, ViewType, ModelType, EmitterType> {
     public constrainerName = PhysicsSubstrateName;
     public keyName = PhysicsSubstrateName;
     //Before the other constrainers, so they see where it pushed things in the same event: sticky lines
@@ -47,7 +56,7 @@ class PhysicsSubstrateConstrainer extends GradumConstrainer {
     public isPhysical(object: object): boolean {
         const selector = gradum(object);
         return !hasFlag(object, "physicsDisabled") && !selector.isFeedforward
-            && selector.metadata?.get("modifiable") !== false;
+            && selector.metadata?.get(MetadataKey.modifiable) !== false;
     }
 
     /**

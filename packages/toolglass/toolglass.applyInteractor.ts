@@ -1,8 +1,13 @@
-import {gradum, GradumEvent, GradumEventName, GradumInteractor, listener, Point} from "@gradum-kit/core";
+import {gradum, GradumEvent, GradumEventName, GradumInteractor, listener, Point, GradumEmitter, GradumModel, GradumView} from "@gradum-kit/core";
 import type {Toolglass} from "./toolglass";
 
 //Pressing on a filled slot acts on the object under it, with the slot's tool. A drag stays with the object it began on.
-class ToolglassApplyInteractor extends GradumInteractor<Toolglass> {
+class ToolglassApplyInteractor<
+    ElementType extends Toolglass = Toolglass,
+    ViewType extends GradumView = GradumView<any, any>,
+    ModelType extends GradumModel = GradumModel,
+    EmitterType extends GradumEmitter = GradumEmitter
+> extends GradumInteractor<ElementType, ViewType, ModelType, EmitterType> {
     public keyName = "apply";
 
     //On the way down, so that the slot has its target before its tool acts.

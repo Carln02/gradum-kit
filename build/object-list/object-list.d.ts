@@ -1,4 +1,4 @@
-import { GradumBaseElement, GradumTool, GradumEvent, Propagation } from '@gradum-kit/core';
+import { GradumBaseElement, GradumView, GradumModel, GradumEmitter, GradumTool, GradumEvent, Propagation } from '@gradum-kit/core';
 
 /**
  * @description A row of objects between two ends. The ends are placed by hand; the objects between them are
@@ -36,6 +36,10 @@ declare class ObjectList extends GradumBaseElement {
 }
 
 /**
+ * @template {object} [ElementType=object] - The type of the element it is attached to.
+ * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its element's view.
+ * @template {GradumModel} [ModelType=GradumModel] - The type of its element's model.
+ * @template {GradumEmitter} [EmitterType=GradumEmitter] - The type of its element's emitter.
  * @description Draws an {@link ObjectList} by dragging on a substrate: one end where the drag starts, the other
  * following the pointer.
  *
@@ -47,7 +51,7 @@ declare class ObjectList extends GradumBaseElement {
  * }
  * ```
  */
-declare class AddObjectListTool extends GradumTool {
+declare class AddObjectListTool<ElementType extends object = object, ViewType extends GradumView = GradumView<any, any>, ModelType extends GradumModel = GradumModel, EmitterType extends GradumEmitter = GradumEmitter> extends GradumTool<ElementType, ViewType, ModelType, EmitterType> {
     toolName: string;
     /** @description The kind of objects in the lists it draws: anything with a static `create(properties)`. */
     objectType: {

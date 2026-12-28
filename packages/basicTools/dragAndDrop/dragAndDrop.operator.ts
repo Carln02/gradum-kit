@@ -1,8 +1,12 @@
-import {CloneElementOptions, gradum, GradumDragEvent, GradumMovable, GradumOperator, Point} from "@gradum-kit/core";
+import {CloneElementOptions, gradum, GradumDragEvent, GradumMovable, GradumOperator, Point, GradumEmitter, GradumModel, GradumView} from "@gradum-kit/core";
 import "./dragAndDrop.css";
 import {DragAndDrop} from "./dragAndDrop";
 
 /**
+ * @template {Element} [ElementType=Element] - The type of the element it is attached to.
+ * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its element's view.
+ * @template {GradumModel} [ModelType=GradumModel] - The type of its element's model.
+ * @template {GradumEmitter} [EmitterType=GradumEmitter] - The type of its element's emitter.
  * @description Lets objects be dragged out of a container and dropped into one. Attach it to the container: its
  * objects can then be carried away with the select tool, and objects carried over it can be dropped in.
  *
@@ -14,7 +18,12 @@ import {DragAndDrop} from "./dragAndDrop";
  * {@link dragLeave}), and what dropping does ({@link drop}). A subclass keeps the key `"dragAndDrop"`, so it
  * replaces the one a component has by default.
  */
-class DragAndDropOperator<ElementType extends Element = Element> extends GradumOperator<ElementType> {
+class DragAndDropOperator<
+    ElementType extends Element = Element,
+    ViewType extends GradumView = GradumView<any, any>,
+    ModelType extends GradumModel = GradumModel,
+    EmitterType extends GradumEmitter = GradumEmitter
+> extends GradumOperator<ElementType, ViewType, ModelType, EmitterType> {
     public keyName = "dragAndDrop";
 
     /** @description How the carried copy is cloned: without the object's tools, so it activates nothing, and

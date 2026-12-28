@@ -1,11 +1,11 @@
-import { GradumTool, GradumEvent, Propagation, GradumOperator, GradumConstrainer, ConstrainerCallbackProperties, Point } from '@gradum-kit/core';
+import { GradumView, GradumModel, GradumEmitter, GradumTool, GradumEvent, Propagation, GradumOperator, GradumConstrainer, ConstrainerCallbackProperties, Point } from '@gradum-kit/core';
 
-declare class MakePusherTool extends GradumTool {
+declare class MakePusherTool<ElementType extends object = object, ViewType extends GradumView = GradumView<any, any>, ModelType extends GradumModel = GradumModel, EmitterType extends GradumEmitter = GradumEmitter> extends GradumTool<ElementType, ViewType, ModelType, EmitterType> {
     toolName: string;
     click(e: GradumEvent, target: object): Propagation;
 }
 
-declare class MakeSpacerTool extends GradumTool {
+declare class MakeSpacerTool<ElementType extends object = object, ViewType extends GradumView = GradumView<any, any>, ModelType extends GradumModel = GradumModel, EmitterType extends GradumEmitter = GradumEmitter> extends GradumTool<ElementType, ViewType, ModelType, EmitterType> {
     toolName: string;
     click(e: GradumEvent, target: object): Propagation;
 }
@@ -13,6 +13,10 @@ declare class MakeSpacerTool extends GradumTool {
 /** @description The key a role badge is attached under. */
 declare const PhysicsBadgeKey = "physicsBadge";
 /**
+ * @template {Element} [ElementType=Element] - The type of the element it is attached to.
+ * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its element's view.
+ * @template {GradumModel} [ModelType=GradumModel] - The type of its element's model.
+ * @template {GradumEmitter} [EmitterType=GradumEmitter] - The type of its element's emitter.
  * @description Shows in the object's corner that it pushes or spaces, which otherwise looks exactly
  * like any other card.
  *
@@ -22,7 +26,7 @@ declare const PhysicsBadgeKey = "physicsBadge";
  * Nothing lists this operator: the physics substrate puts one on everything it holds and takes it
  * off what leaves, so anything that can be given a role can show one.
  */
-declare class PhysicsBadgeOperator extends GradumOperator<Element> {
+declare class PhysicsBadgeOperator<ElementType extends Element = Element, ViewType extends GradumView = GradumView<any, any>, ModelType extends GradumModel = GradumModel, EmitterType extends GradumEmitter = GradumEmitter> extends GradumOperator<ElementType, ViewType, ModelType, EmitterType> {
     keyName: string;
     private badges;
     private pusher;
@@ -62,12 +66,16 @@ declare function toggleIsSpacer(el: object): void;
 declare function toggleIsPusher(el: object): void;
 
 /**
+ * @template {object} [ElementType=object] - The type of the element it is attached to.
+ * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its element's view.
+ * @template {GradumModel} [ModelType=GradumModel] - The type of its element's model.
+ * @template {GradumEmitter} [EmitterType=GradumEmitter] - The type of its element's emitter.
  * @description Physics for the objects of the element it is added to: pushers push what they are dragged
  * into, and spacers keep what they meet away. Each object it holds shows its role in a badge.
  *
  * It holds the element's children. For other objects, override `createObjectList`.
  */
-declare class PhysicsSubstrateConstrainer extends GradumConstrainer {
+declare class PhysicsSubstrateConstrainer<ElementType extends object = object, ViewType extends GradumView = GradumView<any, any>, ModelType extends GradumModel = GradumModel, EmitterType extends GradumEmitter = GradumEmitter> extends GradumConstrainer<ElementType, ViewType, ModelType, EmitterType> {
     constrainerName: string;
     keyName: string;
     priority: number;

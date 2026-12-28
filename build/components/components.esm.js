@@ -258,7 +258,7 @@
  * @property {number} [max] - Highest accepted value. The value is clamped to it.
  */
 
-import { GradumElement, observe, auto, isUndefined, cache, getFileExtension, Color, fetchSvg, img, equalToAny, gradum, define, element, signal, div, Point, DefaultEventName, clearCache, Direction, effect, Propagation, GradumEvent, GradumBaseElement, stringify, Delegate, input, isNull, trim, expose, Reifect, StatefulReifect, Side, GradumEventName, GradumInteractor, listener, randomId, markDirty, AnchorPoint, Anchor, Shown, InOut, $, linearInterpolation } from '@gradum-kit/core';
+import { GradumElement, observe, auto, isUndefined, cache, getFileExtension, Color, fetchSvg, img, equalToAny, gradum, define, element, signal, div, Point, DefaultEventName, clearCache, Axis, effect, Propagation, GradumEvent, GradumBaseElement, stringify, Delegate, input, isNull, trim, expose, Reifect, StatefulReifect, Side, GradumEventName, GradumInteractor, listener, randomId, markDirty, AnchorPoint, Anchor, Shown, InOut, $, linearInterpolation } from '@gradum-kit/core';
 
 function styleInject(css, ref) {
   if ( ref === void 0 ) ref = {};
@@ -287,7 +287,7 @@ function styleInject(css, ref) {
   }
 }
 
-var css_248z$5 = "gradum-button{align-items:center;background-color:#dadada;border:1px solid #000;border-radius:.4em;color:#000;display:inline-flex;flex-direction:row;gap:.4em;padding:.5em .7em;text-decoration:none}gradum-button>h4{flex-grow:1}";
+var css_248z$5 = ".gradum-button{align-items:center;background-color:#dadada;border:1px solid #000;border-radius:.4em;color:#000;display:inline-flex;flex-direction:row;gap:.4em;padding:.5em .7em;text-decoration:none}.gradum-button>h4{flex-grow:1}";
 styleInject(css_248z$5);
 
 /******************************************************************************
@@ -1026,8 +1026,8 @@ let GradumPopup = (() => {
             //a placement computed from a rect measured before it was last moved is simply wrong.
             clearCache(this);
             gradum(this).setStyles({ maxHeight: "", maxWidth: "" }, true);
-            const left = this.computeAxis(Direction.horizontal);
-            const top = this.computeAxis(Direction.vertical);
+            const left = this.computeAxis(Axis.horizontal);
+            const top = this.computeAxis(Axis.vertical);
             //Written instantly, so this method means "placed" rather than "placed once a frame comes round".
             //A popup opened in a background tab used to be shown unplaced and stay that way.
             gradum(this).setStyles({ left: `${left}px`, top: `${top}px` }, true);
@@ -1037,10 +1037,10 @@ let GradumPopup = (() => {
             gradum(this).setStyle("maxHeight", `${maxHeight}px`, true);
         }
         computeAxis(direction) {
-            const axis = direction === Direction.horizontal ? "x" : "y";
-            const sizeAxis = direction === Direction.horizontal ? "width" : "height";
-            const viewportSize = direction === Direction.horizontal ? window.innerWidth : window.innerHeight;
-            const parentStart = this.anchorRect[direction === Direction.horizontal ? "left" : "top"];
+            const axis = direction === Axis.horizontal ? "x" : "y";
+            const sizeAxis = direction === Axis.horizontal ? "width" : "height";
+            const viewportSize = direction === Axis.horizontal ? window.innerWidth : window.innerHeight;
+            const parentStart = this.anchorRect[direction === Axis.horizontal ? "left" : "top"];
             const popupSize = this.rect[sizeAxis] + this.computedMargins[axis];
             const min = this.viewportMargin[axis];
             const max = viewportSize - this.viewportMargin[axis] - popupSize;
@@ -1195,7 +1195,7 @@ let GradumButtonPopup = (() => {
 })();
 define(GradumButtonPopup);
 
-var css_248z$3 = "gradum-content-switch{align-items:flex-start;display:flex;flex-direction:column;overflow:hidden;position:relative}gradum-content-switch>*{box-sizing:border-box;left:0;position:absolute;top:0}";
+var css_248z$3 = ".gradum-content-switch{align-items:flex-start;display:flex;flex-direction:column;overflow:hidden;position:relative}.gradum-content-switch>*{box-sizing:border-box;left:0;position:absolute;top:0}";
 styleInject(css_248z$3);
 
 /**
@@ -2984,7 +2984,7 @@ function drawer(properties) {
 }
 define(GradumDrawer);
 
-var css_248z$1 = "gradum-dropdown{display:inline-block;position:relative}gradum-dropdown>.gradum-popup{background-color:#fff;border:.1em solid #5e5e5e;border-radius:.4em;display:flex;flex-direction:column;overflow:hidden}gradum-dropdown>.gradum-popup>gradum-select-entry{padding:.5em}gradum-dropdown>.gradum-popup>gradum-select-entry:not(:last-child){border-bottom:.1em solid #bdbdbd}gradum-dropdown>gradum-select-entry{padding:.5em .7em;width:100%}gradum-dropdown>gradum-select-entry:hover{background-color:#d7d7d7}gradum-dropdown>gradum-select-entry:not(:last-child){border-bottom:.1em solid #bdbdbd}";
+var css_248z$1 = ".gradum-dropdown{display:inline-block;position:relative}.gradum-dropdown>.gradum-popup{background-color:#fff;border:.1em solid #5e5e5e;border-radius:.4em;display:flex;flex-direction:column;overflow:hidden}.gradum-dropdown>.gradum-popup>gradum-select-entry{padding:.5em}.gradum-dropdown>.gradum-popup>gradum-select-entry:not(:last-child){border-bottom:.1em solid #bdbdbd}.gradum-dropdown>gradum-select-entry{padding:.5em .7em;width:100%}.gradum-dropdown>gradum-select-entry:hover{background-color:#d7d7d7}.gradum-dropdown>gradum-select-entry:not(:last-child){border-bottom:.1em solid #bdbdbd}";
 styleInject(css_248z$1);
 
 /**
@@ -4310,7 +4310,7 @@ let GradumSelectWheel = (() => {
         /**
          * @description The axis the wheel scrolls along.
          */
-        direction = Direction.horizontal;
+        direction = Axis.horizontal;
         /**
          * @description The scale applied to entries at the centre of the wheel and at its edges. Entries in
          * between are scaled proportionally, producing the wheel's depth effect.
@@ -4462,7 +4462,7 @@ let GradumSelectWheel = (() => {
          * @description Whether the wheel scrolls vertically.
          */
         get isVertical() {
-            return this.direction === Direction.vertical;
+            return this.direction === Axis.vertical;
         }
         /** Fractional index — integer when snapped, fractional mid-drag. */
         get index() {

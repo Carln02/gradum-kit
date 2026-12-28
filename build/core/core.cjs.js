@@ -380,7 +380,8 @@
  * @property {() => void} [onActivate] - Function to execute when the tool is activated.
  * @property {() => void} [onDeactivate] - Function to execute when the tool is deactivated.
  * @property {(target: Node, toolInstance: object) => void} [onEngage] - Function to execute when this element
- * becomes the one the tool is being used through. Handed the tool object the behaviors run against.
+ * becomes the one the tool is being used through. Handed the tool object the behaviors will run against: this
+ * element's `instance` if it has one.
  * @property {(target: Node, toolInstance: object) => void} [onDisengage] - Function to execute when another
  * element takes over.
  * @property {DefaultEventNameEntry} [activationEvent] - Custom activation event to listen to. Defaults to the
@@ -393,6 +394,9 @@
  * them ignores this tool too.
  * @property {string} [curryOf] - Name of the tool this one was curried from. Read by
  * {@link GradumSelector.toolIsCurryOf}.
+ * @property {object} [instance] - The tool object of this element. While this element is the one the tool is used
+ * through, the tool's `@behavior` methods run on it, so its own fields are the ones they read. A {@link GradumTool}
+ * gives itself.
  * @property {string | string[]} [activeClasses] - Class or classes marking that this tool is active.
  * @property {Element} [activeClassesTarget] - What carries the active classes. Defaults to `document.body`.
  * @property {GradumEventManager} [manager] - The event manager instance this tool should register against. Defaults
@@ -423,6 +427,8 @@
  * @property {Node} [originalTarget] - The object the action was first performed on. Differs from the behavior's
  * target only when the action is repeated on other objects, such as a whole selection. Take measurements that
  * compare the pointer with an object, such as an angle, from this one, and apply the result to the target.
+ * @property {object} [toolInstance] - The tool object of the element the tool is being used through, if it has one
+ * (see {@link MakeToolOptions}). `@behavior` methods run on it.
  */
 
 /**
@@ -1060,9 +1066,9 @@
  * @category Geometry
  *
  * @description The coordinates a rectangle is given in:
- * - `"screen"`: the viewport, as `getBoundingClientRect()` and `GradumEvent.position` give it;
- * - `"scaled"`: the event manager's scaled space, as `GradumEvent.scaledPosition` gives it. For a panned or
- *   zoomed canvas, that is the canvas's own space, the one its objects' `position` is in;
+ * - `Space.screen` (or `"screen"`): the viewport, as `getBoundingClientRect()` and `GradumEvent.position` give it;
+ * - `Space.scaled` (or `"scaled"`): the event manager's scaled space, as `GradumEvent.scaledPosition` gives it. For
+ *   a panned or zoomed canvas, that is the canvas's own space, the one its objects' `position` is in;
  * - another object: relative to that object's box, from its top-left corner and along its axes, in screen
  *   pixels.
  */
@@ -1085,7 +1091,7 @@
  * @category Geometry
  *
  * @description Options for {@link GradumSelector.getRect}.
- * @property {RectSpace} [space="screen"] - The coordinates to give the rectangle in.
+ * @property {RectSpace} [space=Space.screen] - The coordinates to give the rectangle in.
  * @property {RectSource} [source="auto"] - What to read it from.
  * @property {GradumEventManager} [manager] - The manager whose `scaleEventPosition` converts between the screen
  * and the scaled space. Defaults to `GradumEventManager.instance`.
@@ -1279,6 +1285,22 @@
  * @description Properties for an element backed by a Y.js document. Everything
  * {@link GradumElementProperties} accepts, plus the document the element's data lives in.
  * @property {YDoc} document - The Y.js document backing this element.
+ */
+
+/**
+ * @typedef {Object} MetadataKeysTypes
+ * @group GradumSelector
+ * @category MVC
+ *
+ * @description The metadata key each trait is stored under: see {@link MetadataKeysTypes}. Assign another name to
+ * have every tool and constrainer read the trait from there, so the names can match an application's own.
+ * Assign it before the objects are created, as some tools read their objects' traits when they first meet them.
+ *
+ * @example
+ * ```ts
+ * MetadataKey.selectable = "canSelect";
+ * gradum(card).metadata.set(true, MetadataKey.selectable);
+ * ```
  */
 
 /**
@@ -1742,19 +1764,39 @@ class Point {
 }
 
 /**
- * @enum {Direction}
+ * @enum {Axis}
  * @group Core Types
  * @category Enums
  *
  * @description The axis a component lays out, scrolls, or moves along.
- * @property {Direction.vertical} vertical - Along the y axis.
- * @property {Direction.horizontal} horizontal - Along the x axis.
+ * @property {Axis.vertical} vertical - Along the y axis.
+ * @property {Axis.horizontal} horizontal - Along the x axis.
+ * @property {Axis.both} both - Along both axes.
+ * @property {Axis.none} none - Along neither.
  */
-exports.Direction = void 0;
-(function (Direction) {
-    Direction["vertical"] = "vertical";
-    Direction["horizontal"] = "horizontal";
-})(exports.Direction || (exports.Direction = {}));
+exports.Axis = void 0;
+(function (Axis) {
+    Axis["vertical"] = "vertical";
+    Axis["horizontal"] = "horizontal";
+    Axis["both"] = "both";
+    Axis["none"] = "none";
+})(exports.Axis || (exports.Axis = {}));
+/**
+ * @enum {Space}
+ * @group Core Types
+ * @category Enums
+ *
+ * @description The coordinates a position, a delta or a rectangle is given in.
+ * @property {Space.scaled} scaled - The event manager's scaled space, as `GradumEvent.scaledPosition` gives it.
+ * For a panned or zoomed canvas, that is the canvas's own space, the one its objects' `position` is in.
+ * @property {Space.screen} screen - The viewport, in screen pixels, as `GradumEvent.position` and
+ * `getBoundingClientRect()` give it.
+ */
+exports.Space = void 0;
+(function (Space) {
+    Space["scaled"] = "scaled";
+    Space["screen"] = "screen";
+})(exports.Space || (exports.Space = {}));
 /**
  * @enum {SideH}
  * @group Core Types
@@ -3056,6 +3098,26 @@ class SimpleDelegate {
             }
         }
         return returnValue;
+    }
+    /**
+     * @function every
+     * @description Ask every registered callback, in the order they were added, whether something may happen.
+     * Stops at the first that returns `false`, so a delegate of checks can veto. A callback returning anything
+     * else, `undefined` included, has no objection. A callback that throws is logged and skipped.
+     * @param {...Parameters<CallbackType>} args - Arguments passed to each callback.
+     * @returns {boolean} `false` if a callback returned `false`, otherwise `true`.
+     */
+    every(...args) {
+        for (const callback of this.callbacks) {
+            try {
+                if (callback(...args) === false)
+                    return false;
+            }
+            catch (error) {
+                console.error("Error invoking callback:", error);
+            }
+        }
+        return true;
     }
     /**
      * @function clear
@@ -6152,23 +6214,45 @@ function markDirty(target, ...keys) {
 function markDirtyPath(target, keys) {
     utils$a.markDirtyPath(target, keys);
 }
-/**
- * @function initializeEffects
- * @group Decorators
- * @category Effect
- *
- * @description Initializes and runs all the effects attached to the given `target`, building any that
- * were disposed — so a target may be initialized, {@link disposeEffect}ed and initialized again.
- * @param {object} target - The target to which the effects are bound.
- */
-function initializeEffects(target) {
-    for (const [, entry] of utils$a.data(target).propertyKeyMap) {
+function initializeEffects(target, key) {
+    const start = (entry) => {
         //Rebuilt where one was disposed, so a piece taken off an element and put back on starts following
         //its signals again rather than quietly never running.
         if (!entry.effect && entry.makeEffect)
             entry.effect = entry.makeEffect();
         entry.effect?.run();
-    }
+    };
+    if (key !== undefined)
+        start(utils$a.getReactivityData(target, key));
+    else
+        for (const [, entry] of utils$a.data(target).propertyKeyMap)
+            start(entry);
+}
+/**
+ * @function getEffectDisposer
+ * @group Decorators
+ * @category Effect
+ *
+ * @description The function that stops an `@effect` declared on a class, for one instance: the counterpart of what
+ * the standalone {@link effect} returns. Calling it is the same as {@link disposeEffect} with that key, and
+ * {@link initializeEffects} with that key starts the effect again.
+ * @param {object} target - The instance the effect is bound to.
+ * @param {PropertyKey} key - The name of the `@effect` method, getter or field.
+ * @returns {() => void} A function that disposes of the effect.
+ *
+ * @example
+ * ```ts
+ * class Clock {
+ *   @signal time = 0;
+ *   @effect protected render() { console.log(this.time); }
+ * }
+ *
+ * const stop = getEffectDisposer(clock, "render");
+ * stop(); // render no longer follows time
+ * ```
+ */
+function getEffectDisposer(target, key) {
+    return () => disposeEffect(target, key);
 }
 function disposeEffect(target, key) {
     const dispose = (data) => {
@@ -10883,11 +10967,24 @@ function attachListenersAndBehaviors(context) {
         if (listener.kind === "behavior") {
             if (!tool)
                 continue;
-            const callback = (e, el, options) => method.call(context, e, el, options);
+            const methodName = listener.methodName;
+            const type = listener.type;
+            //A behavior is registered once per tool name, event and method name. It runs the method of that name on
+            //the tool object of the element the tool is used through, when that object declares it as a behavior for
+            //the same event: each element carrying the tool keeps its own fields, and a subclass its own overrides.
+            //Otherwise, it runs as registered, on the object that registered it.
+            const callback = (e, el, options) => {
+                const instance = options?.toolInstance;
+                if (instance && instance !== context) {
+                    const declared = utils$7.getAllListeners(instance).get(methodName);
+                    if (declared?.kind === "behavior" && declared.type === type && typeof instance[methodName] === "function")
+                        return instance[methodName].call(instance, e, el, options);
+                }
+                return method.call(context, e, el, options);
+            };
             callback.sourceFunction = method;
-            //Which object the behavior runs against. A behavior is registered once per tool name, so this is
-            //the one instance every element carrying that name shares — what `onEngage` is handed so an
-            //element can set it up without having to guess which of them it is.
+            callback.methodName = methodName;
+            //The object that registered it, which runs it while no element with a tool object of its own is used.
             callback.instance = context;
             gradum(context).addToolBehavior(listener.type, callback, tool, manager);
             utils$7.addAttachment(context, { kind: "behavior", type: listener.type, toolName: tool, callback, manager });
@@ -12786,12 +12883,77 @@ class ListenerSet {
 }
 
 /**
+ * @function textToElement
+ * @group Utilities
+ * @category DOM
+ *
+ * @description Parse a string of HTML into a live element. Only the first top-level element of the string is
+ * returned, so wrap multiple siblings in a container if you need all of them.
+ * @param {string} text - The markup to parse.
+ * @returns {Element} The parsed element, or `undefined` if the string held no element.
+ */
+function textToElement(text) {
+    let wrapper = document.createElement("div");
+    wrapper.innerHTML = text;
+    return wrapper.children[0];
+}
+/**
+ * @function createProxy
+ * @group Utilities
+ * @category DOM
+ *
+ * @template {object} SelfType - The type of the primary object.
+ * @template {object} ProxiedType - The type of the fallback object.
+ * @description Combine two objects into one, without copying anything. Reads and writes go to the first
+ * object when it already has the property, and fall through to the second otherwise — so the first shadows
+ * the second, and both stay live rather than being snapshotted.
+ * @param {SelfType} self - The primary object, consulted first.
+ * @param {ProxiedType} proxied - The fallback object, used for anything the primary lacks.
+ * @returns {SelfType & ProxiedType} A proxy exposing both objects as one.
+ */
+function createProxy(self, proxied) {
+    return new Proxy(self, {
+        get(target, prop, receiver) {
+            if (prop in target)
+                return Reflect.get(target, prop, receiver);
+            if (prop in proxied)
+                return Reflect.get(proxied, prop, receiver);
+            return undefined;
+        },
+        set(target, prop, value, receiver) {
+            if (prop in target)
+                return Reflect.set(target, prop, value, receiver);
+            return Reflect.set(proxied, prop, value, receiver);
+        }
+    });
+}
+/**
  * @internal
  * @description The `<input>` types that are not text entry. Everything else an `<input>` can be — including
  * a type the browser does not recognise, which it reports as `"text"` — is somewhere you can type.
  */
 const nonTextInputTypes = new Set(["button", "checkbox", "color", "file", "hidden", "image", "radio",
     "range", "reset", "submit"]);
+/**
+ * @function isTextEntry
+ * @group Utilities
+ * @category DOM
+ *
+ * @description Whether a node is somewhere the platform lets you type: a text `<input>`, a `<textarea>`, or
+ * anything editable in place. The browser answers this itself, so no element has to say so.
+ * @param {any} node - The node to test.
+ * @returns {boolean} Whether it is text entry.
+ */
+function isTextEntry(node) {
+    if (typeof HTMLElement === "undefined" || !(node instanceof HTMLElement))
+        return false;
+    if (node.isContentEditable)
+        return true;
+    if (node instanceof HTMLTextAreaElement)
+        return true;
+    return node instanceof HTMLInputElement && !nonTextInputTypes.has(node.type);
+}
+
 /**
  * @internal
  * @class EventFunctionsUtils
@@ -12826,16 +12988,6 @@ class EventFunctionsUtils {
             element = element.element;
         return element ? this.dataMap.get(element) : undefined;
     }
-    /**
-     * @function parentOf
-     * @description One step up the tree, for a DOM node or a virtual object alike. See
-     * {@link GradumSelector.parent}.
-     * @param {object} node - The node or object to climb from.
-     * @returns {object} The parent, or `undefined` at the top of the chain.
-     */
-    parentOf(node) {
-        return parentOf(node);
-    }
     getBoundListenersSet(element) {
         let set = this.data(element).boundListeners;
         if (!set) {
@@ -12863,22 +13015,6 @@ class EventFunctionsUtils {
         return map;
     }
     /**
-     * @function isTextEntry
-     * @description Whether a node is somewhere the platform lets you type: a text `<input>`, a `<textarea>`,
-     * or anything editable in place. The browser answers this itself, so no element has to say so.
-     * @param {any} node - The node to test.
-     * @returns {boolean} Whether it is text entry.
-     */
-    isTextEntry(node) {
-        if (!(node instanceof HTMLElement))
-            return false;
-        if (node.isContentEditable)
-            return true;
-        if (node instanceof HTMLTextAreaElement)
-            return true;
-        return node instanceof HTMLInputElement && !nonTextInputTypes.has(node.type);
-    }
-    /**
      * @function shouldPreventDefaults
      * @description Whether the manager may cancel the browser's own handling of an interaction that started
      * on this node.
@@ -12901,11 +13037,11 @@ class EventFunctionsUtils {
                 return !!set(type, e);
             if (set !== undefined)
                 return set;
-            if (this.isTextEntry(node))
+            if (isTextEntry(node))
                 return false;
             //The same climb a dispatch makes, plus the hop a shadow root needs: its host is not its parent,
             //and without it a field inside a component would answer for nothing above itself.
-            node = this.parentOf(node) ?? node.host;
+            node = parentOf(node) ?? node.host;
         }
         return true;
     }
@@ -13941,7 +14077,7 @@ function setupEventFunctions() {
             }
             //Climbs with parentOf rather than parentNode, so a target contributed by a hit resolver still
             //reaches the constrainers of the element that drew it.
-            checkConstrainers(utils$5.parentOf(target), tool);
+            checkConstrainers(parentOf(target), tool);
         };
         const runListeners = (target, tool) => {
             if (tool && (gradum(target).isToolIgnored(tool, type, manager) || originIgnoresTool(tool)))
@@ -14020,7 +14156,7 @@ function setupEventFunctions() {
                 //down to it when capturing.
                 const tools = objectTools.filter(toolName => !isInsideIgnoring(embeddedTarget, toolName));
                 const path = [];
-                for (let node = embeddedTarget; node; node = utils$5.parentOf(node))
+                for (let node = embeddedTarget; node; node = parentOf(node))
                     path.push(node);
                 if (options.capture)
                     path.reverse();
@@ -14411,12 +14547,12 @@ function scalingOf(manager) {
 function measure(object, options) {
     const resolved = resolvers.get(object)?.(options);
     if (resolved)
-        return resolved instanceof GradumRect ? { rect: resolved, space: "scaled" } : resolved;
+        return resolved instanceof GradumRect ? { rect: resolved, space: exports.Space.scaled } : resolved;
     const source = options.source ?? "auto";
     if (source !== "painted") {
         const declared = GradumRect.declaredOf(object);
         if (declared)
-            return { rect: declared, space: "scaled" };
+            return { rect: declared, space: exports.Space.scaled };
         if (source === "declared")
             return undefined;
     }
@@ -14426,7 +14562,7 @@ function measure(object, options) {
         painted = object instanceof Element ? Element.prototype.getBoundingClientRect.call(object) : undefined;
     if (!painted?.width || !painted.height)
         return undefined;
-    return { rect: GradumRect.fromDOMRect(painted), space: "screen" };
+    return { rect: GradumRect.fromDOMRect(painted), space: exports.Space.screen };
 }
 /**
  * @internal
@@ -14435,13 +14571,13 @@ function measure(object, options) {
  */
 function convert(measured, space, manager) {
     const scale = scalingOf(manager);
-    if (space === "scaled")
-        return measured.space === "screen" && scale ? measured.rect.mapped(scale) : measured.rect;
-    const unscale = measured.space === "scaled" && scale ? invertAffine(scale) : undefined;
+    if (space === exports.Space.scaled)
+        return measured.space === exports.Space.screen && scale ? measured.rect.mapped(scale) : measured.rect;
+    const unscale = measured.space === exports.Space.scaled && scale ? invertAffine(scale) : undefined;
     const screen = unscale ? measured.rect.mapped(unscale) : measured.rect;
-    if (space === "screen" || space === undefined)
+    if (space === exports.Space.screen || space === undefined)
         return screen;
-    const frame = getRectOf(space, { space: "screen", manager });
+    const frame = getRectOf(space, { space: exports.Space.screen, manager });
     if (!frame)
         return undefined;
     const corner = frame.pointAt(exports.Anchor.TopLeft), angle = frame.angleRad;
@@ -14458,7 +14594,7 @@ function getRectOf(object, options = {}) {
     const measured = measure(object, options);
     if (!measured)
         return undefined;
-    return convert(measured, options.space ?? "screen", options.manager ?? GradumEventManager.instance);
+    return convert(measured, options.space ?? exports.Space.screen, options.manager ?? GradumEventManager.instance);
 }
 /**
  * @internal
@@ -14495,6 +14631,7 @@ function setupGeometryFunctions() {
 class ToolFunctionsUtils {
     elements = new WeakMap();
     tools = new WeakMap();
+    warnedBehaviors = new Set();
     getOrCreate(map, key, factory) {
         let value = map.get(key);
         if (!value) {
@@ -14515,6 +14652,7 @@ class ToolFunctionsUtils {
             deactivationDelegates: new Map(),
             engagementDelegates: new Map(),
             disengagementDelegates: new Map(),
+            instances: new Map(),
             undo: new Map(),
         }));
     }
@@ -14565,26 +14703,29 @@ class ToolFunctionsUtils {
         const previousHost = data.engagedHost?.deref();
         if (previousHost === host)
             return;
-        const toolInstance = this.getToolInstance(toolName, manager);
         //The one being let go of is told what it was working on, not what the new one is about to.
         if (previousHost)
             this.getDisengagementDelegate(previousHost, toolName, manager)
-                .fire(data.engagedTarget?.deref(), toolInstance);
+                .fire(data.engagedTarget?.deref(), this.getToolInstance(toolName, manager, previousHost));
         data.engagedHost = host ? new WeakRef(host) : undefined;
         data.engagedTarget = target ? new WeakRef(target) : undefined;
         if (host)
-            this.getEngagementDelegate(host, toolName, manager).fire(target, toolInstance);
+            this.getEngagementDelegate(host, toolName, manager)
+                .fire(target, this.getToolInstance(toolName, manager, host));
     }
     /**
      * @function getToolInstance
-     * @description The tool object a named tool's behaviors run against. A behavior is registered once per
-     * name, by whichever element carrying it got there first, so every element sharing that name shares this
-     * one object — which is what an element sets up when it is engaged.
+     * @description The tool object a named tool's behaviors run against, through a given element: that element's
+     * own if it was given one, otherwise the first registered, which runs the behaviors when no element is.
      * @param {string} toolName - The name of the tool.
      * @param {GradumEventManager} manager - The associated event manager.
+     * @param {Node} [host] - The element the tool is used through. Defaults to the engaged one.
      * @returns {object} The tool object, or `undefined` if nothing has registered a behavior for that name.
      */
-    getToolInstance(toolName, manager) {
+    getToolInstance(toolName, manager, host = this.getEngagedTool(toolName, manager)) {
+        const own = this.getOwnToolInstance(host, toolName, manager);
+        if (own)
+            return own;
         const behaviors = this.getToolsData(manager, toolName).behaviors?.getListeners({ toolName, manager });
         for (const behavior of behaviors ?? []) {
             const instance = behavior.callback?.instance;
@@ -14602,6 +14743,28 @@ class ToolFunctionsUtils {
      */
     getEngagedTool(toolName, manager) {
         return this.getToolsData(manager, toolName).engagedHost?.deref();
+    }
+    /**
+     * @function getOwnToolInstance
+     * @description The tool object an element was given for a named tool, if any.
+     * @param {Node} [element] - The element carrying the tool.
+     * @param {string} toolName - The name of the tool.
+     * @param {GradumEventManager} manager - The associated event manager.
+     * @returns {object} The element's tool object, or `undefined`.
+     */
+    getOwnToolInstance(element, toolName, manager) {
+        if (element instanceof GradumSelector)
+            element = element.element;
+        if (!element)
+            return undefined;
+        return this.elements.get(element)?.get(manager)?.instances.get(toolName);
+    }
+    setOwnToolInstance(element, toolName, instance, manager) {
+        if (element instanceof GradumSelector)
+            element = element.element;
+        if (!element)
+            return;
+        this.getElementData(element, manager).instances.set(toolName, instance);
     }
     saveTool(element, toolName, manager) {
         if (element instanceof GradumSelector)
@@ -14642,6 +14805,7 @@ class ToolFunctionsUtils {
         manager.removeTool(toolName, element);
         data.undo.get(toolName)?.forEach(undo => undo());
         data.undo.delete(toolName);
+        data.instances.delete(toolName);
         data.tools.delete(toolName);
         if (!data.tools.size)
             data.embeddedTarget = undefined;
@@ -14673,12 +14837,42 @@ class ToolFunctionsUtils {
         const behaviors = this.getToolsData(manager, toolName).behaviors;
         if (!behaviors)
             return;
+        //A decorated behavior is one per method name: whichever element carrying the tool is used runs its own
+        //method of that name. Anything else is told apart by its function.
         const identity = callback?.sourceFunction ?? callback;
+        const methodName = callback?.methodName;
         for (const existing of behaviors.getListeners({ toolName, manager, type })) {
-            if ((existing.callback?.sourceFunction ?? existing.callback) === identity)
+            const other = existing.callback;
+            if (methodName !== undefined && other?.methodName === methodName) {
+                if (other.sourceFunction !== identity)
+                    this.warnSharedBehavior(toolName, type, methodName, other, callback);
+                return;
+            }
+            if ((other?.sourceFunction ?? other) === identity)
                 return;
         }
         behaviors.addListener({ callback, type, toolName, manager });
+    }
+    /**
+     * @function warnSharedBehavior
+     * @description Warn, once per tool, event and method name, that two classes define the same behavior for one
+     * tool name, such as a subclass overriding it.
+     * @param {string} toolName - The name of the tool.
+     * @param {string} type - The event the behavior answers.
+     * @param {string} methodName - The name of the behavior's method.
+     * @param {any} registered - The behavior registered first.
+     * @param {any} incoming - The other one.
+     */
+    warnSharedBehavior(toolName, type, methodName, registered, incoming) {
+        const key = `${toolName}\u0000${type}\u0000${methodName}`;
+        if (this.warnedBehaviors.has(key))
+            return;
+        this.warnedBehaviors.add(key);
+        const name = (behavior) => behavior?.instance?.constructor?.name ?? "an anonymous class";
+        console.warn(`Gradum: the tool "${toolName}" has more than one "${methodName}" behavior, from `
+            + `${name(registered)} and ${name(incoming)}. Each element carrying the tool runs its own class's method, `
+            + `or the one registered first if its class has no such behavior, which can cause unexpected behavior. Give the classes different `
+            + `tool names, or their behaviors different method names.`);
     }
     getToolBehaviors(toolName, type, manager) {
         return this.getToolsData(manager, toolName).behaviors?.getListeners({ toolName, manager, type });
@@ -14789,6 +14983,8 @@ function setupToolFunctions() {
             onForget(() => this.removeListener(options.activationEvent, activate, manager));
         }
         utils$3.saveTool(this, toolName, manager);
+        if (options.instance)
+            utils$3.setOwnToolInstance(this.element, toolName, options.instance, manager);
         if (options.variationOf)
             utils$3.setVariationOf(toolName, options.variationOf, manager);
         if (options.curryOf)
@@ -14923,6 +15119,9 @@ function setupToolFunctions() {
         options.embeddedTarget = utils$3.getEmbeddedToolTarget(this.element, manager);
         options.isEmbedded = !!options.embeddedTarget;
         options.originalTarget = originalTarget;
+        //Behaviors run on the tool object of the element the tool is used through, when it has one.
+        const engaged = utils$3.getEngagedTool(toolName, manager);
+        options.toolInstance = utils$3.getOwnToolInstance(engaged, toolName, manager);
         for (const behavior of behaviors) {
             propagation = utils$3.processPropagation(behavior.executeOn(event, this.element, options), propagation, exports.Propagation.propagate);
             if (propagation === exports.Propagation.stopImmediatePropagation)
@@ -15474,14 +15673,15 @@ class GradumConstrainer extends GradumOperator {
     priority;
     /**
      * @description The list of objects constrained by the constrainer. To manipulate, check {@link GradumNodeList}.
-     * Defaults to the children of the element the constrainer is attached to: see {@link createObjectList}.
+     * Defaults to the children of the element the constrainer is attached to: see {@link createObjectList}, which
+     * makes it as the constrainer initializes, unless one was assigned before.
      */
     objectList;
     /**
      * @description The list of objects that trigger the constrainer to resolve.
      * Interacting with any of these objects would typically lead to the solving of the given constrainer.
      * To manipulate, check {@link GradumNodeList}. Defaults to the objects in this.objectList: see
-     * {@link createTriggerList}.
+     * {@link createTriggerList}, which makes it as the constrainer initializes, unless one was assigned before.
      */
     triggerList;
     /**
@@ -15518,7 +15718,7 @@ class GradumConstrainer extends GradumOperator {
     /**
      * @constructor
      * @description Create a constrainer bound to an element. Its object list comes from {@link createObjectList},
-     * and its trigger list from {@link createTriggerList}.
+     * and its trigger list from {@link createTriggerList}, both made as it initializes.
      * @param {GradumConstrainerProperties} properties - The element to attach to, plus the constrainer name,
      * priority, active state, and activation callbacks.
      */
@@ -15533,10 +15733,6 @@ class GradumConstrainer extends GradumOperator {
             this.active = properties.active;
         if (typeof properties.priority === "number")
             this.priority = properties.priority;
-        if (!this.objectList)
-            this.objectList = this.createObjectList();
-        if (!this.triggerList)
-            this.triggerList = this.createTriggerList();
         this.setup();
     }
     /**
@@ -15544,7 +15740,8 @@ class GradumConstrainer extends GradumOperator {
      * @protected
      * @description The objects the constrainer applies to, as it starts. Override it when they are not the
      * element's own children, such as when the element wraps them in a content layer, or keeps only its painted
-     * ones. Called from the constructor, so it can rely on {@link element} but not on the subclass's fields.
+     * ones. Called as the constrainer initializes, unless an {@link objectList} was assigned before: by then its
+     * element's view and the subclass's fields are set up, so it can rely on them.
      * @returns {GradumNodeList} The element's children, virtual ones included, followed as they change.
      */
     createObjectList() {
@@ -15556,8 +15753,8 @@ class GradumConstrainer extends GradumOperator {
      * @function createTriggerList
      * @protected
      * @description The objects whose events start a solve, as the constrainer starts. Override it when others
-     * should wake it, such as a line that moves what it holds. Called from the constructor, after
-     * {@link createObjectList}.
+     * should wake it, such as a line that moves what it holds. Called as the constrainer initializes, after
+     * {@link createObjectList}, unless a {@link triggerList} was assigned before.
      * @returns {GradumNodeList} A list following {@link objectList}.
      */
     createTriggerList() {
@@ -15570,6 +15767,10 @@ class GradumConstrainer extends GradumOperator {
      * it up, and attaches all the defined solvers.
      */
     initialize() {
+        if (!this.objectList)
+            this.objectList = this.createObjectList();
+        if (!this.triggerList)
+            this.triggerList = this.createTriggerList();
         super.initialize();
         if (!this.constrainerName)
             return;
@@ -21341,21 +21542,23 @@ class GradumTool extends GradumOperator {
      * @function initialize
      * @override
      * @description Initialization function that calls {@link GradumSelector.makeTool} on `this.element`, sets it up,
-     * and attaches all the defined tool behaviors.
+     * and attaches all the defined tool behaviors. `onActivate`, `onDeactivate`, `onEngage` and `onDisengage` are
+     * looked up each time they fire, so assigning them after this still takes effect.
      */
     initialize() {
         if (this.toolName)
             gradum(this).makeTool(this.toolName, {
-                onActivate: typeof this.onActivate === "function" ? this.onActivate.bind(this) : undefined,
-                onDeactivate: typeof this.onDeactivate === "function" ? this.onDeactivate.bind(this) : undefined,
-                onEngage: typeof this.onEngage === "function" ? this.onEngage.bind(this) : undefined,
-                onDisengage: typeof this.onDisengage === "function" ? this.onDisengage.bind(this) : undefined,
+                onActivate: () => this.onActivate?.(),
+                onDeactivate: () => this.onDeactivate?.(),
+                onEngage: (target, toolInstance) => this.onEngage?.(target, toolInstance),
+                onDisengage: (target, toolInstance) => this.onDisengage?.(target, toolInstance),
                 activationEvent: this.activationEvent,
                 clickMode: this.clickMode,
                 customActivation: typeof this.customActivation === "function" ? this.customActivation.bind(this) : undefined,
                 key: this.key,
                 variationOf: this.variationOf,
                 curryOf: this.curryOf,
+                instance: this,
                 activeClasses: this.activeClasses,
                 activeClassesTarget: this.activeClassesTarget,
                 manager: this.manager,
@@ -21564,6 +21767,27 @@ class GradumView {
 }
 addRegistryCategory(GradumView);
 define(GradumView);
+
+/**
+ * @type {MetadataKeysTypes}
+ * @group GradumSelector
+ * @category MVC
+ *
+ * @description The metadata key each trait is stored under: see {@link MetadataKeysTypes}. Assign another name to
+ * have every tool and constrainer read the trait from there, so the names can match an application's own.
+ * Assign it before the objects are created, as some tools read their objects' traits when they first meet them.
+ *
+ * @example
+ * ```ts
+ * MetadataKey.selectable = "canSelect";
+ * gradum(card).metadata.set(true, MetadataKey.selectable);
+ * ```
+ */
+const MetadataKey = {
+    modifiable: "modifiable",
+    selectable: "selectable",
+    substrate: "substrate"
+};
 
 /**
  * @function getFileExtension
@@ -21795,52 +22019,6 @@ function blobToUrl(blob) {
 function urlToBlob(url) {
     return new Promise((resolve) => {
         fetch(url).then(res => resolve(res.blob()));
-    });
-}
-
-/**
- * @function textToElement
- * @group Utilities
- * @category DOM
- *
- * @description Parse a string of HTML into a live element. Only the first top-level element of the string is
- * returned, so wrap multiple siblings in a container if you need all of them.
- * @param {string} text - The markup to parse.
- * @returns {Element} The parsed element, or `undefined` if the string held no element.
- */
-function textToElement(text) {
-    let wrapper = document.createElement("div");
-    wrapper.innerHTML = text;
-    return wrapper.children[0];
-}
-/**
- * @function createProxy
- * @group Utilities
- * @category DOM
- *
- * @template {object} SelfType - The type of the primary object.
- * @template {object} ProxiedType - The type of the fallback object.
- * @description Combine two objects into one, without copying anything. Reads and writes go to the first
- * object when it already has the property, and fall through to the second otherwise — so the first shadows
- * the second, and both stay live rather than being snapshotted.
- * @param {SelfType} self - The primary object, consulted first.
- * @param {ProxiedType} proxied - The fallback object, used for anything the primary lacks.
- * @returns {SelfType & ProxiedType} A proxy exposing both objects as one.
- */
-function createProxy(self, proxied) {
-    return new Proxy(self, {
-        get(target, prop, receiver) {
-            if (prop in target)
-                return Reflect.get(target, prop, receiver);
-            if (prop in proxied)
-                return Reflect.get(proxied, prop, receiver);
-            return undefined;
-        },
-        set(target, prop, value, receiver) {
-            if (prop in target)
-                return Reflect.set(target, prop, value, receiver);
-            return Reflect.set(proxied, prop, value, receiver);
-        }
     });
 }
 
@@ -22378,6 +22556,7 @@ exports.Listener = Listener;
 exports.ListenerSet = ListenerSet;
 exports.MathMLNamespace = MathMLNamespace;
 exports.MathMLTags = MathMLTags;
+exports.MetadataKey = MetadataKey;
 exports.ModelStore = ModelStore;
 exports.NonPassiveEvents = NonPassiveEvents;
 exports.PlainStore = PlainStore;
@@ -22447,6 +22626,7 @@ exports.generateTagFunction = generateTagFunction;
 exports.getAllRegistered = getAllRegistered;
 exports.getConstructorChain = getConstructorChain;
 exports.getDeclaringPrototype = getDeclaringPrototype;
+exports.getEffectDisposer = getEffectDisposer;
 exports.getEventPosition = getEventPosition;
 exports.getFileExtension = getFileExtension;
 exports.getFirstDescriptorInChain = getFirstDescriptorInChain;
@@ -22482,6 +22662,7 @@ exports.interactor = interactor;
 exports.intersectSegments = intersectSegments;
 exports.isNull = isNull;
 exports.isPointInConvexPolygon = isPointInConvexPolygon;
+exports.isTextEntry = isTextEntry;
 exports.isUndefined = isUndefined;
 exports.isolatedModelSignal = isolatedModelSignal;
 exports.jsonToYjs = jsonToYjs;

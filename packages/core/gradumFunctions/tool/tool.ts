@@ -55,6 +55,7 @@ export function setupToolFunctions() {
             onForget(() => this.removeListener(options.activationEvent, activate, manager));
         }
         utils.saveTool(this, toolName, manager);
+        if (options.instance) utils.setOwnToolInstance(this.element, toolName, options.instance, manager);
         if (options.variationOf) utils.setVariationOf(toolName, options.variationOf, manager);
         if (options.curryOf) utils.setCurryOf(toolName, options.curryOf, manager);
 
@@ -290,6 +291,9 @@ export function setupToolFunctions() {
         options.embeddedTarget = utils.getEmbeddedToolTarget(this.element, manager);
         options.isEmbedded = !!options.embeddedTarget;
         options.originalTarget = originalTarget;
+        //Behaviors run on the tool object of the element the tool is used through, when it has one.
+        const engaged = utils.getEngagedTool(toolName, manager);
+        options.toolInstance = utils.getOwnToolInstance(engaged, toolName, manager);
 
         for (const behavior of behaviors) {
             propagation = utils.processPropagation(behavior.executeOn(event, this.element, options), propagation, Propagation.propagate);

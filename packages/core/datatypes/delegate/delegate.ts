@@ -60,6 +60,25 @@ class SimpleDelegate<CallbackType extends (...args: any[]) => any> {
     }
 
     /**
+     * @function every
+     * @description Ask every registered callback, in the order they were added, whether something may happen.
+     * Stops at the first that returns `false`, so a delegate of checks can veto. A callback returning anything
+     * else, `undefined` included, has no objection. A callback that throws is logged and skipped.
+     * @param {...Parameters<CallbackType>} args - Arguments passed to each callback.
+     * @returns {boolean} `false` if a callback returned `false`, otherwise `true`.
+     */
+    public every(...args: Parameters<CallbackType>): boolean {
+        for (const callback of this.callbacks) {
+            try {
+                if (callback(...args) === false) return false;
+            } catch (error) {
+                console.error("Error invoking callback:", error);
+            }
+        }
+        return true;
+    }
+
+    /**
      * @function clear
      * @description Unregister every callback.
      */

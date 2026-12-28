@@ -117,13 +117,15 @@ describe("multi-selection", () => {
         shiftClick(b);
         await settle();
         const box = boxes()[1];
+        //The bottom-right grip holds the top-left corner still, so the size grows by the drag alone.
+        const corners = [a, b].map(square => square.getBoundingClientRect().topLeft);
         drag(box.resizeHandles[3], new Point(550, 150), new Point(570, 180));
-        for (const square of [a, b]) {
-            expect(square.size.x).toBeCloseTo(140);
-            expect(square.size.y).toBeCloseTo(160);
-        }
-        expect(a.position.x).toBeCloseTo(100);
-        expect(b.position.x).toBeCloseTo(500);
+        [a, b].forEach((square, index) => {
+            expect(square.size.x).toBeCloseTo(120);
+            expect(square.size.y).toBeCloseTo(130);
+            expect(square.getBoundingClientRect().topLeft.x).toBeCloseTo(corners[index].x);
+            expect(square.getBoundingClientRect().topLeft.y).toBeCloseTo(corners[index].y);
+        });
     });
 
     it("keeps the selection for the other tools, which apply to all of it", async () => {

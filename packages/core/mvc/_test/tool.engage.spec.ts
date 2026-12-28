@@ -1,4 +1,4 @@
-import {describe, it, expect} from "vitest";
+import {describe, it, expect, vi} from "vitest";
 import {GradumTool} from "../tool/tool";
 import {gradum} from "../../gradumFunctions/gradumFunctions";
 import {div} from "../../elementCreation/basicElements";
@@ -133,9 +133,7 @@ describe("a tool is engaged through the element the interaction reached", () => 
     });
 
     it("hands the callback the tool object the behaviors run against", () => {
-        //The point of the whole thing: one tool name across several elements, each setting up the one tool
-        //object that does the work, as it is taken up. Nothing is rebound behind the developer's back —
-        //`this` inside a behavior is the object the callback was handed.
+        //Setting up the instance handed to onEngage still works: it is the one the behaviors run on.
         const manager = GradumEventManager.create();
         const used: string[] = [];
 
@@ -167,7 +165,7 @@ describe("a tool is engaged through the element the interaction reached", () => 
         expect(used).toEqual(["topLeft", "topRight", "bottomLeft", "bottomRight"]);
     });
 
-    it("names the same tool instance to every element carrying the name", () => {
+    it("names each element its own tool instance", () => {
         const manager = GradumEventManager.create();
         const seen: object[] = [];
 
@@ -196,9 +194,9 @@ describe("a tool is engaged through the element the interaction reached", () => 
         gradum(first).executeAction("gradum-drag", "select", new Event("gradum-drag"), {}, undefined, manager);
         gradum(second).executeAction("gradum-drag", "select", new Event("gradum-drag"), {}, undefined, manager);
 
-        //Both were handed the one object the behaviors belong to — the first tool to register.
-        expect(seen).toEqual([firstTool, firstTool]);
-        expect(gradum(first).getToolInstance("shared", manager)).toBe(firstTool);
+        //Each was handed the object the behaviors are about to run on: its own.
+        expect(seen).toEqual([firstTool, secondTool]);
+        expect(gradum(first).getToolInstance("shared", manager)).toBe(secondTool);
     });
 
     it("works the same for a tool the user is holding, not just an embedded one", () => {
@@ -313,5 +311,187 @@ describe("a tool is engaged through the element the interaction reached", () => 
         gradum(second).executeAction("gradum-drag", "select", new Event("gradum-drag"), {}, undefined, manager);
 
         expect(log).toEqual(["engage first on target", "disengage first", "engage second on target"]);
+    });
+
+    it("calls the onEngage assigned after the tool initialized", () => {
+        const manager = GradumEventManager.create();
+        const log: string[] = [];
+        const target = div({parent: document.body});
+        const handle = div({parent: document.body});
+        const tool = new GradumTool({element: handle, toolName: "late", manager, customActivation: () => {}} as any);
+        tool.initialize();
+        gradum(handle).embedTool(target, manager);
+
+        tool.onEngage = (on: Node) => log.push(on === target ? "engage on target" : "engage");
+        gradum(handle).executeAction("gradum-drag", "select", new Event("gradum-drag"), {}, undefined, manager);
+
+        expect(log).toEqual(["engage on target"]);
+    });
+});
+
+describe("a tool's behaviors run on the element it is used through", () => {
+    const drag = (element: Node, manager: GradumEventManager) =>
+        gradum(element).executeAction("gradum-drag", "select", new Event("gradum-drag"), {}, undefined, manager);
+
+    it("reads each element's own fields, without onEngage", () => {
+        const manager = GradumEventManager.create();
+        const used: string[] = [];
+
+        class CornerTool extends GradumTool {
+            public toolName = "plainCorner";
+            public corner: string;
+
+            @behavior() public drag() {
+                used.push(this.corner);
+                return Propagation.stopPropagation;
+            }
+        }
+
+        const target = div({parent: document.body});
+        const handles = ["topLeft", "topRight", "bottomLeft"].map(corner => {
+            const handle = div({parent: document.body});
+            const tool = new CornerTool({element: handle, manager, customActivation: () => {}} as any);
+            tool.initialize();
+            tool.corner = corner;
+            gradum(handle).embedTool(target, manager);
+            return handle;
+        });
+
+        for (const handle of [...handles, handles[0]]) drag(handle, manager);
+        expect(used).toEqual(["topLeft", "topRight", "bottomLeft", "topLeft"]);
+    });
+
+    it("runs a held tool on the element it was picked up from", () => {
+        const manager = GradumEventManager.create();
+        const used: string[] = [];
+
+        class HeldTool extends GradumTool {
+            public toolName = "plainHeld";
+            public mark: string;
+
+            @behavior() public drag() {
+                used.push(this.mark);
+                return Propagation.propagate;
+            }
+        }
+
+        const carrier = (mark: string) => {
+            const element = div({parent: document.body});
+            const tool = new HeldTool({element, manager} as any);
+            tool.initialize();
+            tool.mark = mark;
+            return element;
+        };
+        const first = carrier("first");
+        const second = carrier("second");
+        const acted = div({parent: document.body});
+
+        manager.setTool(second, ClickMode.left);
+        gradum(acted).executeAction("gradum-drag", undefined, new Event("gradum-drag"), {}, undefined, manager);
+        manager.setTool(first, ClickMode.left);
+        gradum(acted).executeAction("gradum-drag", undefined, new Event("gradum-drag"), {}, undefined, manager);
+
+        expect(used).toEqual(["second", "first"]);
+    });
+
+    it("runs a subclass's override once, and the registered behavior for the others", () => {
+        const manager = GradumEventManager.create();
+        const log: string[] = [];
+
+        class BaseTool extends GradumTool {
+            public toolName = "overridden";
+            @behavior() public drag() {
+                log.push("base");
+                return Propagation.stopPropagation;
+            }
+        }
+        class DerivedTool extends BaseTool {
+            @behavior() public drag() {
+                log.push("derived");
+                return Propagation.stopPropagation;
+            }
+            @behavior() public click() {
+                log.push("derived click");
+                return Propagation.stopPropagation;
+            }
+        }
+
+        const target = div({parent: document.body});
+        const make = (Type: typeof BaseTool) => {
+            const handle = div({parent: document.body});
+            new Type({element: handle, manager, customActivation: () => {}} as any).initialize();
+            gradum(handle).embedTool(target, manager);
+            return handle;
+        };
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const derived = make(DerivedTool);
+        const base = make(BaseTool);
+        make(DerivedTool);
+        //Once, for the override; not for a second element of the same class.
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(warn.mock.calls[0][0]).toContain(`"overridden" has more than one "drag" behavior, from DerivedTool and BaseTool`);
+        warn.mockRestore();
+
+        drag(base, manager);
+        drag(derived, manager);
+        gradum(base).executeAction("gradum-click", "select", new Event("gradum-click"), {}, undefined, manager);
+        gradum(derived).executeAction("gradum-click", "select", new Event("gradum-click"), {}, undefined, manager);
+
+        //The base has no click of its own, so the derived one registered runs for it too.
+        expect(log).toEqual(["base", "derived", "derived click", "derived click"]);
+    });
+
+    it("shares a behavior added to one element with every element carrying the tool", () => {
+        const manager = GradumEventManager.create();
+        const log: string[] = [];
+        const target = div({parent: document.body});
+
+        class PlainTool extends GradumTool {
+            public toolName = "added";
+        }
+
+        const made = div({parent: document.body});
+        gradum(made).makeTool("added", {manager, customActivation: () => {}});
+        gradum(made).embedTool(target, manager);
+        gradum(made).addToolBehavior("gradum-drag", () => {
+            log.push("added");
+            return Propagation.stopPropagation;
+        }, "added", manager);
+
+        const other = div({parent: document.body});
+        new PlainTool({element: other, manager, customActivation: () => {}} as any).initialize();
+        gradum(other).embedTool(target, manager);
+
+        drag(made, manager);
+        drag(other, manager);
+        expect(log).toEqual(["added", "added"]);
+    });
+
+    it("keeps working for the other elements once the first one is let go", () => {
+        const manager = GradumEventManager.create();
+        const used: string[] = [];
+
+        class MarkTool extends GradumTool {
+            public toolName = "detachedMark";
+            public mark: string;
+            @behavior() public drag() {
+                used.push(this.mark);
+                return Propagation.stopPropagation;
+            }
+        }
+
+        const target = div({parent: document.body});
+        const tools = ["first", "second"].map(mark => {
+            const handle = div({parent: document.body});
+            const tool = new MarkTool({element: handle, manager, customActivation: () => {}} as any);
+            gradum(handle).addTool(tool);
+            tool.mark = mark;
+            gradum(handle).embedTool(target, manager);
+            return tool;
+        });
+
+        tools[0].detach();
+        drag(tools[1].element as Node, manager);
+        expect(used).toEqual(["second"]);
     });
 });

@@ -1,9 +1,14 @@
-import {GradumInteractor, GradumKeyEvent, listener, Point} from "@gradum-kit/core";
+import {GradumInteractor, GradumKeyEvent, listener, Point, GradumEmitter, GradumModel, GradumView} from "@gradum-kit/core";
 import type {Toolglass} from "./toolglass";
 
 //Space held shows the toolglass at the cursor until released. Released over the edit button, it stays, to be edited.
 //Space pressed twice pins it, and unpins it. While pinned, a single press brings it to the cursor.
-class ToolglassKeyInteractor extends GradumInteractor<Toolglass> {
+class ToolglassKeyInteractor<
+    ElementType extends Toolglass = Toolglass,
+    ViewType extends GradumView = GradumView<any, any>,
+    ModelType extends GradumModel = GradumModel,
+    EmitterType extends GradumEmitter = GradumEmitter
+> extends GradumInteractor<ElementType, ViewType, ModelType, EmitterType> {
     public keyName = "key";
     public accessor target: Node = document;
 

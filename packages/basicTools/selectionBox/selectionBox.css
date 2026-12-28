@@ -1,4 +1,4 @@
-selection-box {
+.selection-box {
     position: absolute;
     top: 0;
     left: 0;
@@ -12,11 +12,16 @@ selection-box {
 }
 
 /* The handles belong to the select tool. Out of the way of every other one, which has the object to act on. */
-body:not(.selecting) :is(selection-box-handle) {
+body:not(.selecting) :is(.selection-box-handle) {
     display: none;
 }
 
-selection-box-handle.rotate-handle {
+/* A grip for something the target cannot do. */
+.selection-box-handle.unavailable {
+    display: none;
+}
+
+.selection-box-handle.rotate-handle {
     position: absolute;
     box-sizing: border-box;
     width: 24px;
@@ -26,11 +31,11 @@ selection-box-handle.rotate-handle {
     cursor: grab;
 }
 
-selection-box-handle.rotate-handle:active {
+.selection-box-handle.rotate-handle:active {
     cursor: grabbing;
 }
 
-selection-box-handle.resize-handle {
+.selection-box-handle.resize-handle {
     position: absolute;
     box-sizing: border-box;
     width: 10px;
@@ -42,4 +47,12 @@ selection-box-handle.resize-handle {
 
     pointer-events: auto;
     cursor: pointer;
+}
+
+.selection-box-handle.edge-handle.horizontal {
+    cursor: ew-resize;
+}
+
+.selection-box-handle.edge-handle.vertical {
+    cursor: ns-resize;
 }

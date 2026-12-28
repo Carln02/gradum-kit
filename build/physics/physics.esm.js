@@ -1,4 +1,4 @@
-import { gradum, GradumOperator, div, effect, GradumEventName, Point, GradumConstrainer, solver, GradumTool, behavior, Propagation } from '@gradum-kit/core';
+import { gradum, GradumOperator, div, effect, Space, GradumEventName, Point, GradumConstrainer, solver, MetadataKey, GradumTool, behavior, Propagation } from '@gradum-kit/core';
 
 /******************************************************************************
 Copyright (c) Microsoft Corporation.
@@ -150,6 +150,10 @@ styleInject(css_248z);
 /** @description The key a role badge is attached under. */
 const PhysicsBadgeKey = "physicsBadge";
 /**
+ * @template {Element} [ElementType=Element] - The type of the element it is attached to.
+ * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its element's view.
+ * @template {GradumModel} [ModelType=GradumModel] - The type of its element's model.
+ * @template {GradumEmitter} [EmitterType=GradumEmitter] - The type of its element's emitter.
  * @description Shows in the object's corner that it pushes or spaces, which otherwise looks exactly
  * like any other card.
  *
@@ -253,7 +257,7 @@ function overlaps(obj1, obj2) {
  */
 function boxOf(obj) {
     //In the space of the objects' positions, so that a push measured here moves them by as much.
-    const rect = gradum(obj, true).getRect({ space: "scaled" });
+    const rect = gradum(obj, true).getRect({ space: Space.scaled });
     if (!rect)
         return undefined;
     //Straight off the rect: it already knows where its centre is for its own anchor, how far it
@@ -334,6 +338,10 @@ class DragMotion {
 const PhysicsSubstrateName = "physics";
 
 /**
+ * @template {object} [ElementType=object] - The type of the element it is attached to.
+ * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its element's view.
+ * @template {GradumModel} [ModelType=GradumModel] - The type of its element's model.
+ * @template {GradumEmitter} [EmitterType=GradumEmitter] - The type of its element's emitter.
  * @description Physics for the objects of the element it is added to: pushers push what they are dragged
  * into, and spacers keep what they meet away. Each object it holds shows its role in a badge.
  *
@@ -384,7 +392,7 @@ let PhysicsSubstrateConstrainer = (() => {
         isPhysical(object) {
             const selector = gradum(object);
             return !hasFlag(object, "physicsDisabled") && !selector.isFeedforward
-                && selector.metadata?.get("modifiable") !== false;
+                && selector.metadata?.get(MetadataKey.modifiable) !== false;
         }
         /**
          * @description Which of its objects something belongs to: itself, or the nearest above it that this

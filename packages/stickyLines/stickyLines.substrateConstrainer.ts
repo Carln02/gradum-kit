@@ -3,13 +3,19 @@ import {
     solver,
     gradum,
     GradumConstrainer,
-    GradumEventName
-} from "@gradum-kit/core";
+    GradumEventName,
+    GradumEmitter,
+    GradumModel,
+    GradumView, MetadataKey} from "@gradum-kit/core";
 import {findOverlaps} from "./stickyLines.overlap";
 import {StickyLine} from "./stickyLine";
 import {StickyLinesSubstrateName} from "./stickyLine.types";
 
 /**
+ * @template {object} [ElementType=object] - The type of the element it is attached to.
+ * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its element's view.
+ * @template {GradumModel} [ModelType=GradumModel] - The type of its element's model.
+ * @template {GradumEmitter} [EmitterType=GradumEmitter] - The type of its element's emitter.
  * @description Decides which line holds what: a line picks up whatever it comes to cover, or is dragged or
  * pushed onto it, and lets go of what is dragged or pushed off it. Where a line then puts what it holds is the
  * line's own business.
@@ -18,7 +24,12 @@ import {StickyLinesSubstrateName} from "./stickyLine.types";
  * override {@link StickyLinesSubstrateConstrainer.createObjectList}, and
  * {@link StickyLinesSubstrateConstrainer.canBeHeld} for what a line may pick up.
  */
-class StickyLinesSubstrateConstrainer extends GradumConstrainer {
+class StickyLinesSubstrateConstrainer<
+    ElementType extends object = object,
+    ViewType extends GradumView = GradumView<any, any>,
+    ModelType extends GradumModel = GradumModel,
+    EmitterType extends GradumEmitter = GradumEmitter
+> extends GradumConstrainer<ElementType, ViewType, ModelType, EmitterType> {
     public constrainerName = StickyLinesSubstrateName;
     //The name a lookup uses is the piece's key, derived from the class name — `stickyLinesSubstrate`
     //here. Said outright so the two cannot drift apart as the class is renamed.
@@ -35,7 +46,7 @@ class StickyLinesSubstrateConstrainer extends GradumConstrainer {
      */
     protected canBeHeld(entry: object): boolean {
         //Not what something else places, such as the middles of an object list.
-        return gradum(entry).metadata?.get("modifiable") !== false;
+        return gradum(entry).metadata?.get(MetadataKey.modifiable) !== false;
     }
 
     @solver() protected refreshStickyLinesLists(properties: ConstrainerCallbackProperties) {

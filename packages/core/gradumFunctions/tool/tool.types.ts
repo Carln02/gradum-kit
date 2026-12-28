@@ -13,7 +13,8 @@ import {Propagation} from "../event/event.types";
  * @property {() => void} [onActivate] - Function to execute when the tool is activated.
  * @property {() => void} [onDeactivate] - Function to execute when the tool is deactivated.
  * @property {(target: Node, toolInstance: object) => void} [onEngage] - Function to execute when this element
- * becomes the one the tool is being used through. Handed the tool object the behaviors run against.
+ * becomes the one the tool is being used through. Handed the tool object the behaviors will run against: this
+ * element's `instance` if it has one.
  * @property {(target: Node, toolInstance: object) => void} [onDisengage] - Function to execute when another
  * element takes over.
  * @property {DefaultEventNameEntry} [activationEvent] - Custom activation event to listen to. Defaults to the
@@ -26,6 +27,9 @@ import {Propagation} from "../event/event.types";
  * them ignores this tool too.
  * @property {string} [curryOf] - Name of the tool this one was curried from. Read by
  * {@link GradumSelector.toolIsCurryOf}.
+ * @property {object} [instance] - The tool object of this element. While this element is the one the tool is used
+ * through, the tool's `@behavior` methods run on it, so its own fields are the ones they read. A {@link GradumTool}
+ * gives itself.
  * @property {string | string[]} [activeClasses] - Class or classes marking that this tool is active.
  * @property {Element} [activeClassesTarget] - What carries the active classes. Defaults to `document.body`.
  * @property {GradumEventManager} [manager] - The event manager instance this tool should register against. Defaults
@@ -43,6 +47,7 @@ type MakeToolOptions<ElementType extends object = object> = {
     onDisengage?: (target: Node, toolInstance: object) => void,
     activationEvent?: DefaultEventNameEntry,
     customActivation?: (element: ElementType, manager?: GradumEventManager) => void,
+    instance?: object,
 
     activeClasses?: string | string[],
     activeClassesTarget?: Element
@@ -75,11 +80,14 @@ type ToolBehaviorCallback<TargetType extends Node = Node> = (event: Event, targe
  * @property {Node} [originalTarget] - The object the action was first performed on. Differs from the behavior's
  * target only when the action is repeated on other objects, such as a whole selection. Take measurements that
  * compare the pointer with an object, such as an angle, from this one, and apply the result to the target.
+ * @property {object} [toolInstance] - The tool object of the element the tool is being used through, if it has one
+ * (see {@link MakeToolOptions}). `@behavior` methods run on it.
  */
 type ToolBehaviorOptions = {
     isEmbedded?: boolean,
     embeddedTarget?: Node,
     originalTarget?: Node,
+    toolInstance?: object,
 }
 
 declare module "../gradumSelector" {
@@ -219,7 +227,8 @@ declare module "../gradumSelector" {
          * @param {string} [toolName=this.getToolName()] - The name of the tool.
          * @param {GradumEventManager} [manager] - The associated event manager (defaults to `GradumEventManager.instance`).
          * @returns {Delegate<(target: Node, toolInstance: object) => void>} The delegate, fired with what the tool
-         * is acting on and the tool object its behaviors run against.
+         * is acting on and the tool object its behaviors will run against: this element's own, for a
+         * {@link GradumTool}.
          */
         onToolEngage(toolName?: string,
                      manager?: GradumEventManager): Delegate<(target: Node, toolInstance: object) => void>;
@@ -251,10 +260,10 @@ declare module "../gradumSelector" {
         /**
          * @function getToolInstance
          * @category Tools
-         * @description The tool object a named tool's behaviors run against. A behavior is registered once
-         * per name, by whichever element carrying it got there first, so every element sharing that name
-         * shares this one object — set it up rather than the element's own tool when several elements are
-         * the same tool. It is what {@link GradumSelector.onToolEngage} hands you.
+         * @description The tool object a named tool's behaviors run against right now: that of the element the tool
+         * is being used through (see {@link GradumSelector.getEngagedTool}), so each element carrying the tool keeps
+         * its own settings. Until one is engaged, or for an element without a tool object of its own, it is the
+         * first one registered. It is what {@link GradumSelector.onToolEngage} hands you.
          * @param {string} [toolName=this.getToolName()] - The name of the tool.
          * @param {GradumEventManager} [manager] - The associated event manager (defaults to `GradumEventManager.instance`).
          * @returns {object} The tool object, or `undefined` if nothing has registered a behavior for that name.

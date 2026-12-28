@@ -17,7 +17,7 @@ import {ListenerCallback, ListenerOptions} from "../../datatypes/listener/listen
 import {ListenerSet} from "../../datatypes/listener/listenerSet";
 import {GradumRect} from "../../datatypes/rect/rect";
 import {Point} from "../../datatypes/point/point";
-import {virtualTree} from "../hierarchy/hierarchy.virtual";
+import {parentOf, virtualTree} from "../hierarchy/hierarchy.virtual";
 
 const utils = new EventFunctionsUtils();
 
@@ -247,7 +247,7 @@ export function setupEventFunctions() {
             }
             //Climbs with parentOf rather than parentNode, so a target contributed by a hit resolver still
             //reaches the constrainers of the element that drew it.
-            checkConstrainers(utils.parentOf(target) as Node, tool);
+            checkConstrainers(parentOf(target) as Node, tool);
         };
 
         const runListeners = (target: Node, tool?: string) => {
@@ -323,7 +323,7 @@ export function setupEventFunctions() {
                 //down to it when capturing.
                 const tools = objectTools.filter(toolName => !isInsideIgnoring(embeddedTarget, toolName));
                 const path: Node[] = [];
-                for (let node = embeddedTarget; node; node = utils.parentOf(node) as Node) path.push(node);
+                for (let node = embeddedTarget; node; node = parentOf(node) as Node) path.push(node);
                 if (options.capture) path.reverse();
 
                 for (const node of path) {
