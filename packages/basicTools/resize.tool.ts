@@ -11,9 +11,9 @@ import {
     GradumEmitter,
     GradumModel,
     GradumView,
-    Space, MetadataKey
+    Space
 } from "@gradum-kit/core";
-import {hasTrait} from "./basicTools.utils";
+import {resizeAxis} from "./basicTools.utils";
 
 /**
  * @template {object} [ElementType=object] - The type of the element it is attached to.
@@ -21,8 +21,8 @@ import {hasTrait} from "./basicTools.utils";
  * @template {GradumModel} [ModelType=GradumModel] - The type of its element's model.
  * @template {GradumEmitter} [EmitterType=GradumEmitter] - The type of its element's emitter.
  * @description Resize tool. Applies to any target that is `resizable`, or failing that `modifiable` (see
- * {@link hasTrait}), and has a `resize(delta, anchor, keepRatio)` method, or else a `size` it can add the
- * drag's movement to.
+ * {@link resizeAxis}), and has a `resize(delta, anchor, keepRatio)` method, or else a `size` it can add the
+ * drag's movement to. A target `resizable` along one axis only is resized along that axis.
  *
  * A target that needs to know when a drag begins or ends can also have `startResize(position)` and
  * `endResize(position)`. Deltas and positions are in the tool's {@link space}, scaled by default: the space the
@@ -57,26 +57,27 @@ class ResizeTool<
 
     /**
      * @description Whether the tool may resize an object: its `resizable` if set, and otherwise its `modifiable`
-     * (see {@link hasTrait}).
+     * (see {@link resizeAxis}).
      * @param {Node} el - The object the tool is applied to.
      * @param {GradumEvent} [e] - The event the tool is applied with, to leave the object alone when the press began
      * on a part of it that prevents modification, other than the element carrying this tool.
      * @returns {boolean} Whether the tool applies.
      */
     public canResize(el: Node, e?: GradumEvent): boolean {
-        return hasTrait(el, MetadataKey.resizable, e, this.element);
+        return resizeAxis(el, e, this.element) !== Axis.none;
     }
 
     /**
-     * @description The change a drag makes to the target's size, kept to the tool's {@link axis}.
+     * @description The change a drag makes to the target's size, kept to the tool's {@link axis} and to the
+     * target's own.
      * @param {Point} delta - How far the pointer moved.
+     * @param {Axis} [targetAxis=Axis.both] - The way the target can be resized, as {@link resizeAxis} gives it.
      * @returns {Point} The part of it that applies.
      */
-    public restrict(delta: Point): Point {
-        if (this.axis === Axis.horizontal) return new Point(delta.x, 0);
-        if (this.axis === Axis.vertical) return new Point(0, delta.y);
-        if (this.axis === Axis.none) return new Point(0, 0);
-        return delta;
+    public restrict(delta: Point, targetAxis: Axis = Axis.both): Point {
+        const along = (axis: Axis) => (this.axis === Axis.both || this.axis === axis)
+            && (targetAxis === Axis.both || targetAxis === axis);
+        return new Point(along(Axis.horizontal) ? delta.x : 0, along(Axis.vertical) ? delta.y : 0);
     }
 
     /**
@@ -99,8 +100,9 @@ class ResizeTool<
     //Equivalent to gradum(tool).addToolBehavior("gradum-drag", "resize", (e, el) => {...});
     @behavior() public drag(e: GradumDragEvent, el: Node) {
         try {
-            if (!this.canResize(el, e)) return Propagation.propagate;
-            const delta = this.restrict(this.space === Space.screen ? e.deltaPosition : e.scaledDeltaPosition);
+            const axis = resizeAxis(el, e, this.element);
+            if (axis === Axis.none) return Propagation.propagate;
+            const delta = this.restrict(this.space === Space.screen ? e.deltaPosition : e.scaledDeltaPosition, axis);
             if ("resize" in el && typeof el.resize === "function") el.resize(delta, this.anchor, e.keys.includes("Shift"));
             else if ("size" in el && typeof el.size === "object") el.size = delta.add(el.size as Coordinate);
             else return Propagation.propagate;

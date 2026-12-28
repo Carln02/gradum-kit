@@ -462,7 +462,21 @@ Prefer the delegates to overriding `connectedCallback` or `disconnectedCallback`
 `super`, or the element's defaults and delegates are skipped.
 
 `metadata` is a small model attached to any element. It suits traits that shared code reads, such as
-`"selectable"`. Call `metadata.makeSignal(key)` if an effect must react to a key.
+whether the object can be selected. Call `metadata.makeSignal(key)` if an effect must react to a key.
+
+Read and write the traits tools know through `MetadataKey`, not through literal strings:
+
+```typescript
+gradum(card).metadata.set(true, MetadataKey.selectable);
+```
+
+- Core names `modifiable` (read as `false` when missing), `selectable` (when missing, `modifiable` answers)
+  and `substrate`, for a surface others are placed on.
+- An app whose data uses other names renames a key once, before anything reads it:
+  `MetadataKey.selectable = "canSelect"`.
+- A package that reads more traits adds them to the `MetadataKeys` interface by declaration merging on
+  `"@gradum-kit/core"`, and gives each a name with `??=`, so a name the app set first is kept.
+  `@gradum-kit/basic-tools` does this for its traits (§18.5).
 
 ### 10.6 Simple elements without a view or model
 
@@ -522,6 +536,11 @@ updated synchronously after an assignment**.
 - `@effect` is started on elements, views, operators, interactors, tools, constrainers and
   handlers. It is **not** started on models.
 - `effect(fn)` is the standalone form. It returns a function that disposes it.
+- One `@effect` of an instance can be handled by its method name: `initializeEffects(this, "updatePosition")`
+  starts it, or runs it again at once, `disposeEffect(this, "updatePosition")` stops it, and
+  `getEffectDisposer(this, "updatePosition")` gives a function that stops it. Without a name, they act on all of
+  them. Running an effect at once is how to have the DOM up to date before the microtask, for example right
+  after pointing a component at a new object.
 
 ### 11.3 Replacing a view
 
@@ -605,7 +624,7 @@ NoteModel.create({data: notes.get("a")});     // synchronized
 - On an element, view or operator, `@dataSignal` uses the attached model's data.
 
 Programmatic equivalents: `signal`, `effect`, `getSignal`, `setSignal`, `trackSignal`, `markDirty`,
-`markDirtyPath`, `untrack`, `initializeEffects`, `disposeEffect`.
+`markDirtyPath`, `untrack`, `initializeEffects`, `disposeEffect`, `getEffectDisposer`.
 
 ### 12.3 `@auto`: shaping a setter
 
@@ -948,7 +967,7 @@ Clicking the carrier activates the tool. Its behaviours then apply to whatever t
 | `activationEvent`, `clickMode`, `key` | how it is activated, and for which button or key |
 | `customActivation(element, manager)` | replaces the default click activation. An empty method disables it |
 | `onActivate` / `onDeactivate` | the tool became, or stopped being, current |
-| `onEngage` / `onDisengage` | this carrier's tool starts or stops being the one applied |
+| `onEngage(target, toolInstance)` / `onDisengage` | this carrier's tool starts or stops being the one applied. `toolInstance` is the carrier's own instance |
 | `activeClasses`, `activeClassesTarget` | classes applied while active |
 | `embeddedTarget` | object the tool always applies to |
 
@@ -957,9 +976,23 @@ Programmatic activation: `GradumEventManager.instance.setTool(carrier, ClickMode
 
 > **Each carrier keeps its own fields.** Behaviours run on the tool instance of the carrier being used,
 > so four resize grips carrying one `"resize"` tool can each have their own `anchor` and `axis` as plain
-> fields. A subclass carrying the same name runs its own overrides. A setting that is the same for every
-> carrier belongs in a `@toolSignal` (§16.7). A variant that should exist beside the original needs its own `toolName`,
-> which `curry()` gives it (§16.8).
+> fields, with no `onEngage` to copy them anywhere. A subclass carrying the same name runs its own overrides.
+> A setting that is the same for every carrier belongs in a `@toolSignal` (§16.7). A variant that should exist
+> beside the original needs its own `toolName`, which `curry()` gives it (§16.8).
+
+**How a behaviour is chosen.** A tool name keeps one behaviour per event type and method name, from the first
+carrier that brings it. When the tool is applied, for each of them:
+
+- if the instance of the carrier being used declares a `@behavior` of that name for that event, its own
+  method runs, on it;
+- otherwise the registered behaviour runs, on the instance that registered it. Carriers that don't declare a
+  behaviour share the ones that exist, including those added with `gradum(el).addToolBehavior(...)`, which
+  have no method name and always run as given.
+
+Two different implementations of one method name for one tool name, in two classes carrying it, log a
+warning: they work as described above, but which one runs then depends on the carrier being used. Give them
+different method names, or different tool names, unless the override is meant. `getToolInstance(toolName)`
+gives the instance of the carrier engaged, or else the first registered.
 
 `gradum(carrier).removeTool(toolOrKey)` takes a tool off its carrier: the element stops activating it,
 and if it was the current tool, there is none anymore. The tool's behaviours keep working for its other
@@ -1233,6 +1266,10 @@ gradum(button).on(DefaultEventName.click, () => {
   the event that follows does. Moves count too, so a hover fires it.
 - Events travel through the hierarchy, so a listener on a container also hears its children. Compare
   `e.target` if only the container matters.
+- `e.dispatchPath` lists everything the event went through, innermost first, painted objects reported by a
+  `hitResolver` included. To ask which parts of an object a press started on, slice it up to the object
+  (`e.dispatchPath.slice(0, e.dispatchPath.indexOf(object))`) rather than climbing from `e.target`, which
+  only knows DOM nodes.
 - Drags start after `moveThreshold` pixels, and keep the target they started on.
 - `GradumEventManager.instance` configures the rest: `moveThreshold`, `longPressDuration`,
   `preventDefaultWheel`, `authorizeEventScaling`, `scaleEventPosition`, and `lock()` / `unlock()`.
@@ -1258,6 +1295,10 @@ Data structures: `Point` (immutable: `add`, `sub`, `mul`, `div`, `bound`, `round
 `Color`, `GradumRect`, `Delegate`, `GradumNodeList`, `GradumMap`, `GradumNestedMap`, `GradumWeakSet`,
 `GradumQueue`.
 
+Enums used across the kit: `Axis` (`horizontal`, `vertical`, `both`, `none`), for a direction something
+applies along, and `Space` (`scaled`, `screen`), for the coordinates a position or a delta is in. Both also
+accept their string values, such as `"horizontal"`.
+
 Components: `GradumButton`, `GradumIcon`, `GradumIconSwitch`, `GradumIconToggle`, `GradumInput`,
 `GradumNumericalInput`, `GradumRichElement`, `GradumLabelElement`, `GradumSelect`, `GradumDropdown`,
 `GradumDrawer`, `GradumPopup`, `GradumMarkingMenu`, `GradumSelectWheel`. `Reifect` and
@@ -1265,6 +1306,49 @@ Components: `GradumButton`, `GradumIcon`, `GradumIconSwitch`, `GradumIconToggle`
 
 Plain elements have creation functions: `div({classes: "label"})`, `span`, `input`, and so on.
 Any other tag goes through `element({tag: "section"})`.
+
+**The kit has no look of its own.** Its stylesheets hold only what a component needs to work: positioning,
+layout, hiding, pointer events. Colours, borders, padding, sizes of grips and handles, cursors and shadows are
+the app's to write, through the classes the components carry (`.gradum-button`, `.gradum-dropdown`,
+`.selection-box`, `.toolbar-divider`, and so on). Without them, a button looks like its content alone, and
+a grip with no size can't be grabbed. A kit rule that an app usually overrides, such as the toolbar's
+`position`, is written inside `:where()`, so that any app rule wins.
+
+### 18.5 Basic tools and the traits they read
+
+`@gradum-kit/basic-tools` holds ready-made tools (`SelectTool`, `ResizeTool`, `RotateTool`, `DeleteTool`,
+`BucketTool`), the `SelectionBox` with its grips, `GroupInteractor`, which repeats an action on the rest of a
+selection, and drag and drop. Its tools decide whether they apply from the target's metadata, not from its
+class, so an app makes its objects fit by setting traits:
+
+| Trait (`MetadataKey.*`) | Meaning | When missing |
+|---|---|---|
+| `modifiable` | tools may change the object | `false` |
+| `selectable`, `movable`, `rotatable`, `deletable`, `paintable` | that tool applies | `modifiable` answers |
+| `resizable` | `true` (`Axis.both`), `Axis.horizontal`, `Axis.vertical`, or `false` (`Axis.none`) | `modifiable` answers |
+| `edgeResizable` | which edge grips the selection box shows: `true`, `Axis.horizontal`, `Axis.vertical`, `false` | the edges of a one-axis object, else none |
+| `preventModification` | set on a *part*: a press starting on it leaves the object around it alone | `false` |
+| `selectionBox` | selecting the object shows a box | `true` |
+
+```typescript
+gradum(card).metadata.set(true, MetadataKey.modifiable);            // selected, moved, resized, turned...
+gradum(card).metadata.set(false, MetadataKey.deletable);            // ...but not deleted
+gradum(clip).metadata.set(Axis.horizontal, MetadataKey.resizable);  // trimmed along the timeline only
+gradum(slider).metadata.set(true, MetadataKey.preventModification); // dragging it doesn't move the card
+```
+
+- `hasTrait(el, key, e?, carrier?)` answers as the tools do: the trait if set, else `modifiable`. Given the
+  event, it is also `false` when the press began on a part marked `preventModification`, other than the
+  element carrying the tool (`isModificationPrevented`). Custom tools and checks should use it too.
+- `resizeAxis(el)` gives the axis an object resizes along. An object resizable along one axis gets no corner
+  grips, and `ResizeTool` keeps every drag to its axis.
+- A click on the only object selected calls its `onReselect(e)`, if it has one: the place to open, edit or
+  show more of an object that is clicked again.
+- The select tool selects through `SelectTool.isSelectable(el, e?, carrier?)`, and the other tools have the same
+  static checks (`RotateTool.isRotatable`, `DeleteTool.isDeletable`, ...). A subclass overrides them to decide
+  from something else.
+- `SelectionBox.supportedHandles(target)` decides which grips show. Override it to decide from the target's
+  own properties.
 
 **SVG elements need a namespace.** `element({tag: "svg"})` or `element({tag: "path"})` on its own
 creates an HTML element with that name, which the browser does not draw: no error, just nothing on
@@ -1448,7 +1532,7 @@ export class WorkspaceObject extends GradumElement<any, any, ObjectModel> {
 
   public initialize() {
     super.initialize();
-    gradum(this).metadata.set(true, "selectable");
+    gradum(this).metadata.set(true, MetadataKey.selectable);
   }
 
   public move(delta: Point) {
@@ -1828,7 +1912,7 @@ export class SelectTool extends GradumTool {
   public toolName = "select";
 
   @behavior() public click(e: GradumEvent, target: Node) {
-    if (!gradum(target).metadata.get("selectable")) return Propagation.propagate;
+    if (!gradum(target).metadata.get(MetadataKey.selectable)) return Propagation.propagate;
 
     const context = GradumContextManager.instance;
     if (!e.keys.includes("Shift")) context.set(target);

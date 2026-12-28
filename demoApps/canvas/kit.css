@@ -1,0 +1,299 @@
+/* How the demos dress the kit's components and tools. The kit itself ships only the styles its behavior needs. */
+
+.gradum-button {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 0.4em;
+    text-decoration: none;
+}
+
+.gradum-button > h4 {
+    flex-grow: 1;
+}
+
+/* Dropdowns */
+
+.gradum-dropdown > .gradum-popup {
+    background-color: white;
+    border: solid 0.1em #5e5e5e;
+    border-radius: 0.4em;
+    overflow: hidden;
+}
+
+.gradum-dropdown > .gradum-popup > gradum-select-entry {
+    padding: 0.5em;
+}
+
+.gradum-dropdown > .gradum-popup > gradum-select-entry:not(:last-child),
+.gradum-dropdown > gradum-select-entry:not(:last-child) {
+    border-bottom: solid 0.1em #bdbdbd;
+}
+
+.gradum-dropdown > gradum-select-entry {
+    padding: 0.5em 0.7em;
+}
+
+.gradum-dropdown > gradum-select-entry:hover {
+    background-color: #d7d7d7;
+}
+
+/* Drag and drop */
+
+.drag-copy {
+    opacity: 0.9;
+    filter: drop-shadow(0 6px 12px rgb(0 0 0 / 18%));
+}
+
+/* Selection box */
+
+.selection-box {
+    border: 1px dashed #3b82f6;
+}
+
+.selection-box-handle.rotate-handle {
+    width: 24px;
+    height: 24px;
+    cursor: grab;
+}
+
+.selection-box-handle.rotate-handle:active {
+    cursor: grabbing;
+}
+
+.selection-box-handle.resize-handle {
+    width: 10px;
+    height: 10px;
+    background-color: white;
+    border: 1px solid #3b82f6;
+    border-radius: 2px;
+    cursor: pointer;
+}
+
+.selection-box-handle.edge-handle.horizontal {
+    cursor: ew-resize;
+}
+
+.selection-box-handle.edge-handle.vertical {
+    cursor: ns-resize;
+}
+
+/* Physics badges */
+
+.physics-badges {
+    top: 4px;
+    left: 4px;
+    gap: 2px;
+}
+
+.physics-badges > * {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 1;
+    color: white;
+    background: #3b82f6;
+}
+
+.physics-badges > .spacer {
+    background: #f59e0b;
+}
+
+/* Sticky lines */
+
+.sticky-line > .handle {
+    border-radius: 50%;
+    border: 1px solid black;
+}
+
+.sticky-line-handle {
+    background: white;
+}
+
+/* Toolbar */
+
+.toolbar-viewport {
+    scrollbar-width: thin;
+}
+
+.toolbar-track {
+    gap: 6px;
+}
+
+.toolbar-drop-preview {
+    opacity: 0.35;
+}
+
+.toolbar-divider {
+    width: 2px;
+    height: 1.6em;
+    margin: 0 4px;
+    background-color: currentColor;
+    opacity: 0.2;
+    border-radius: 100px;
+}
+
+.tool-bar.vertical .toolbar-divider {
+    width: 1.6em;
+    height: 2px;
+    margin: 4px 0;
+}
+
+.toolbar-resize-handle {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background-color: white;
+    border: 1px solid rgb(0 0 0 / 25%);
+    opacity: 0;
+    transition: opacity 120ms ease;
+}
+
+.tool-bar:hover > .toolbar-resize-handle {
+    opacity: 1;
+}
+
+/* Toolglass */
+
+.toolglass-slot {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    width: 56px;
+    height: 56px;
+
+    background-color: rgb(255 255 255 / 70%);
+    border: 1px solid var(--line);
+    border-radius: 50%;
+    box-shadow: 0 4px 12px rgb(0 0 0 / 8%);
+}
+
+.toolglass-slot:not(.filled) {
+    border-style: dashed;
+    border-color: var(--muted);
+}
+
+.toolglass-slot.targeted, .toolglass-slot:hover {
+    background-color: var(--hover);
+}
+
+.toolglass-slot > .gradum-icon {
+    display: block;
+    width: 20px;
+    height: 20px;
+}
+
+.toolglass-slot svg {
+    fill: var(--muted);
+}
+
+.toolglass-slot > span {
+    padding: 4px;
+    font-size: 10px;
+    line-height: 1.1;
+    text-align: center;
+}
+
+.toolglass-slot > span:empty {
+    display: none;
+}
+
+/* The handles show little or nothing of their own outside of a selection box. */
+.toolglass-preview > demo-handle {
+    width: 20px;
+    height: 20px;
+    margin: 0;
+    background: url("assets/resize.svg") center / contain no-repeat;
+    border: none;
+    opacity: 0.5;
+}
+
+.toolglass-preview > demo-handle.rotate-handle {
+    background-image: url("assets/rotate.svg");
+}
+
+.toolglass-preview {
+    opacity: 0.5;
+}
+
+.editing .toolglass-slot.filled {
+    cursor: grab;
+}
+
+.toolglass-edit {
+    left: 100px;
+    width: 30px;
+    height: 30px;
+    padding: 6px;
+
+    background-color: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 50%;
+    box-shadow: 0 2px 6px rgb(0 0 0 / 12%);
+    cursor: pointer;
+}
+
+.toolglass-edit .gradum-icon {
+    display: block;
+    width: 16px;
+    height: 16px;
+    margin: 0;
+}
+
+.toolglass-edit svg {
+    fill: var(--muted);
+    stroke: none;
+}
+
+.toolglass-edit:hover {
+    background-color: var(--hover);
+}
+
+.editing > .toolglass-edit {
+    background-color: var(--active);
+}
+
+.toolglass-curry {
+    padding: 6px 10px;
+
+    background-color: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 100px;
+    box-shadow: 0 2px 6px rgb(0 0 0 / 12%);
+    color: var(--text);
+    white-space: nowrap;
+    user-select: none;
+    cursor: pointer;
+}
+
+.toolglass-curry > * {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1;
+}
+
+.toolglass-curry:hover {
+    background-color: var(--active);
+}
+
+.toolglass-handle {
+    width: 32px;
+    height: 32px;
+
+    background-color: var(--surface);
+    border: 1px solid var(--muted);
+    border-radius: 50%;
+    box-shadow: 0 2px 6px rgb(0 0 0 / 12%);
+    cursor: grab;
+}
+
+.toolglass-handle:active {
+    cursor: grabbing;
+}

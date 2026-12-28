@@ -1,6 +1,6 @@
 {
   "name": "@gradum-kit/sticky-lines",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Lines that objects stick to and move with. For Gradum Kit.",
   "author": "Carln02",
   "license": "MIT",

@@ -27,8 +27,10 @@ type SelectionBoxPlacement = "screen" | "beside" | "inside";
 declare module "@gradum-kit/core" {
     interface MetadataKeys {
         /**
-         * @description Whether the resize tool and the selection box's resize grips apply. When missing, the
-         * object's `modifiable` answers: see {@link hasTrait}.
+         * @description Whether, and which way, the resize tool and the selection box's resize grips apply: `true`
+         * (or `Axis.both`) for every way, `Axis.horizontal` (or `"horizontal"`) or `Axis.vertical` for that axis only,
+         * `false` (or `Axis.none`) for none. An object resizing along one axis gets no corner grips, and the resize
+         * tool keeps to its axis. When missing, the object's `modifiable` answers: see {@link resizeAxis}.
          */
         resizable: string,
 
@@ -48,9 +50,10 @@ declare module "@gradum-kit/core" {
         paintable: string,
 
         /**
-         * @description Which edge grips the selection box shows: `true` for all four, `Axis.horizontal` (or `"horizontal"`) for the left
-         * and right ones, `Axis.vertical` for the top and bottom ones. Read as none when missing. They show only for an
-         * object that can be resized.
+         * @description Which edge grips the selection box shows: `true` (or `Axis.both`) for all four,
+         * `Axis.horizontal` (or `"horizontal"`) for the left and right ones, `Axis.vertical` for the top and bottom ones,
+         * `false` for none. They show only along the axis the object can be resized in (see {@link resizeAxis}). When
+         * missing, an object resizing along one axis has that axis's edge grips, and any other has none.
          */
         edgeResizable: string,
 

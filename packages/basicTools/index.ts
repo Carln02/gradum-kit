@@ -1,7 +1,7 @@
 import {GroupRepeatCheck, SelectionBoxPlacement} from "./basicTools.types";
 export {GroupRepeatCheck, SelectionBoxPlacement};
-import {hasTrait, isModificationPrevented} from "./basicTools.utils";
-export {hasTrait, isModificationPrevented};
+import {hasTrait, isModificationPrevented, resizeAxis} from "./basicTools.utils";
+export {hasTrait, isModificationPrevented, resizeAxis};
 import {BucketTool} from "./bucket.tool";
 export {BucketTool};
 import {DeleteTool} from "./delete.tool";

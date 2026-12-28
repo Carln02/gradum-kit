@@ -22765,36 +22765,6 @@ var Gradum = (function (exports, yjs) {
      */
 
 
-    function styleInject(css, ref) {
-      if ( ref === void 0 ) ref = {};
-      var insertAt = ref.insertAt;
-
-      if (!css || typeof document === 'undefined') { return; }
-
-      var head = document.head || document.getElementsByTagName('head')[0];
-      var style = document.createElement('style');
-      style.type = 'text/css';
-
-      if (insertAt === 'top') {
-        if (head.firstChild) {
-          head.insertBefore(style, head.firstChild);
-        } else {
-          head.appendChild(style);
-        }
-      } else {
-        head.appendChild(style);
-      }
-
-      if (style.styleSheet) {
-        style.styleSheet.cssText = css;
-      } else {
-        style.appendChild(document.createTextNode(css));
-      }
-    }
-
-    var css_248z$5 = ".gradum-button{align-items:center;background-color:#dadada;border:1px solid #000;border-radius:.4em;color:#000;display:inline-flex;flex-direction:row;gap:.4em;padding:.5em .7em;text-decoration:none}.gradum-button>h4{flex-grow:1}";
-    styleInject(css_248z$5);
-
     /******************************************************************************
     Copyright (c) Microsoft Corporation.
 
@@ -23351,6 +23321,33 @@ var Gradum = (function (exports, yjs) {
         PopupFallbackMode["offset"] = "offset";
         PopupFallbackMode["none"] = "none";
     })(exports.PopupFallbackMode || (exports.PopupFallbackMode = {}));
+
+    function styleInject(css, ref) {
+      if ( ref === void 0 ) ref = {};
+      var insertAt = ref.insertAt;
+
+      if (!css || typeof document === 'undefined') { return; }
+
+      var head = document.head || document.getElementsByTagName('head')[0];
+      var style = document.createElement('style');
+      style.type = 'text/css';
+
+      if (insertAt === 'top') {
+        if (head.firstChild) {
+          head.insertBefore(style, head.firstChild);
+        } else {
+          head.appendChild(style);
+        }
+      } else {
+        head.appendChild(style);
+      }
+
+      if (style.styleSheet) {
+        style.styleSheet.cssText = css;
+      } else {
+        style.appendChild(document.createTextNode(css));
+      }
+    }
 
     var css_248z$4 = "#gradum-popup-parent-element{display:block;left:0;position:fixed;top:0;z-index:1000}.gradum-popup{display:block;inset:auto;overflow:auto;position:fixed}";
     styleInject(css_248z$4);
@@ -25489,7 +25486,7 @@ var Gradum = (function (exports, yjs) {
     }
     define(GradumDrawer);
 
-    var css_248z$1 = ".gradum-dropdown{display:inline-block;position:relative}.gradum-dropdown>.gradum-popup{background-color:#fff;border:.1em solid #5e5e5e;border-radius:.4em;display:flex;flex-direction:column;overflow:hidden}.gradum-dropdown>.gradum-popup>gradum-select-entry{padding:.5em}.gradum-dropdown>.gradum-popup>gradum-select-entry:not(:last-child){border-bottom:.1em solid #bdbdbd}.gradum-dropdown>gradum-select-entry{padding:.5em .7em;width:100%}.gradum-dropdown>gradum-select-entry:hover{background-color:#d7d7d7}.gradum-dropdown>gradum-select-entry:not(:last-child){border-bottom:.1em solid #bdbdbd}";
+    var css_248z$1 = ".gradum-dropdown{display:inline-block;position:relative}.gradum-dropdown>.gradum-popup{display:flex;flex-direction:column}.gradum-dropdown>gradum-select-entry{width:100%}";
     styleInject(css_248z$1);
 
     /**

@@ -282,7 +282,7 @@ var GradumStickyLines = (function (exports, core) {
       }
     }
 
-    var css_248z = ".sticky-line>svg{height:1px;left:0;overflow:visible;pointer-events:none;top:0;touch-action:none;width:1px}.sticky-line>*,.sticky-line>svg{position:absolute}.sticky-line>.handle{border:1px solid #000;border-radius:50%}.sticky-line-handle{background:#fff;box-sizing:border-box;left:0;position:absolute;top:0}";
+    var css_248z = ".sticky-line>svg{height:1px;left:0;overflow:visible;pointer-events:none;top:0;touch-action:none;width:1px}.sticky-line>*,.sticky-line>svg{position:absolute}.sticky-line-handle{box-sizing:border-box;left:0;position:absolute;top:0}";
     styleInject(css_248z);
 
     /**

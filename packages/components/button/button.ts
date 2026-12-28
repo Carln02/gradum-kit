@@ -1,5 +1,4 @@
 import "./button.types";
-import "./button.css";
 import {GradumRichElement} from "../richElement/richElement";
 import {define} from "@gradum-kit/core";
 import {GradumView} from "@gradum-kit/core";

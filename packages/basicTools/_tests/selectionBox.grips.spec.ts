@@ -1,6 +1,6 @@
 import {describe, expect, it} from "vitest";
-import {Anchor, gradum, MetadataKey, Point} from "@gradum-kit/core";
-import {hasTrait} from "../basicTools.utils";
+import {Anchor, Axis, gradum, MetadataKey, Point} from "@gradum-kit/core";
+import {hasTrait, resizeAxis} from "../basicTools.utils";
 import {DeleteTool} from "../delete.tool";
 import {SelectionBox} from "../selectionBox/selectionBox";
 import {SelectionBoxHandle} from "../selectionBox/selectionBox.handle";
@@ -57,6 +57,45 @@ describe("the selection box's grips", () => {
         expect(tool.anchor).toBe(Anchor.TopMiddle);
         expect(tool.axis).toBe("vertical");
         expect(tool.restrict(new Point(12, 7))).toEqual(new Point(0, 7));
+        done();
+    });
+});
+
+describe("an object resizable along one axis", () => {
+    it("has that axis's edge grips, and no corners", async () => {
+        const {target, box, done} = framed({resizable: Axis.horizontal});
+        await wait();
+        expect(shown(box.resizeHandles)).toBe(0);
+        const visible = box.edgeHandles.filter(handle => !handle.classList.contains("unavailable"));
+        expect(visible.map(handle => handle.anchor).sort()).toEqual([Anchor.CenterLeft, Anchor.CenterRight].sort());
+
+        //Asking for edges across the grain adds none.
+        gradum(target).metadata.set(true, MetadataKey.edgeResizable);
+        await wait();
+        expect(shown(box.edgeHandles)).toBe(2);
+        gradum(target).metadata.set(false, MetadataKey.edgeResizable);
+        await wait();
+        expect(shown(box.edgeHandles)).toBe(0);
+        done();
+    });
+
+    it("is resized along that axis only, by any grip", () => {
+        const {target, box, done} = framed({resizable: "vertical"});
+        expect(resizeAxis(target)).toBe(Axis.vertical);
+        const corner = gradum(box.resizeHandles[0]).tools[0] as ResizeTool;
+        expect(corner.canResize(target)).toBe(true);
+        expect(corner.restrict(new Point(12, 7), resizeAxis(target))).toEqual(new Point(0, 7));
+        done();
+    });
+
+    it("is neither when its axis is none, and every way when it is true", () => {
+        const {target, done} = framed({resizable: Axis.none});
+        expect(resizeAxis(target)).toBe(Axis.none);
+        gradum(target).metadata.set(true, MetadataKey.resizable);
+        expect(resizeAxis(target)).toBe(Axis.both);
+        gradum(target).metadata.set(undefined, MetadataKey.resizable);
+        gradum(target).metadata.set(false, MetadataKey.modifiable);
+        expect(resizeAxis(target)).toBe(Axis.none);
         done();
     });
 });

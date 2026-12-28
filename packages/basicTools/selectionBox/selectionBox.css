@@ -1,13 +1,11 @@
+/* Laid over its target by its own transform, width and height. */
 .selection-box {
     position: absolute;
     top: 0;
     left: 0;
     box-sizing: border-box;
-    border: 1px dashed #3b82f6;
-
     display: none;
     z-index: 10;
-
     pointer-events: none;
 }
 
@@ -21,38 +19,8 @@ body:not(.selecting) :is(.selection-box-handle) {
     display: none;
 }
 
-.selection-box-handle.rotate-handle {
+.selection-box-handle {
     position: absolute;
     box-sizing: border-box;
-    width: 24px;
-    height: 24px;
-
     pointer-events: auto;
-    cursor: grab;
-}
-
-.selection-box-handle.rotate-handle:active {
-    cursor: grabbing;
-}
-
-.selection-box-handle.resize-handle {
-    position: absolute;
-    box-sizing: border-box;
-    width: 10px;
-    height: 10px;
-
-    background-color: white;
-    border: 1px solid #3b82f6;
-    border-radius: 2px;
-
-    pointer-events: auto;
-    cursor: pointer;
-}
-
-.selection-box-handle.edge-handle.horizontal {
-    cursor: ew-resize;
-}
-
-.selection-box-handle.edge-handle.vertical {
-    cursor: ns-resize;
 }

@@ -11,7 +11,7 @@
  *   target has to be positioned (not `static`) for the box to cover it.
  */
 
-import { MetadataKey, gradum, GradumTool, toolSignal, behavior, Color, Propagation, input, DefaultEventName, effect, GradumOperator, GradumInteractor, listener, GradumEventName, Delegate, Anchor, Axis, Space, Point, isTextEntry, GradumElement, AnchorPoint, define, signal, initializeEffects } from '@gradum-kit/core';
+import { MetadataKey, gradum, Axis, GradumTool, toolSignal, behavior, Color, Propagation, input, DefaultEventName, effect, GradumOperator, GradumInteractor, listener, GradumEventName, Delegate, Anchor, Space, Point, isTextEntry, GradumElement, AnchorPoint, define, signal, initializeEffects } from '@gradum-kit/core';
 
 //Names already set, before the package loaded, are kept.
 MetadataKey.resizable ??= "resizable";
@@ -78,6 +78,29 @@ function hasTrait(el, key, e, carrier) {
     if (trait !== undefined && trait !== null)
         return !!trait;
     return !!metadata.makeSignal(MetadataKey.modifiable).value;
+}
+/**
+ * @function resizeAxis
+ * @description Which way an object can be resized, from its `resizable` (see {@link MetadataKey}): `Axis.horizontal`
+ * or `Axis.vertical` for an object that resizes along that axis only, such as a clip in a timeline, `Axis.both` for
+ * `true`, and `Axis.none` when it cannot be resized, as {@link hasTrait} answers. The {@link ResizeTool} and the
+ * {@link SelectionBox}'s grips both read it. Read reactively.
+ * @param {object} el - The object.
+ * @param {GradumEvent} [e] - The event a tool is applied with, as {@link hasTrait} takes it.
+ * @param {object} [carrier] - The element carrying the tool in use, as {@link hasTrait} takes it.
+ * @returns {Axis} The axis the object resizes along.
+ *
+ * @example
+ * ```ts
+ * gradum(clip).metadata.set(Axis.horizontal, MetadataKey.resizable);
+ * resizeAxis(clip); // Axis.horizontal
+ * ```
+ */
+function resizeAxis(el, e, carrier) {
+    if (!hasTrait(el, MetadataKey.resizable, e, carrier))
+        return Axis.none;
+    const trait = gradum(el).metadata?.get(MetadataKey.resizable);
+    return trait === Axis.horizontal || trait === Axis.vertical || trait === Axis.none ? trait : Axis.both;
 }
 
 /******************************************************************************
@@ -350,7 +373,7 @@ function styleInject(css, ref) {
   }
 }
 
-var css_248z$1 = ".drag-copy{filter:drop-shadow(0 6px 12px rgb(0 0 0/18%));left:0;opacity:.9;pointer-events:none;position:fixed;top:0;z-index:1000}";
+var css_248z$1 = ".drag-copy{left:0;pointer-events:none;position:fixed;top:0;z-index:1000}";
 styleInject(css_248z$1);
 
 /**
@@ -605,8 +628,8 @@ let GroupInteractor = (() => {
  * @template {GradumModel} [ModelType=GradumModel] - The type of its element's model.
  * @template {GradumEmitter} [EmitterType=GradumEmitter] - The type of its element's emitter.
  * @description Resize tool. Applies to any target that is `resizable`, or failing that `modifiable` (see
- * {@link hasTrait}), and has a `resize(delta, anchor, keepRatio)` method, or else a `size` it can add the
- * drag's movement to.
+ * {@link resizeAxis}), and has a `resize(delta, anchor, keepRatio)` method, or else a `size` it can add the
+ * drag's movement to. A target `resizable` along one axis only is resized along that axis.
  *
  * A target that needs to know when a drag begins or ends can also have `startResize(position)` and
  * `endResize(position)`. Deltas and positions are in the tool's {@link space}, scaled by default: the space the
@@ -649,28 +672,26 @@ let ResizeTool = (() => {
         space = Space.scaled;
         /**
          * @description Whether the tool may resize an object: its `resizable` if set, and otherwise its `modifiable`
-         * (see {@link hasTrait}).
+         * (see {@link resizeAxis}).
          * @param {Node} el - The object the tool is applied to.
          * @param {GradumEvent} [e] - The event the tool is applied with, to leave the object alone when the press began
          * on a part of it that prevents modification, other than the element carrying this tool.
          * @returns {boolean} Whether the tool applies.
          */
         canResize(el, e) {
-            return hasTrait(el, MetadataKey.resizable, e, this.element);
+            return resizeAxis(el, e, this.element) !== Axis.none;
         }
         /**
-         * @description The change a drag makes to the target's size, kept to the tool's {@link axis}.
+         * @description The change a drag makes to the target's size, kept to the tool's {@link axis} and to the
+         * target's own.
          * @param {Point} delta - How far the pointer moved.
+         * @param {Axis} [targetAxis=Axis.both] - The way the target can be resized, as {@link resizeAxis} gives it.
          * @returns {Point} The part of it that applies.
          */
-        restrict(delta) {
-            if (this.axis === Axis.horizontal)
-                return new Point(delta.x, 0);
-            if (this.axis === Axis.vertical)
-                return new Point(0, delta.y);
-            if (this.axis === Axis.none)
-                return new Point(0, 0);
-            return delta;
+        restrict(delta, targetAxis = Axis.both) {
+            const along = (axis) => (this.axis === Axis.both || this.axis === axis)
+                && (targetAxis === Axis.both || targetAxis === axis);
+            return new Point(along(Axis.horizontal) ? delta.x : 0, along(Axis.vertical) ? delta.y : 0);
         }
         /**
          * @protected
@@ -693,9 +714,10 @@ let ResizeTool = (() => {
         //Equivalent to gradum(tool).addToolBehavior("gradum-drag", "resize", (e, el) => {...});
         drag(e, el) {
             try {
-                if (!this.canResize(el, e))
+                const axis = resizeAxis(el, e, this.element);
+                if (axis === Axis.none)
                     return Propagation.propagate;
-                const delta = this.restrict(this.space === Space.screen ? e.deltaPosition : e.scaledDeltaPosition);
+                const delta = this.restrict(this.space === Space.screen ? e.deltaPosition : e.scaledDeltaPosition, axis);
                 if ("resize" in el && typeof el.resize === "function")
                     el.resize(delta, this.anchor, e.keys.includes("Shift"));
                 else if ("size" in el && typeof el.size === "object")
@@ -1087,7 +1109,7 @@ let SelectionBoxHandle = (() => {
 })();
 define(SelectionBoxHandle, "selection-box-handle");
 
-var css_248z = ".selection-box{border:1px dashed #3b82f6;box-sizing:border-box;display:none;left:0;pointer-events:none;position:absolute;top:0;z-index:10}body:not(.selecting) :is(.selection-box-handle){display:none}.selection-box-handle.unavailable{display:none}.selection-box-handle.rotate-handle{box-sizing:border-box;cursor:grab;height:24px;pointer-events:auto;position:absolute;width:24px}.selection-box-handle.rotate-handle:active{cursor:grabbing}.selection-box-handle.resize-handle{background-color:#fff;border:1px solid #3b82f6;border-radius:2px;box-sizing:border-box;cursor:pointer;height:10px;pointer-events:auto;position:absolute;width:10px}.selection-box-handle.edge-handle.horizontal{cursor:ew-resize}.selection-box-handle.edge-handle.vertical{cursor:ns-resize}";
+var css_248z = ".selection-box{box-sizing:border-box;display:none;left:0;pointer-events:none;position:absolute;top:0;z-index:10}body:not(.selecting) :is(.selection-box-handle){display:none}.selection-box-handle.unavailable{display:none}.selection-box-handle{box-sizing:border-box;pointer-events:auto;position:absolute}";
 styleInject(css_248z);
 
 //Module-level rather than a static: a private static makes TypeScript reduce `Gradum<this>` to `never`.
@@ -1106,8 +1128,9 @@ const edges = [
  * {@link retarget}: it places itself according to {@link placement}, and follows the object from then on.
  *
  * It shows only the grips the object supports, read from its metadata as the tools read it (see
- * {@link hasTrait}): the corner resize grips if it is `resizable`, the rotate grips if it is `rotatable`, and the
- * edge grips its `edgeResizable` asks for, if it is resizable. A grip that does not apply has the class
+ * {@link hasTrait}): the corner resize grips if it is `resizable` every way, the rotate grips if it is
+ * `rotatable`, and the edge grips its `edgeResizable` asks for, along the axis it can be resized in (see
+ * {@link resizeAxis}). An object resizable along one axis only has that axis's edge grips by default. A grip that does not apply has the class
  * `unavailable`, and is hidden.
  */
 let SelectionBox = (() => {
@@ -1249,15 +1272,17 @@ let SelectionBox = (() => {
          * @returns {SelectionBoxHandle[]} The grips to show. The others are marked `unavailable`.
          */
         supportedHandles(target) {
-            const resizable = hasTrait(target, MetadataKey.resizable);
-            const edgeResizable = resizable && gradum(target).metadata?.makeSignal(MetadataKey.edgeResizable).value;
+            const axis = resizeAxis(target);
+            //Missing, the edges along the one axis the object resizes in, if there is one.
+            const asked = gradum(target).metadata?.makeSignal(MetadataKey.edgeResizable).value
+                ?? (axis === Axis.both ? false : axis);
+            const covers = (value, edge) => value === true || value === Axis.both || value === edge;
             const handles = [];
-            if (resizable)
+            if (axis === Axis.both)
                 handles.push(...this.resizeHandles);
             if (hasTrait(target, MetadataKey.rotatable))
                 handles.push(...this.rotateHandles);
-            if (edgeResizable)
-                handles.push(...this.edgeHandles.filter((_handle, index) => edgeResizable === true || edgeResizable === edges[index][1]));
+            handles.push(...this.edgeHandles.filter((_handle, index) => covers(asked, edges[index][1]) && covers(axis, edges[index][1])));
             return handles;
         }
         /**
@@ -1349,4 +1374,4 @@ class SelectionBoxOperator extends GradumOperator {
     }
 }
 
-export { BucketTool, DeleteTool, DragAndDrop, DragAndDropOperator, GroupInteractor, ResizeTool, RotateTool, SelectTool, SelectionBox, SelectionBoxHandle, SelectionBoxOperator, hasTrait, isModificationPrevented };
+export { BucketTool, DeleteTool, DragAndDrop, DragAndDropOperator, GroupInteractor, ResizeTool, RotateTool, SelectTool, SelectionBox, SelectionBoxHandle, SelectionBoxOperator, hasTrait, isModificationPrevented, resizeAxis };

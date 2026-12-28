@@ -29479,36 +29479,6 @@
    */
 
 
-  function styleInject$1(css, ref) {
-    if ( ref === void 0 ) ref = {};
-    var insertAt = ref.insertAt;
-
-    if (!css || typeof document === 'undefined') { return; }
-
-    var head = document.head || document.getElementsByTagName('head')[0];
-    var style = document.createElement('style');
-    style.type = 'text/css';
-
-    if (insertAt === 'top') {
-      if (head.firstChild) {
-        head.insertBefore(style, head.firstChild);
-      } else {
-        head.appendChild(style);
-      }
-    } else {
-      head.appendChild(style);
-    }
-
-    if (style.styleSheet) {
-      style.styleSheet.cssText = css;
-    } else {
-      style.appendChild(document.createTextNode(css));
-    }
-  }
-
-  var css_248z$5$1 = ".gradum-button{align-items:center;background-color:#dadada;border:1px solid #000;border-radius:.4em;color:#000;display:inline-flex;flex-direction:row;gap:.4em;padding:.5em .7em;text-decoration:none}.gradum-button>h4{flex-grow:1}";
-  styleInject$1(css_248z$5$1);
-
   /******************************************************************************
   Copyright (c) Microsoft Corporation.
 
@@ -30065,6 +30035,33 @@
       PopupFallbackMode["offset"] = "offset";
       PopupFallbackMode["none"] = "none";
   })(PopupFallbackMode || (PopupFallbackMode = {}));
+
+  function styleInject$1(css, ref) {
+    if ( ref === void 0 ) ref = {};
+    var insertAt = ref.insertAt;
+
+    if (!css || typeof document === 'undefined') { return; }
+
+    var head = document.head || document.getElementsByTagName('head')[0];
+    var style = document.createElement('style');
+    style.type = 'text/css';
+
+    if (insertAt === 'top') {
+      if (head.firstChild) {
+        head.insertBefore(style, head.firstChild);
+      } else {
+        head.appendChild(style);
+      }
+    } else {
+      head.appendChild(style);
+    }
+
+    if (style.styleSheet) {
+      style.styleSheet.cssText = css;
+    } else {
+      style.appendChild(document.createTextNode(css));
+    }
+  }
 
   var css_248z$4$1 = "#gradum-popup-parent-element{display:block;left:0;position:fixed;top:0;z-index:1000}.gradum-popup{display:block;inset:auto;overflow:auto;position:fixed}";
   styleInject$1(css_248z$4$1);
@@ -32186,7 +32183,7 @@
   })();
   define(GradumDrawer);
 
-  var css_248z$1$1 = ".gradum-dropdown{display:inline-block;position:relative}.gradum-dropdown>.gradum-popup{background-color:#fff;border:.1em solid #5e5e5e;border-radius:.4em;display:flex;flex-direction:column;overflow:hidden}.gradum-dropdown>.gradum-popup>gradum-select-entry{padding:.5em}.gradum-dropdown>.gradum-popup>gradum-select-entry:not(:last-child){border-bottom:.1em solid #bdbdbd}.gradum-dropdown>gradum-select-entry{padding:.5em .7em;width:100%}.gradum-dropdown>gradum-select-entry:hover{background-color:#d7d7d7}.gradum-dropdown>gradum-select-entry:not(:last-child){border-bottom:.1em solid #bdbdbd}";
+  var css_248z$1$1 = ".gradum-dropdown{display:inline-block;position:relative}.gradum-dropdown>.gradum-popup{display:flex;flex-direction:column}.gradum-dropdown>gradum-select-entry{width:100%}";
   styleInject$1(css_248z$1$1);
 
   /**
@@ -34200,7 +34197,7 @@
           gradum(el).metadata?.set(value, flag);
   }
 
-  var css_248z$5 = ".physics-badges{display:flex;gap:2px;left:4px;pointer-events:none;position:absolute;top:4px}.physics-badges>*{align-items:center;background:#3b82f6;border-radius:50%;color:#fff;display:flex;font-size:10px;font-weight:700;height:16px;justify-content:center;line-height:1;width:16px}.physics-badges>.spacer{background:#f59e0b}";
+  var css_248z$5 = ".physics-badges{display:flex;pointer-events:none;position:absolute}";
   styleInject(css_248z$5);
 
   /** @description The key a role badge is attached under. */
@@ -34795,7 +34792,7 @@
       };
   })();
 
-  var css_248z$4 = ".sticky-line>svg{height:1px;left:0;overflow:visible;pointer-events:none;top:0;touch-action:none;width:1px}.sticky-line>*,.sticky-line>svg{position:absolute}.sticky-line>.handle{border:1px solid #000;border-radius:50%}.sticky-line-handle{background:#fff;box-sizing:border-box;left:0;position:absolute;top:0}";
+  var css_248z$4 = ".sticky-line>svg{height:1px;left:0;overflow:visible;pointer-events:none;top:0;touch-action:none;width:1px}.sticky-line>*,.sticky-line>svg{position:absolute}.sticky-line-handle{box-sizing:border-box;left:0;position:absolute;top:0}";
   styleInject(css_248z$4);
 
   //How close to its spot on the line an object has to be before it is left alone. Solvers run several times
@@ -35359,7 +35356,7 @@
   })();
   define(SelectionBoxHandle, "selection-box-handle");
 
-  var css_248z$3 = ".selection-box{border:1px dashed #3b82f6;box-sizing:border-box;display:none;left:0;pointer-events:none;position:absolute;top:0;z-index:10}body:not(.selecting) :is(.selection-box-handle){display:none}.selection-box-handle.unavailable{display:none}.selection-box-handle.rotate-handle{box-sizing:border-box;cursor:grab;height:24px;pointer-events:auto;position:absolute;width:24px}.selection-box-handle.rotate-handle:active{cursor:grabbing}.selection-box-handle.resize-handle{background-color:#fff;border:1px solid #3b82f6;border-radius:2px;box-sizing:border-box;cursor:pointer;height:10px;pointer-events:auto;position:absolute;width:10px}.selection-box-handle.edge-handle.horizontal{cursor:ew-resize}.selection-box-handle.edge-handle.vertical{cursor:ns-resize}";
+  var css_248z$3 = ".selection-box{box-sizing:border-box;display:none;left:0;pointer-events:none;position:absolute;top:0;z-index:10}body:not(.selecting) :is(.selection-box-handle){display:none}.selection-box-handle.unavailable{display:none}.selection-box-handle{box-sizing:border-box;pointer-events:auto;position:absolute}";
   styleInject(css_248z$3);
 
   /**
@@ -35417,6 +35414,29 @@
       if (trait !== undefined && trait !== null)
           return !!trait;
       return !!metadata.makeSignal(MetadataKey.modifiable).value;
+  }
+  /**
+   * @function resizeAxis
+   * @description Which way an object can be resized, from its `resizable` (see {@link MetadataKey}): `Axis.horizontal`
+   * or `Axis.vertical` for an object that resizes along that axis only, such as a clip in a timeline, `Axis.both` for
+   * `true`, and `Axis.none` when it cannot be resized, as {@link hasTrait} answers. The {@link ResizeTool} and the
+   * {@link SelectionBox}'s grips both read it. Read reactively.
+   * @param {object} el - The object.
+   * @param {GradumEvent} [e] - The event a tool is applied with, as {@link hasTrait} takes it.
+   * @param {object} [carrier] - The element carrying the tool in use, as {@link hasTrait} takes it.
+   * @returns {Axis} The axis the object resizes along.
+   *
+   * @example
+   * ```ts
+   * gradum(clip).metadata.set(Axis.horizontal, MetadataKey.resizable);
+   * resizeAxis(clip); // Axis.horizontal
+   * ```
+   */
+  function resizeAxis(el, e, carrier) {
+      if (!hasTrait(el, MetadataKey.resizable, e, carrier))
+          return Axis.none;
+      const trait = gradum(el).metadata?.get(MetadataKey.resizable);
+      return trait === Axis.horizontal || trait === Axis.vertical || trait === Axis.none ? trait : Axis.both;
   }
 
   /**
@@ -35568,8 +35588,8 @@
    * @template {GradumModel} [ModelType=GradumModel] - The type of its element's model.
    * @template {GradumEmitter} [EmitterType=GradumEmitter] - The type of its element's emitter.
    * @description Resize tool. Applies to any target that is `resizable`, or failing that `modifiable` (see
-   * {@link hasTrait}), and has a `resize(delta, anchor, keepRatio)` method, or else a `size` it can add the
-   * drag's movement to.
+   * {@link resizeAxis}), and has a `resize(delta, anchor, keepRatio)` method, or else a `size` it can add the
+   * drag's movement to. A target `resizable` along one axis only is resized along that axis.
    *
    * A target that needs to know when a drag begins or ends can also have `startResize(position)` and
    * `endResize(position)`. Deltas and positions are in the tool's {@link space}, scaled by default: the space the
@@ -35612,28 +35632,26 @@
           space = Space.scaled;
           /**
            * @description Whether the tool may resize an object: its `resizable` if set, and otherwise its `modifiable`
-           * (see {@link hasTrait}).
+           * (see {@link resizeAxis}).
            * @param {Node} el - The object the tool is applied to.
            * @param {GradumEvent} [e] - The event the tool is applied with, to leave the object alone when the press began
            * on a part of it that prevents modification, other than the element carrying this tool.
            * @returns {boolean} Whether the tool applies.
            */
           canResize(el, e) {
-              return hasTrait(el, MetadataKey.resizable, e, this.element);
+              return resizeAxis(el, e, this.element) !== Axis.none;
           }
           /**
-           * @description The change a drag makes to the target's size, kept to the tool's {@link axis}.
+           * @description The change a drag makes to the target's size, kept to the tool's {@link axis} and to the
+           * target's own.
            * @param {Point} delta - How far the pointer moved.
+           * @param {Axis} [targetAxis=Axis.both] - The way the target can be resized, as {@link resizeAxis} gives it.
            * @returns {Point} The part of it that applies.
            */
-          restrict(delta) {
-              if (this.axis === Axis.horizontal)
-                  return new Point(delta.x, 0);
-              if (this.axis === Axis.vertical)
-                  return new Point(0, delta.y);
-              if (this.axis === Axis.none)
-                  return new Point(0, 0);
-              return delta;
+          restrict(delta, targetAxis = Axis.both) {
+              const along = (axis) => (this.axis === Axis.both || this.axis === axis)
+                  && (targetAxis === Axis.both || targetAxis === axis);
+              return new Point(along(Axis.horizontal) ? delta.x : 0, along(Axis.vertical) ? delta.y : 0);
           }
           /**
            * @protected
@@ -35656,9 +35674,10 @@
           //Equivalent to gradum(tool).addToolBehavior("gradum-drag", "resize", (e, el) => {...});
           drag(e, el) {
               try {
-                  if (!this.canResize(el, e))
+                  const axis = resizeAxis(el, e, this.element);
+                  if (axis === Axis.none)
                       return Propagation.propagate;
-                  const delta = this.restrict(this.space === Space.screen ? e.deltaPosition : e.scaledDeltaPosition);
+                  const delta = this.restrict(this.space === Space.screen ? e.deltaPosition : e.scaledDeltaPosition, axis);
                   if ("resize" in el && typeof el.resize === "function")
                       el.resize(delta, this.anchor, e.keys.includes("Shift"));
                   else if ("size" in el && typeof el.size === "object")
@@ -35690,8 +35709,6 @@
       [Anchor.TopMiddle, Axis.vertical], [Anchor.BottomMiddle, Axis.vertical],
       [Anchor.CenterLeft, Axis.horizontal], [Anchor.CenterRight, Axis.horizontal]
   ];
-  //The point across the box from an anchor, which a resize grip on that anchor holds still.
-  const oppositeOf = (anchor) => AnchorPoint.pointToEnum(AnchorPoint.enumToPoint(anchor).mul(-1));
   /**
    * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its view.
    * @template {object} [DataType=object] - The type of its data.
@@ -35701,8 +35718,9 @@
    * {@link retarget}: it places itself according to {@link placement}, and follows the object from then on.
    *
    * It shows only the grips the object supports, read from its metadata as the tools read it (see
-   * {@link hasTrait}): the corner resize grips if it is `resizable`, the rotate grips if it is `rotatable`, and the
-   * edge grips its `edgeResizable` asks for, if it is resizable. A grip that does not apply has the class
+   * {@link hasTrait}): the corner resize grips if it is `resizable` every way, the rotate grips if it is
+   * `rotatable`, and the edge grips its `edgeResizable` asks for, along the axis it can be resized in (see
+   * {@link resizeAxis}). An object resizable along one axis only has that axis's edge grips by default. A grip that does not apply has the class
    * `unavailable`, and is hidden.
    */
   let SelectionBox = (() => {
@@ -35788,7 +35806,7 @@
               const handle = SelectionBoxHandle.create({ anchor, classes, tools: ResizeTool });
               for (const tool of gradum(handle).tools)
                   if (tool instanceof ResizeTool) {
-                      tool.anchor = oppositeOf(anchor);
+                      tool.anchor = AnchorPoint.pointToEnum(AnchorPoint.enumToPoint(anchor).mul(-1));
                       tool.axis = axis;
                   }
               return handle;
@@ -35844,15 +35862,17 @@
            * @returns {SelectionBoxHandle[]} The grips to show. The others are marked `unavailable`.
            */
           supportedHandles(target) {
-              const resizable = hasTrait(target, MetadataKey.resizable);
-              const edgeResizable = resizable && gradum(target).metadata?.makeSignal(MetadataKey.edgeResizable).value;
+              const axis = resizeAxis(target);
+              //Missing, the edges along the one axis the object resizes in, if there is one.
+              const asked = gradum(target).metadata?.makeSignal(MetadataKey.edgeResizable).value
+                  ?? (axis === Axis.both ? false : axis);
+              const covers = (value, edge) => value === true || value === Axis.both || value === edge;
               const handles = [];
-              if (resizable)
+              if (axis === Axis.both)
                   handles.push(...this.resizeHandles);
               if (hasTrait(target, MetadataKey.rotatable))
                   handles.push(...this.rotateHandles);
-              if (edgeResizable)
-                  handles.push(...this.edgeHandles.filter((_handle, index) => edgeResizable === true || edgeResizable === edges[index][1]));
+              handles.push(...this.edgeHandles.filter((_handle, index) => covers(asked, edges[index][1]) && covers(axis, edges[index][1])));
               return handles;
           }
           /**
@@ -36448,7 +36468,7 @@
   })();
   define(ToolglassSlot, "demo-toolglass-slot");
 
-  var css_248z$2 = ".demo-toolglass{-webkit-user-select:none;-moz-user-select:none;user-select:none;z-index:10}.toolglass-slot{align-items:center;background-color:hsla(0,0%,100%,.7);border:1px solid var(--line);border-radius:50%;box-shadow:0 4px 12px rgb(0 0 0/8%);box-sizing:border-box;display:flex;height:56px;justify-content:center;width:56px}.toolglass-slot:not(.filled){border-color:var(--muted);border-style:dashed}.toolglass-slot.targeted,.toolglass-slot:hover{background-color:var(--hover)}.toolglass-slot>.gradum-icon{display:block;height:20px;width:20px}.toolglass-slot svg{fill:var(--muted)}.toolglass-slot>span{font-size:10px;line-height:1.1;padding:4px;text-align:center}.toolglass-slot>span:empty{display:none}.toolglass-preview>demo-handle{background:url(assets/resize.svg) 50%/contain no-repeat;border:none;height:20px;margin:0;opacity:.5;width:20px}.toolglass-preview>demo-handle.rotate-handle{background-image:url(assets/rotate.svg)}.editing .toolglass-slot.filled{cursor:grab}.toolglass-edit{background-color:var(--surface);border:1px solid var(--line);border-radius:50%;box-shadow:0 2px 6px rgba(0,0,0,.12);box-sizing:border-box;cursor:pointer;height:30px;left:100px;padding:6px;position:absolute;top:0;transform:translate(-50%,-50%);width:30px}.toolglass-edit .gradum-icon{display:block;height:16px;margin:0;width:16px}.toolglass-edit svg{fill:var(--muted);stroke:none}.toolglass-edit:hover{background-color:var(--hover)}.editing>.toolglass-edit{background-color:var(--active)}.toolglass-curry{background-color:var(--surface);border:1px solid var(--line);border-radius:100px;box-shadow:0 2px 6px rgba(0,0,0,.12);box-sizing:border-box;color:var(--text);cursor:pointer;display:none;padding:6px 10px;position:absolute;transform:translate(-50%,-50%);-webkit-user-select:none;-moz-user-select:none;user-select:none;white-space:nowrap}.toolglass-curry>*{font-size:13px;font-weight:500;line-height:1;margin:0}.editing .toolglass-curry.shown{display:block}.toolglass-curry:hover{background-color:var(--active)}.toolglass-preview{opacity:.5;pointer-events:none;z-index:20}.toolglass-preview *{pointer-events:none!important}.toolglass-handle{background-color:var(--surface);border:1px solid var(--muted);border-radius:50%;box-shadow:0 2px 6px rgba(0,0,0,.12);box-sizing:border-box;cursor:grab;display:none;height:32px;position:absolute;transform:translate(-50%,-50%);width:32px}.pinned>.toolglass-handle{display:block}.toolglass-handle:active{cursor:grabbing}";
+  var css_248z$2 = ".demo-toolglass{-webkit-user-select:none;-moz-user-select:none;user-select:none;z-index:10}.toolglass-curry,.toolglass-edit,.toolglass-handle{box-sizing:border-box;position:absolute;transform:translate(-50%,-50%)}.toolglass-edit{top:0}.toolglass-curry{display:none}.editing .toolglass-curry.shown{display:block}.toolglass-handle{display:none}.pinned>.toolglass-handle{display:block}.toolglass-preview{pointer-events:none;z-index:20}.toolglass-preview *{pointer-events:none!important}";
   styleInject(css_248z$2);
 
   //A ring of slots, each holding a tool that acts on what is under it. Shown while space is held, or pinned on screen,
@@ -36914,7 +36934,7 @@
       };
   })();
 
-  var css_248z$1 = ".drag-copy{filter:drop-shadow(0 6px 12px rgb(0 0 0/18%));left:0;opacity:.9;pointer-events:none;position:fixed;top:0;z-index:1000}";
+  var css_248z$1 = ".drag-copy{left:0;pointer-events:none;position:fixed;top:0;z-index:1000}";
   styleInject(css_248z$1);
 
   /**
@@ -37348,7 +37368,7 @@
       }
   }
 
-  var css_248z = ".tool-bar{box-sizing:border-box;display:block;overflow:visible;position:relative}.toolbar-viewport{height:100%;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin;width:100%}.tool-bar.vertical>.toolbar-viewport{overflow-x:hidden;overflow-y:auto}.toolbar-track{align-content:flex-start;align-items:center;display:flex;flex-direction:row;flex-wrap:wrap;gap:6px}.tool-bar.vertical .toolbar-track{flex-direction:column}.toolbar-track>*{flex:none}.toolbar-drop-preview{opacity:.35;pointer-events:none}.toolbar-track>.drop-pending{display:none!important}.toolbar-divider{background-color:currentColor;border-radius:100px;flex:none;height:1.6em;margin:0 4px;opacity:.2;width:2px}.tool-bar.vertical .toolbar-divider{height:2px;margin:4px 0;width:1.6em}.toolbar-resize-handle{background-color:#fff;border:1px solid rgba(0,0,0,.25);border-radius:50%;height:12px;opacity:0;position:absolute;transform:translate(-50%,-50%);transition:opacity .12s ease;width:12px;z-index:1}.tool-bar:hover>.toolbar-resize-handle{opacity:1}";
+  var css_248z = ":where(.tool-bar){box-sizing:border-box;display:block;overflow:visible;position:relative}.toolbar-viewport{height:100%;overflow-x:auto;overflow-y:hidden;width:100%}.tool-bar.vertical>.toolbar-viewport{overflow-x:hidden;overflow-y:auto}.toolbar-track{align-content:flex-start;align-items:center;display:flex;flex-direction:row;flex-wrap:wrap}.tool-bar.vertical .toolbar-track{flex-direction:column}.toolbar-divider,.toolbar-track>*{flex:none}.toolbar-drop-preview{pointer-events:none}.toolbar-track>.drop-pending{display:none!important}.toolbar-resize-handle{position:absolute;transform:translate(-50%,-50%);z-index:1}";
   styleInject(css_248z);
 
   /**

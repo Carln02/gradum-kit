@@ -146,7 +146,7 @@ function styleInject(css, ref) {
   }
 }
 
-var css_248z = ".physics-badges{display:flex;gap:2px;left:4px;pointer-events:none;position:absolute;top:4px}.physics-badges>*{align-items:center;background:#3b82f6;border-radius:50%;color:#fff;display:flex;font-size:10px;font-weight:700;height:16px;justify-content:center;line-height:1;width:16px}.physics-badges>.spacer{background:#f59e0b}";
+var css_248z = ".physics-badges{display:flex;pointer-events:none;position:absolute}";
 styleInject(css_248z);
 
 /** @description The key a role badge is attached under. */

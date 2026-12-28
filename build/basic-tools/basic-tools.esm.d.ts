@@ -1,5 +1,5 @@
 import * as _gradum_kit_core from '@gradum-kit/core';
-import { GradumEvent, GradumView, GradumModel, GradumEmitter, GradumTool, Color, Propagation, GradumDragEvent, GradumMovable, GradumOperator, CloneElementOptions, Point, GradumInteractor, Delegate, GradumContextManager, Anchor, Axis, Space, ToolBehaviorOptions, GradumElement } from '@gradum-kit/core';
+import { GradumEvent, Axis, GradumView, GradumModel, GradumEmitter, GradumTool, Color, Propagation, GradumDragEvent, GradumMovable, GradumOperator, CloneElementOptions, Point, GradumInteractor, Delegate, GradumContextManager, Anchor, Space, ToolBehaviorOptions, GradumElement } from '@gradum-kit/core';
 
 /**
  * @callback GroupRepeatCheck
@@ -26,8 +26,10 @@ type SelectionBoxPlacement = "screen" | "beside" | "inside";
 declare module "@gradum-kit/core" {
     interface MetadataKeys {
         /**
-         * @description Whether the resize tool and the selection box's resize grips apply. When missing, the
-         * object's `modifiable` answers: see {@link hasTrait}.
+         * @description Whether, and which way, the resize tool and the selection box's resize grips apply: `true`
+         * (or `Axis.both`) for every way, `Axis.horizontal` (or `"horizontal"`) or `Axis.vertical` for that axis only,
+         * `false` (or `Axis.none`) for none. An object resizing along one axis gets no corner grips, and the resize
+         * tool keeps to its axis. When missing, the object's `modifiable` answers: see {@link resizeAxis}.
          */
         resizable: string;
         /**
@@ -42,9 +44,10 @@ declare module "@gradum-kit/core" {
         /** @description Whether the bucket tool paints the object. When missing, the object's `modifiable` answers. */
         paintable: string;
         /**
-         * @description Which edge grips the selection box shows: `true` for all four, `Axis.horizontal` (or `"horizontal"`) for the left
-         * and right ones, `Axis.vertical` for the top and bottom ones. Read as none when missing. They show only for an
-         * object that can be resized.
+         * @description Which edge grips the selection box shows: `true` (or `Axis.both`) for all four,
+         * `Axis.horizontal` (or `"horizontal"`) for the left and right ones, `Axis.vertical` for the top and bottom ones,
+         * `false` for none. They show only along the axis the object can be resized in (see {@link resizeAxis}). When
+         * missing, an object resizing along one axis has that axis's edge grips, and any other has none.
          */
         edgeResizable: string;
         /**
@@ -95,6 +98,24 @@ declare function isModificationPrevented(e: GradumEvent, el: object, carrier?: o
  * ```
  */
 declare function hasTrait(el: object, key: string, e?: GradumEvent, carrier?: object): boolean;
+/**
+ * @function resizeAxis
+ * @description Which way an object can be resized, from its `resizable` (see {@link MetadataKey}): `Axis.horizontal`
+ * or `Axis.vertical` for an object that resizes along that axis only, such as a clip in a timeline, `Axis.both` for
+ * `true`, and `Axis.none` when it cannot be resized, as {@link hasTrait} answers. The {@link ResizeTool} and the
+ * {@link SelectionBox}'s grips both read it. Read reactively.
+ * @param {object} el - The object.
+ * @param {GradumEvent} [e] - The event a tool is applied with, as {@link hasTrait} takes it.
+ * @param {object} [carrier] - The element carrying the tool in use, as {@link hasTrait} takes it.
+ * @returns {Axis} The axis the object resizes along.
+ *
+ * @example
+ * ```ts
+ * gradum(clip).metadata.set(Axis.horizontal, MetadataKey.resizable);
+ * resizeAxis(clip); // Axis.horizontal
+ * ```
+ */
+declare function resizeAxis(el: object, e?: GradumEvent, carrier?: object): Axis;
 
 /**
  * @template {object} [ElementType=object] - The type of the element it is attached to.
@@ -315,8 +336,8 @@ declare class GroupInteractor<ElementType extends object = object, ViewType exte
  * @template {GradumModel} [ModelType=GradumModel] - The type of its element's model.
  * @template {GradumEmitter} [EmitterType=GradumEmitter] - The type of its element's emitter.
  * @description Resize tool. Applies to any target that is `resizable`, or failing that `modifiable` (see
- * {@link hasTrait}), and has a `resize(delta, anchor, keepRatio)` method, or else a `size` it can add the
- * drag's movement to.
+ * {@link resizeAxis}), and has a `resize(delta, anchor, keepRatio)` method, or else a `size` it can add the
+ * drag's movement to. A target `resizable` along one axis only is resized along that axis.
  *
  * A target that needs to know when a drag begins or ends can also have `startResize(position)` and
  * `endResize(position)`. Deltas and positions are in the tool's {@link space}, scaled by default: the space the
@@ -343,7 +364,7 @@ declare class ResizeTool<ElementType extends object = object, ViewType extends G
     space: Space;
     /**
      * @description Whether the tool may resize an object: its `resizable` if set, and otherwise its `modifiable`
-     * (see {@link hasTrait}).
+     * (see {@link resizeAxis}).
      * @param {Node} el - The object the tool is applied to.
      * @param {GradumEvent} [e] - The event the tool is applied with, to leave the object alone when the press began
      * on a part of it that prevents modification, other than the element carrying this tool.
@@ -351,11 +372,13 @@ declare class ResizeTool<ElementType extends object = object, ViewType extends G
      */
     canResize(el: Node, e?: GradumEvent): boolean;
     /**
-     * @description The change a drag makes to the target's size, kept to the tool's {@link axis}.
+     * @description The change a drag makes to the target's size, kept to the tool's {@link axis} and to the
+     * target's own.
      * @param {Point} delta - How far the pointer moved.
+     * @param {Axis} [targetAxis=Axis.both] - The way the target can be resized, as {@link resizeAxis} gives it.
      * @returns {Point} The part of it that applies.
      */
-    restrict(delta: Point): Point;
+    restrict(delta: Point, targetAxis?: Axis): Point;
     /**
      * @protected
      * @description Where the pointer is, in the tool's {@link space}.
@@ -526,8 +549,9 @@ declare class SelectionBoxHandle<ViewType extends GradumView = GradumView<any, a
  * {@link retarget}: it places itself according to {@link placement}, and follows the object from then on.
  *
  * It shows only the grips the object supports, read from its metadata as the tools read it (see
- * {@link hasTrait}): the corner resize grips if it is `resizable`, the rotate grips if it is `rotatable`, and the
- * edge grips its `edgeResizable` asks for, if it is resizable. A grip that does not apply has the class
+ * {@link hasTrait}): the corner resize grips if it is `resizable` every way, the rotate grips if it is
+ * `rotatable`, and the edge grips its `edgeResizable` asks for, along the axis it can be resized in (see
+ * {@link resizeAxis}). An object resizable along one axis only has that axis's edge grips by default. A grip that does not apply has the class
  * `unavailable`, and is hidden.
  */
 declare class SelectionBox<ViewType extends GradumView = GradumView<any, any>, DataType extends object = object, ModelType extends GradumModel = GradumModel, EmitterType extends GradumEmitter = GradumEmitter<any>> extends GradumElement<ViewType, DataType, ModelType, EmitterType> {
@@ -628,5 +652,5 @@ declare class SelectionBoxOperator<ElementType extends Element = Element, ViewTy
     detach(): void;
 }
 
-export { BucketTool, DeleteTool, DragAndDrop, DragAndDropOperator, GroupInteractor, ResizeTool, RotateTool, SelectTool, SelectionBox, SelectionBoxHandle, SelectionBoxOperator, hasTrait, isModificationPrevented };
+export { BucketTool, DeleteTool, DragAndDrop, DragAndDropOperator, GroupInteractor, ResizeTool, RotateTool, SelectTool, SelectionBox, SelectionBoxHandle, SelectionBoxOperator, hasTrait, isModificationPrevented, resizeAxis };
 export type { GroupRepeatCheck, SelectionBoxPlacement };

@@ -17,14 +17,9 @@
     position: absolute;
 }
 
-.sticky-line > .handle {
-    border-radius: 50%;
-    border: 1px solid black;
-}
 .sticky-line-handle {
     position: absolute;
     top: 0;
     left: 0;
     box-sizing: border-box;
-    background: white;
 }

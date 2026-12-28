@@ -18,7 +18,7 @@ import {SelectionBoxHandle} from "./selectionBox.handle";
 import "./selectionBox.css";
 import {RotateTool} from "../rotate.tool";
 import {ResizeTool} from "../resize.tool";
-import {hasTrait} from "../basicTools.utils";
+import {hasTrait, resizeAxis} from "../basicTools.utils";
 import {SelectionBoxPlacement} from "../basicTools.types";
 
 //Module-level rather than a static: a private static makes TypeScript reduce `Gradum<this>` to `never`.
@@ -38,8 +38,9 @@ const edges: [Anchor, Axis][] = [
  * {@link retarget}: it places itself according to {@link placement}, and follows the object from then on.
  *
  * It shows only the grips the object supports, read from its metadata as the tools read it (see
- * {@link hasTrait}): the corner resize grips if it is `resizable`, the rotate grips if it is `rotatable`, and the
- * edge grips its `edgeResizable` asks for, if it is resizable. A grip that does not apply has the class
+ * {@link hasTrait}): the corner resize grips if it is `resizable` every way, the rotate grips if it is
+ * `rotatable`, and the edge grips its `edgeResizable` asks for, along the axis it can be resized in (see
+ * {@link resizeAxis}). An object resizable along one axis only has that axis's edge grips by default. A grip that does not apply has the class
  * `unavailable`, and is hidden.
  */
 class SelectionBox<
@@ -170,13 +171,16 @@ class SelectionBox<
      * @returns {SelectionBoxHandle[]} The grips to show. The others are marked `unavailable`.
      */
     protected supportedHandles(target: Node): SelectionBoxHandle[] {
-        const resizable = hasTrait(target, MetadataKey.resizable);
-        const edgeResizable = resizable && gradum(target).metadata?.makeSignal(MetadataKey.edgeResizable).value;
+        const axis = resizeAxis(target);
+        //Missing, the edges along the one axis the object resizes in, if there is one.
+        const asked = gradum(target).metadata?.makeSignal(MetadataKey.edgeResizable).value
+            ?? (axis === Axis.both ? false : axis);
+        const covers = (value: unknown, edge: Axis) => value === true || value === Axis.both || value === edge;
         const handles: SelectionBoxHandle[] = [];
-        if (resizable) handles.push(...this.resizeHandles);
+        if (axis === Axis.both) handles.push(...this.resizeHandles);
         if (hasTrait(target, MetadataKey.rotatable)) handles.push(...this.rotateHandles);
-        if (edgeResizable) handles.push(...this.edgeHandles.filter((_handle, index) =>
-            edgeResizable === true || edgeResizable === edges[index][1]));
+        handles.push(...this.edgeHandles.filter((_handle, index) =>
+            covers(asked, edges[index][1]) && covers(axis, edges[index][1])));
         return handles;
     }
 

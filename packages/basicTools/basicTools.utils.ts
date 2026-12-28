@@ -1,4 +1,4 @@
-import {gradum, GradumEvent, MetadataKey} from "@gradum-kit/core";
+import {Axis, gradum, GradumEvent, MetadataKey} from "@gradum-kit/core";
 import "./basicTools.types"; //Names the keys this package reads, such as `MetadataKey.resizable`
 
 /**
@@ -54,4 +54,27 @@ function hasTrait(el: object, key: string, e?: GradumEvent, carrier?: object): b
     return !!metadata.makeSignal(MetadataKey.modifiable).value;
 }
 
-export {hasTrait, isModificationPrevented};
+/**
+ * @function resizeAxis
+ * @description Which way an object can be resized, from its `resizable` (see {@link MetadataKey}): `Axis.horizontal`
+ * or `Axis.vertical` for an object that resizes along that axis only, such as a clip in a timeline, `Axis.both` for
+ * `true`, and `Axis.none` when it cannot be resized, as {@link hasTrait} answers. The {@link ResizeTool} and the
+ * {@link SelectionBox}'s grips both read it. Read reactively.
+ * @param {object} el - The object.
+ * @param {GradumEvent} [e] - The event a tool is applied with, as {@link hasTrait} takes it.
+ * @param {object} [carrier] - The element carrying the tool in use, as {@link hasTrait} takes it.
+ * @returns {Axis} The axis the object resizes along.
+ *
+ * @example
+ * ```ts
+ * gradum(clip).metadata.set(Axis.horizontal, MetadataKey.resizable);
+ * resizeAxis(clip); // Axis.horizontal
+ * ```
+ */
+function resizeAxis(el: object, e?: GradumEvent, carrier?: object): Axis {
+    if (!hasTrait(el, MetadataKey.resizable, e, carrier)) return Axis.none;
+    const trait = gradum(el).metadata?.get(MetadataKey.resizable);
+    return trait === Axis.horizontal || trait === Axis.vertical || trait === Axis.none ? trait : Axis.both;
+}
+
+export {hasTrait, isModificationPrevented, resizeAxis};

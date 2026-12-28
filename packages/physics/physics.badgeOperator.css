@@ -1,27 +1,6 @@
 .physics-badges {
     position: absolute;
-    top: 4px;
-    left: 4px;
     display: flex;
-    gap: 2px;
     /* A marker, not a target: presses go to the node underneath. */
     pointer-events: none;
-}
-
-.physics-badges > * {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 16px;
-    height: 16px;
-    border-radius: 50%;
-    font-size: 10px;
-    font-weight: 700;
-    line-height: 1;
-    color: white;
-    background: #3b82f6;
-}
-
-.physics-badges > .spacer {
-    background: #f59e0b;
 }
