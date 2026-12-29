@@ -11,7 +11,6 @@ import {GradumOperatorProperties} from "../operator/operator.types";
  * @category Interactor
  *
  * @extends {GradumOperatorProperties}
- * @template {object} ElementType - The type of the element.
  * @template {GradumView} ViewType - The element's view type, if any.
  * @template {GradumModel} ModelType - The element's model type, if any.
  * @template {GradumEmitter} EmitterType - The element's emitter type, if any.
@@ -25,11 +24,10 @@ import {GradumOperatorProperties} from "../operator/operator.types";
  * to `GradumEventManager.instance`.
  */
 type GradumInteractorProperties<
-    ElementType extends object = object,
     ViewType extends GradumView = GradumView,
     ModelType extends GradumModel = GradumModel,
     EmitterType extends GradumEmitter = GradumEmitter
-> = GradumOperatorProperties<ElementType, ViewType, ModelType, EmitterType> & {
+> = GradumOperatorProperties<ViewType, ModelType, EmitterType> & {
     manager?: GradumEventManager,
     toolName?: string,
     target?: Node,

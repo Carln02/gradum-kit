@@ -1755,6 +1755,184 @@ type DataSignalOptions = {
 };
 
 /**
+ * @class GradumEmitter
+ * @group MVC
+ * @category Emitter
+ *
+ * @template {GradumModel} ModelType - The element's MVC model type.
+ * @template {KeyType} DataKeyType - The key type of the MVC's model.
+ * @description The base MVC emitter class. Its role is basically an event bus. It allows the different parts of the
+ * MVC structure to fire events or listen to some, with various methods.
+ */
+declare class GradumEmitter<ModelType extends GradumModel = GradumModel, DataKeyType extends KeyType = KeyType> {
+    /**
+     * @description Map containing all custom callbacks.
+     * @protected
+     */
+    protected readonly callbacks: Map<string, Delegate<(...args: any[]) => void>>;
+    /**
+     * @description Map containing all data callbacks.
+     * @protected
+     */
+    protected readonly dataCallbacks: Map<FlatKeyType, Delegate<(value: any, ...keys: DataKeyType[]) => void>>;
+    /**
+     * @description The attached MVC model.
+     */
+    model?: ModelType;
+    /**
+     * @description What each piece subscribed while the emitter was attributing to it, so
+     * {@link GradumEmitter.removeFor} can take exactly those back. Weak, so a piece that is simply
+     * dropped takes its entry with it.
+     * @protected
+     */
+    protected readonly owned: WeakMap<object, {
+        events: [string, (...args: any[]) => void][];
+        keys: [FlatKeyType, (...args: any[]) => void][];
+    }>;
+    /**
+     * @description Whoever is being attributed to right now, if anyone.
+     * @protected
+     */
+    protected owner?: object;
+    /**
+     * @constructor
+     * @description Create an emitter, optionally bound to a model so key-path events can be fired against it.
+     * @param {ModelType} [model] - The model whose key changes this emitter relays.
+     */
+    constructor(model?: ModelType);
+    /**
+     * @function add
+     * @description Register a callback for the given event name.
+     * @param {string} event - The event name.
+     * @param {(...args: any[]) => void} callback - The callback to invoke when the event fires.
+     */
+    add(event: string, callback: (...args: any[]) => void): void;
+    /**
+     * @function remove
+     * @description Remove a specific callback from the given event, or all callbacks if omitted.
+     * @param {string} event - The event name.
+     * @param {(...args: any[]) => void} [callback] - The callback to remove. If omitted,
+     * all callbacks for the event are removed.
+     */
+    remove(event: string, callback?: (...args: any[]) => void): void;
+    /**
+     * @function fire
+     * @description Trigger all callbacks registered for the given event name.
+     * @param {string} event - The event name.
+     * @param {...any[]} args - Arguments passed to each callback.
+     * @returns {any} What the callbacks returned — the last one to return anything wins — or `undefined`
+     * when none did. Lets a caller learn the outcome of what it fired, rather than only that it fired.
+     */
+    fire(event: string, ...args: any[]): any;
+    /**
+     * @function addKey
+     * @description Register a callback fired when the entry at the given key path changes in the model.
+     * The callback receives the new value as its first argument, followed by the key path as spread arguments.
+     * @param {(value: any, ...keys: DataKeyType[]) => void} callback - The callback to register.
+     * @param {...DataKeyType[]} keys - Ordered path from outermost to innermost key.
+     */
+    addKey(callback: (value: any, ...keys: DataKeyType[]) => void, ...keys: DataKeyType[]): void;
+    /**
+     * @function removeKey
+     * @description Remove a specific callback for the given key path, or all callbacks if omitted.
+     * @param {(value: any, ...keys: DataKeyType[]) => void} [callback] - The callback to remove. If omitted,
+     * all callbacks for this path are removed.
+     * @param {...DataKeyType[]} keys - Ordered path from outermost to innermost key.
+     */
+    removeKey(callback: (value: any, ...keys: DataKeyType[]) => void, ...keys: DataKeyType[]): void;
+    /**
+     * @function fireKey
+     * @description Trigger all callbacks registered for the given key path.
+     * Called automatically when the model fires a change notification at this path.
+     * @param {any} value - The new value at the key path.
+     * @param {...DataKeyType[]} keys - Ordered path from outermost to innermost key.
+     */
+    fireKey(value: any, ...keys: DataKeyType[]): void;
+    /**
+     * @function attributeTo
+     * @description Run some work and remember that whatever it subscribes belongs to `owner`, so
+     * {@link GradumEmitter.removeFor} can take it back later. What the MVC wiring runs a piece's setup
+     * inside, so an operator writing `this.emitter.add(...)` in `setupChangedCallbacks` is on the record
+     * without having to say whose it is.
+     *
+     * Nests safely: the previous owner is restored afterwards, whether the work returns or throws.
+     * @template Type - What the work returns.
+     * @param {object} owner - The piece to attribute to.
+     * @param {() => Type} work - The work to run.
+     * @returns {Type} Whatever the work returned.
+     */
+    attributeTo<Type>(owner: object, work: () => Type): Type;
+    /**
+     * @function removeFor
+     * @description Take back everything a piece subscribed through
+     * {@link GradumEmitter.attributeTo}. What a piece being detached calls, so it stops hearing about
+     * things — unbinding its listeners is not enough on its own, since this is the other way a piece
+     * listens, and a detached piece is one whose model and view are about to be taken away.
+     * @param {object} owner - The piece to forget.
+     */
+    removeFor(owner: object): void;
+    /**
+     * @description The record kept for a piece, started if it has none yet.
+     * @param {object} owner - The piece to look up.
+     * @returns {object} Its record.
+     * @protected
+     */
+    protected record(owner: object): {
+        events: [string, (...args: any[]) => void][];
+        keys: [FlatKeyType, (...args: any[]) => void][];
+    };
+    /**
+     * @protected
+     * @function resolveFlatKey
+     * @description Convert a key path to a stable flat string key for internal storage lookup. Joins with `"|"`.
+     * @param {DataKeyType[]} keys - The key path to flatten.
+     * @returns {FlatKeyType} The flat key, suitable for use as a map key.
+     */
+    protected resolveFlatKey(keys: DataKeyType[]): FlatKeyType;
+}
+
+/**
+ * @group MVC
+ * @category Model
+ */
+type MvcBlocksType<Type extends "array" | "map" = "map", BlockType extends object = object> = Type extends "map" ? Map<string, BlockType> : BlockType[];
+/**
+ * @group MVC
+ * @category Model
+ */
+type MvcBlockKeyType<Type extends "array" | "map" = "map"> = Type extends "map" ? string : number;
+/**
+ * @group MVC
+ * @category Model
+ */
+type MvcFlatKeyType<B extends "array" | "map"> = B extends "array" ? number : string;
+/**
+ * @type {GradumViewProperties}
+ * @group MVC
+ * @category View
+ *
+ * @template {GradumModel} ModelType - The element's model type.
+ * @template {GradumEmitter} EmitterType - The element's emitter type.
+ * @description Properties used to construct a {@link GradumView}.
+ * @property {ModelType} [model] - The model the view reads from. Omit for a view with no state of its own.
+ * @property {EmitterType} [emitter] - The emitter shared with the element and its operators.
+ */
+type GradumViewProperties<ModelType extends GradumModel = GradumModel, EmitterType extends GradumEmitter = GradumEmitter> = {
+    model?: ModelType;
+    emitter?: EmitterType;
+};
+/**
+ * @type {GradumPieceProperties}
+ * @group MVC
+ * @category View
+ *
+ * @template {object} Type - The piece.
+ * @description What `create` and `curry` take for a view, operator, interactor, tool, constrainer or handler: any of
+ * its fields. Not its element, view, model or emitter: a piece is given those when it is attached to an element.
+ */
+type GradumPieceProperties<Type extends object = object> = Partial<Omit<Type, "element" | "view" | "model" | "emitter">>;
+
+/**
  * @class GradumHandler
  * @group MVC
  * @category Handler
@@ -1781,6 +1959,40 @@ declare class GradumHandler<ModelType extends GradumModel = GradumModel> {
      * @description Whether {@link GradumHandler.initialize} has run.
      */
     initialized: boolean;
+    /**
+     * @function create
+     * @static
+     * @description Build a handler with the given values, attached to nothing yet. It does nothing until it is
+     * added to an element or a model, which gives it its model, and initializes it as a handler listed by class
+     * would be. The values are assigned after the handler's own field initializers, so they win over them.
+     * @template {{prototype: object}} This - The class `create` is called on.
+     * @param {GradumPieceProperties} [properties={}] - The values to assign, by field name.
+     * @returns {object} The handler, typed as the class this was called on.
+     * @example
+     * ```ts
+     * Notes.create({handlers: NotesHandler.create({limit: 20})});
+     * ```
+     */
+    static create<This extends {
+        prototype: object;
+    }>(this: This, properties?: GradumPieceProperties<This["prototype"]>): This["prototype"];
+    /**
+     * @function curry
+     * @static
+     * @description The class with some of its values set in advance: a subclass, used wherever the class is, whose
+     * instances each start with those values. Suits a class position, such as `defaultProperties`, where each
+     * element needs its own instance. It keeps the class's name, so its instances are given the same key.
+     * @template {{prototype: object}} This - The class `curry` is called on.
+     * @param {GradumPieceProperties} [properties={}] - The values each instance starts with, by field name.
+     * @returns {This} The subclass.
+     * @example
+     * ```ts
+     * static defaultProperties = {handlers: NotesHandler.curry({limit: 20})};
+     * ```
+     */
+    static curry<This extends {
+        prototype: object;
+    } & (new (...args: any[]) => object)>(this: This, properties?: GradumPieceProperties<This["prototype"]>): This;
     /**
      * @constructor
      * @description Create a handler. Handlers are normally constructed without arguments — the MVC wiring
@@ -2509,8 +2721,8 @@ declare class GradumModel<DataType = any, DataKeyType extends KeyType = any, IdT
     forEach(callback: (value: any, key: DataKeyType, model: this) => void, thisArg?: any): void;
     /**
      * @function initialize
-     * @description Fire change notifications for all existing keys, marking the model as initialized.
-     * No-op if already initialized or if data is empty.
+     * @description Initialize the model's handlers, then fire change notifications for all existing keys, marking
+     * the model as initialized. No-op if already initialized or if data is empty.
      */
     initialize(): void;
     /**
@@ -2749,7 +2961,10 @@ declare class GradumModel<DataType = any, DataKeyType extends KeyType = any, IdT
     getHandler(key: string): GradumHandler;
     /**
      * @function addHandler
-     * @description Registers a GradumHandler for the given key.
+     * @description Register a handler on this model, under its `keyName`, or the key derived from its class when it
+     * has none: its class name without the `Handler` suffix, so `NotesHandler` is found at `"notes"`. A handler
+     * that has no model yet is given this one. It is initialized now if the model already is, otherwise when the
+     * model initializes.
      * @param {GradumHandler} handler - The handler instance to register.
      */
     addHandler(handler: GradumHandler): void;
@@ -2842,177 +3057,6 @@ declare class GradumModel<DataType = any, DataKeyType extends KeyType = any, IdT
 }
 
 /**
- * @class GradumEmitter
- * @group MVC
- * @category Emitter
- *
- * @template {GradumModel} ModelType - The element's MVC model type.
- * @template {KeyType} DataKeyType - The key type of the MVC's model.
- * @description The base MVC emitter class. Its role is basically an event bus. It allows the different parts of the
- * MVC structure to fire events or listen to some, with various methods.
- */
-declare class GradumEmitter<ModelType extends GradumModel = GradumModel, DataKeyType extends KeyType = KeyType> {
-    /**
-     * @description Map containing all custom callbacks.
-     * @protected
-     */
-    protected readonly callbacks: Map<string, Delegate<(...args: any[]) => void>>;
-    /**
-     * @description Map containing all data callbacks.
-     * @protected
-     */
-    protected readonly dataCallbacks: Map<FlatKeyType, Delegate<(value: any, ...keys: DataKeyType[]) => void>>;
-    /**
-     * @description The attached MVC model.
-     */
-    model?: ModelType;
-    /**
-     * @description What each piece subscribed while the emitter was attributing to it, so
-     * {@link GradumEmitter.removeFor} can take exactly those back. Weak, so a piece that is simply
-     * dropped takes its entry with it.
-     * @protected
-     */
-    protected readonly owned: WeakMap<object, {
-        events: [string, (...args: any[]) => void][];
-        keys: [FlatKeyType, (...args: any[]) => void][];
-    }>;
-    /**
-     * @description Whoever is being attributed to right now, if anyone.
-     * @protected
-     */
-    protected owner?: object;
-    /**
-     * @constructor
-     * @description Create an emitter, optionally bound to a model so key-path events can be fired against it.
-     * @param {ModelType} [model] - The model whose key changes this emitter relays.
-     */
-    constructor(model?: ModelType);
-    /**
-     * @function add
-     * @description Register a callback for the given event name.
-     * @param {string} event - The event name.
-     * @param {(...args: any[]) => void} callback - The callback to invoke when the event fires.
-     */
-    add(event: string, callback: (...args: any[]) => void): void;
-    /**
-     * @function remove
-     * @description Remove a specific callback from the given event, or all callbacks if omitted.
-     * @param {string} event - The event name.
-     * @param {(...args: any[]) => void} [callback] - The callback to remove. If omitted,
-     * all callbacks for the event are removed.
-     */
-    remove(event: string, callback?: (...args: any[]) => void): void;
-    /**
-     * @function fire
-     * @description Trigger all callbacks registered for the given event name.
-     * @param {string} event - The event name.
-     * @param {...any[]} args - Arguments passed to each callback.
-     * @returns {any} What the callbacks returned — the last one to return anything wins — or `undefined`
-     * when none did. Lets a caller learn the outcome of what it fired, rather than only that it fired.
-     */
-    fire(event: string, ...args: any[]): any;
-    /**
-     * @function addKey
-     * @description Register a callback fired when the entry at the given key path changes in the model.
-     * The callback receives the new value as its first argument, followed by the key path as spread arguments.
-     * @param {(value: any, ...keys: DataKeyType[]) => void} callback - The callback to register.
-     * @param {...DataKeyType[]} keys - Ordered path from outermost to innermost key.
-     */
-    addKey(callback: (value: any, ...keys: DataKeyType[]) => void, ...keys: DataKeyType[]): void;
-    /**
-     * @function removeKey
-     * @description Remove a specific callback for the given key path, or all callbacks if omitted.
-     * @param {(value: any, ...keys: DataKeyType[]) => void} [callback] - The callback to remove. If omitted,
-     * all callbacks for this path are removed.
-     * @param {...DataKeyType[]} keys - Ordered path from outermost to innermost key.
-     */
-    removeKey(callback: (value: any, ...keys: DataKeyType[]) => void, ...keys: DataKeyType[]): void;
-    /**
-     * @function fireKey
-     * @description Trigger all callbacks registered for the given key path.
-     * Called automatically when the model fires a change notification at this path.
-     * @param {any} value - The new value at the key path.
-     * @param {...DataKeyType[]} keys - Ordered path from outermost to innermost key.
-     */
-    fireKey(value: any, ...keys: DataKeyType[]): void;
-    /**
-     * @function attributeTo
-     * @description Run some work and remember that whatever it subscribes belongs to `owner`, so
-     * {@link GradumEmitter.removeFor} can take it back later. What the MVC wiring runs a piece's setup
-     * inside, so an operator writing `this.emitter.add(...)` in `setupChangedCallbacks` is on the record
-     * without having to say whose it is.
-     *
-     * Nests safely: the previous owner is restored afterwards, whether the work returns or throws.
-     * @template Type - What the work returns.
-     * @param {object} owner - The piece to attribute to.
-     * @param {() => Type} work - The work to run.
-     * @returns {Type} Whatever the work returned.
-     */
-    attributeTo<Type>(owner: object, work: () => Type): Type;
-    /**
-     * @function removeFor
-     * @description Take back everything a piece subscribed through
-     * {@link GradumEmitter.attributeTo}. What a piece being detached calls, so it stops hearing about
-     * things — unbinding its listeners is not enough on its own, since this is the other way a piece
-     * listens, and a detached piece is one whose model and view are about to be taken away.
-     * @param {object} owner - The piece to forget.
-     */
-    removeFor(owner: object): void;
-    /**
-     * @description The record kept for a piece, started if it has none yet.
-     * @param {object} owner - The piece to look up.
-     * @returns {object} Its record.
-     * @protected
-     */
-    protected record(owner: object): {
-        events: [string, (...args: any[]) => void][];
-        keys: [FlatKeyType, (...args: any[]) => void][];
-    };
-    /**
-     * @protected
-     * @function resolveFlatKey
-     * @description Convert a key path to a stable flat string key for internal storage lookup. Joins with `"|"`.
-     * @param {DataKeyType[]} keys - The key path to flatten.
-     * @returns {FlatKeyType} The flat key, suitable for use as a map key.
-     */
-    protected resolveFlatKey(keys: DataKeyType[]): FlatKeyType;
-}
-
-/**
- * @group MVC
- * @category Model
- */
-type MvcBlocksType<Type extends "array" | "map" = "map", BlockType extends object = object> = Type extends "map" ? Map<string, BlockType> : BlockType[];
-/**
- * @group MVC
- * @category Model
- */
-type MvcBlockKeyType<Type extends "array" | "map" = "map"> = Type extends "map" ? string : number;
-/**
- * @group MVC
- * @category Model
- */
-type MvcFlatKeyType<B extends "array" | "map"> = B extends "array" ? number : string;
-/**
- * @type {GradumViewProperties}
- * @group MVC
- * @category View
- *
- * @template {object} ElementType - The type of the element the view renders.
- * @template {GradumModel} ModelType - The element's model type.
- * @template {GradumEmitter} EmitterType - The element's emitter type.
- * @description Properties used to construct a {@link GradumView}.
- * @property {ElementType} element - The element this view renders into.
- * @property {ModelType} [model] - The model the view reads from. Omit for a view with no state of its own.
- * @property {EmitterType} [emitter] - The emitter shared with the element and its operators.
- */
-type GradumViewProperties<ElementType extends object = object, ModelType extends GradumModel = GradumModel, EmitterType extends GradumEmitter = GradumEmitter> = {
-    element: ElementType;
-    model?: ModelType;
-    emitter?: EmitterType;
-};
-
-/**
  * @internal
  * @description Anything an MVC piece can tear down when it is detached, such as a {@link GradumObserver}.
  */
@@ -3033,7 +3077,8 @@ type OwnedDisposable = {
  */
 declare class GradumView<ElementType extends object = object, ModelType extends GradumModel = GradumModel, EmitterType extends GradumEmitter = GradumEmitter> {
     /**
-     * @description The main component this view is attached to.
+     * @description The main component this view is attached to. Set when the view is attached to an element, and
+     * cleared when it is taken off.
      */
     element: ElementType;
     /**
@@ -3045,10 +3090,46 @@ declare class GradumView<ElementType extends object = object, ModelType extends 
      */
     emitter?: EmitterType;
     /**
-     * @constructor
-     * @param {GradumViewProperties<ElementType, ModelType, EmitterType>} properties - Properties to initialize the view with.
+     * @function create
+     * @static
+     * @description Build a view with the given values, attached to nothing yet. It does nothing until it is
+     * attached to an element, which gives it its element, view, model and emitter, and initializes it as a view
+     * listed by class would be. The values are assigned after the view's own field initializers, so they win
+     * over them.
+     * @template {{prototype: object}} This - The class `create` is called on.
+     * @param {GradumPieceProperties} [properties={}] - The values to assign, by field name.
+     * @returns {object} The view, typed as the class this was called on.
+     * @example
+     * ```ts
+     * Timeline.create({operators: SelectionBoxOperator.create({boxProperties: {placement: "inside"}})});
+     * ```
      */
-    constructor(properties: GradumViewProperties<ElementType, ModelType, EmitterType>);
+    static create<This extends {
+        prototype: object;
+    }>(this: This, properties?: GradumPieceProperties<This["prototype"]>): This["prototype"];
+    /**
+     * @function curry
+     * @static
+     * @description The class with some of its values set in advance: a subclass, used wherever the class is, whose
+     * instances each start with those values. Suits a class position, such as `defaultProperties`, where each
+     * element needs its own instance. It keeps the class's name, so its instances are given the same key.
+     * @template {{prototype: object}} This - The class `curry` is called on.
+     * @param {GradumPieceProperties} [properties={}] - The values each instance starts with, by field name.
+     * @returns {This} The subclass.
+     * @example
+     * ```ts
+     * static defaultProperties = {operators: SelectionBoxOperator.curry({boxProperties: {placement: "inside"}})};
+     * ```
+     */
+    static curry<This extends {
+        prototype: object;
+    } & (new (...args: any[]) => object)>(this: This, properties?: GradumPieceProperties<This["prototype"]>): This;
+    /**
+     * @constructor
+     * @param {GradumViewProperties<ModelType, EmitterType>} [properties={}] - Properties to initialize the
+     * view with. Its element is not one of them: the view is given it when it is attached.
+     */
+    constructor(properties?: GradumViewProperties<ModelType, EmitterType>);
     /**
      * @function setup
      * @description Called in the constructor. Use for setup that should happen at instantiation,
@@ -3147,7 +3228,6 @@ declare class GradumView<ElementType extends object = object, ModelType extends 
  * @category Operator
  *
  * @extends {GradumViewProperties}
- * @template {object} ElementType - The type of the element.
  * @template {GradumView} ViewType - The element's view type, if any.
  * @template {GradumModel} ModelType - The element's model type, if any.
  * @template {GradumEmitter} EmitterType - The element's emitter type, if any.
@@ -3155,7 +3235,7 @@ declare class GradumView<ElementType extends object = object, ModelType extends 
  * @description  Options used to create a new {@link GradumOperator} attached to an element.
  * @property {ViewType} [view] - The MVC view.
  */
-type GradumOperatorProperties<ElementType extends object = object, ViewType extends GradumView = GradumView, ModelType extends GradumModel = GradumModel, EmitterType extends GradumEmitter = GradumEmitter> = GradumViewProperties<ElementType, ModelType, EmitterType> & {
+type GradumOperatorProperties<ViewType extends GradumView = GradumView, ModelType extends GradumModel = GradumModel, EmitterType extends GradumEmitter = GradumEmitter> = GradumViewProperties<ModelType, EmitterType> & {
     view?: ViewType;
 };
 
@@ -3206,7 +3286,8 @@ declare class GradumOperator<ElementType extends object = object, ViewType exten
      */
     keyName: string;
     /**
-     * @description The element it is bound to.
+     * @description The element it is bound to. Set when the operator is attached to an element, and cleared when
+     * it is taken off.
      */
     element: ElementType;
     /**
@@ -3222,13 +3303,47 @@ declare class GradumOperator<ElementType extends object = object, ViewType exten
      */
     emitter: EmitterType;
     /**
-     * @constructor
-     * @description Create an operator bound to an element. The view, model, and emitter default to the
-     * element's own, so an operator shares them rather than owning any state itself.
-     * @param {GradumOperatorProperties} properties - The element to attach to, plus optional view, model, and
-     * emitter overrides.
+     * @function create
+     * @static
+     * @description Build a operator with the given values, attached to nothing yet. It does nothing until it is
+     * attached to an element, which gives it its element, view, model and emitter, and initializes it as a operator
+     * listed by class would be. The values are assigned after the operator's own field initializers, so they win
+     * over them.
+     * @template {{prototype: object}} This - The class `create` is called on.
+     * @param {GradumPieceProperties} [properties={}] - The values to assign, by field name.
+     * @returns {object} The operator, typed as the class this was called on.
+     * @example
+     * ```ts
+     * Timeline.create({operators: SelectionBoxOperator.create({boxProperties: {placement: "inside"}})});
+     * ```
      */
-    constructor(properties: GradumOperatorProperties<ElementType, ViewType, ModelType, EmitterType>);
+    static create<This extends {
+        prototype: object;
+    }>(this: This, properties?: GradumPieceProperties<This["prototype"]>): This["prototype"];
+    /**
+     * @function curry
+     * @static
+     * @description The class with some of its values set in advance: a subclass, used wherever the class is, whose
+     * instances each start with those values. Suits a class position, such as `defaultProperties`, where each
+     * element needs its own instance. It keeps the class's name, so its instances are given the same key.
+     * @template {{prototype: object}} This - The class `curry` is called on.
+     * @param {GradumPieceProperties} [properties={}] - The values each instance starts with, by field name.
+     * @returns {This} The subclass.
+     * @example
+     * ```ts
+     * static defaultProperties = {operators: SelectionBoxOperator.curry({boxProperties: {placement: "inside"}})};
+     * ```
+     */
+    static curry<This extends {
+        prototype: object;
+    } & (new (...args: any[]) => object)>(this: This, properties?: GradumPieceProperties<This["prototype"]>): This;
+    /**
+     * @constructor
+     * @description Create an operator. It is bound to an element when it is attached to one, and shares that
+     * element's view, model, and emitter rather than owning any state itself.
+     * @param {GradumOperatorProperties} [properties={}] - Optional view, model, and emitter overrides.
+     */
+    constructor(properties?: GradumOperatorProperties<ViewType, ModelType, EmitterType>);
     /**
      * @function setup
      * @description Called in the constructor. Use for setup that should happen at instantiation,
@@ -3545,7 +3660,6 @@ type ListenerOptions = AddEventListenerOptions & {
  * @category Interactor
  *
  * @extends {GradumOperatorProperties}
- * @template {object} ElementType - The type of the element.
  * @template {GradumView} ViewType - The element's view type, if any.
  * @template {GradumModel} ModelType - The element's model type, if any.
  * @template {GradumEmitter} EmitterType - The element's emitter type, if any.
@@ -3558,7 +3672,7 @@ type ListenerOptions = AddEventListenerOptions & {
  * @property {GradumEventManager} [manager] - The event manager instance the listeners should register against. Defaults
  * to `GradumEventManager.instance`.
  */
-type GradumInteractorProperties<ElementType extends object = object, ViewType extends GradumView = GradumView, ModelType extends GradumModel = GradumModel, EmitterType extends GradumEmitter = GradumEmitter> = GradumOperatorProperties<ElementType, ViewType, ModelType, EmitterType> & {
+type GradumInteractorProperties<ViewType extends GradumView = GradumView, ModelType extends GradumModel = GradumModel, EmitterType extends GradumEmitter = GradumEmitter> = GradumOperatorProperties<ViewType, ModelType, EmitterType> & {
     manager?: GradumEventManager;
     toolName?: string;
     target?: Node;
@@ -3587,7 +3701,8 @@ declare class GradumInteractor<ElementType extends object = object, ViewType ext
     keyName: string;
     private _target;
     /**
-     * @description The node the interactor's `@listener` methods are bound to. Defaults to the element itself.
+     * @description The node the interactor's `@listener` methods are bound to. Defaults to the element it is
+     * attached to, or the node behind it: attached to another element, it listens there.
      *
      * It can be changed at any point: assigning after the interactor has initialized takes the listeners off
      * the old node and binds them to the new one, so an interactor can follow a target that is only known
@@ -3614,13 +3729,13 @@ declare class GradumInteractor<ElementType extends object = object, ViewType ext
     readonly options: ListenerOptions;
     /**
      * @constructor
-     * @description Create an interactor bound to an element. Anything omitted from `properties` falls back to
-     * the value already declared on the instance, then to a default — the event manager to
-     * {@link GradumEventManager.instance}, and the listener options to an empty object.
-     * @param {GradumInteractorProperties} properties - The element to attach to, plus the tool name, target,
-     * event manager, and listener options.
+     * @description Create an interactor, bound to an element when it is attached to one. Anything omitted from
+     * `properties` falls back to the value already declared on the instance, then to a default — the event
+     * manager to {@link GradumEventManager.instance}, and the listener options to an empty object.
+     * @param {GradumInteractorProperties} [properties={}] - The tool name, target, event manager, and listener
+     * options.
      */
-    constructor(properties: GradumInteractorProperties<ElementType, ViewType, ModelType, EmitterType>);
+    constructor(properties?: GradumInteractorProperties<ViewType, ModelType, EmitterType>);
 }
 
 /**
@@ -3948,7 +4063,6 @@ type ToolBehaviorOptions = {
  * @extends GradumOperatorProperties
  * @extends MakeToolOptions
  *
- * @template {object} ElementType - The type of the element.
  * @template {GradumView} ViewType - The element's view type, if any.
  * @template {GradumModel} ModelType - The element's model type, if any.
  * @template {GradumEmitter} EmitterType - The element's emitter type, if any.
@@ -3957,7 +4071,7 @@ type ToolBehaviorOptions = {
  * @property {string} [toolName] - The name of the tool.
  * @property {Node} [embeddedTarget] - If the tool is embedded, its target.
  */
-type GradumToolProperties<ElementType extends object = object, ViewType extends GradumView = GradumView, ModelType extends GradumModel = GradumModel, EmitterType extends GradumEmitter = GradumEmitter> = GradumOperatorProperties<ElementType, ViewType, ModelType, EmitterType> & MakeToolOptions & {
+type GradumToolProperties<ViewType extends GradumView = GradumView, ModelType extends GradumModel = GradumModel, EmitterType extends GradumEmitter = GradumEmitter> = GradumOperatorProperties<ViewType, ModelType, EmitterType> & MakeToolOptions & {
     toolName?: string;
     embeddedTarget?: Node;
 };
@@ -4061,32 +4175,56 @@ declare class GradumTool<ElementType extends object = object, ViewType extends G
     activeClassesTarget: Element;
     /**
      * @constructor
-     * @description Create a tool bound to an element. Anything omitted from `properties` falls back to the
-     * value already declared on the instance, then to a default — the event manager to
-     * {@link GradumEventManager.instance}, the activation event to the default click name, and the click mode
-     * to `ClickMode.left`.
-     * @param {GradumToolProperties} properties - The element to attach to, plus the tool name, embedded
-     * target, activation event, click mode, mapped key, and the activation and engagement callbacks.
+     * @description Create a tool, carried by an element once it is attached to one. Anything omitted from
+     * `properties` falls back to the value already declared on the instance, then to a default — the event
+     * manager to {@link GradumEventManager.instance}, the activation event to the default click name, and the
+     * click mode to `ClickMode.left`.
+     * @param {GradumToolProperties} [properties={}] - The tool name, embedded target, activation event, click
+     * mode, mapped key, and the activation and engagement callbacks.
      */
-    constructor(properties: GradumToolProperties<ElementType, ViewType, ModelType, EmitterType>);
+    constructor(properties?: GradumToolProperties<ViewType, ModelType, EmitterType>);
+    /**
+     * @function create
+     * @static
+     * @override
+     * @description Build a tool with the given values, carried by nothing yet: the tool of the element it is
+     * attached to, configured for that element. Settings such as `anchor` or `axis` belong to each carrier, so this
+     * is the way to give one carrier its own. For a tool with an identity of its own, its own `toolName` and its
+     * own {@link toolSignal} values, use {@link GradumTool.curry}.
+     *
+     * *Note: a {@link toolSignal} given here warns. Those values are shared by every element carrying the tool's
+     * name, and the first one to initialize sets them, so the value would be lost on all but the first.*
+     * @template {{prototype: object}} This - The class `create` is called on.
+     * @param {GradumPieceProperties} [properties={}] - The values to assign, by field name.
+     * @returns {object} The tool, typed as the class this was called on.
+     * @example
+     * ```ts
+     * SelectionBoxHandle.create({tools: ResizeTool.create({anchor: Anchor.TopLeft, axis: Axis.horizontal})});
+     * ```
+     */
+    static create<This extends {
+        prototype: object;
+    }>(this: This, properties?: GradumPieceProperties<This["prototype"]>): This["prototype"];
     /**
      * @static
      * @function curry
-     * @template {new (...args: any[]) => GradumTool} Type - The tool class this is called on.
+     * @template {{prototype: object}} This - The tool class this is called on.
      * @description Create a variation of this tool with some of its properties set in advance. The variation is a
      * tool class of its own, with its own name, so it can be used next to the original and curried again.
-     * @param {CurryToolProperties<InstanceType<Type>>} [properties={}] - The values to assign to each new instance, over the
+     * @param {CurryToolProperties} [properties={}] - The values to assign to each new instance, over the
      * tool's own defaults. A `toolName` is generated from the original's when not given, and `keyName` defaults to
      * the `toolName`. Set `inheritIgnore` to `false` for elements that ignore the original tool to still accept the
      * variation.
-     * @returns {Type} The new tool class.
+     * @returns {This} The new tool class.
      * @example
      * ```ts
      * const GreenPaintTool = BucketTool.curry({toolName: "greenPaint", color: Color.from("#2e9e4f")});
      * GradumButton.create({text: "Green", tools: GreenPaintTool});
      * ```
      */
-    static curry<Type extends new (...args: any[]) => GradumTool<any, any, any, any>>(this: Type, properties?: CurryToolProperties<InstanceType<Type>>): Type;
+    static curry<This extends {
+        prototype: object;
+    } & (new (...args: any[]) => object)>(this: This, properties?: CurryToolProperties<This["prototype"]>): This;
     /**
      * @readonly
      * @description The current values of this tool's {@link toolSignal}s, by name. Give them to {@link GradumTool.curry}
@@ -4606,7 +4744,6 @@ type ConstrainerAddCallbackProperties<Type extends ConstrainerChecker | Constrai
  * @extends GradumOperatorProperties
  * @extends MakeConstrainerOptions
  *
- * @template {object} ElementType - The type of the element.
  * @template {GradumView} ViewType - The element's view type, if any.
  * @template {GradumModel} ModelType - The element's model type, if any.
  * @template {GradumEmitter} EmitterType - The element's emitter type, if any.
@@ -4614,7 +4751,7 @@ type ConstrainerAddCallbackProperties<Type extends ConstrainerChecker | Constrai
  * @description Options used to create a new {@link GradumConstrainer} attached to an element.
  * @property {string} [constrainerName] - The name of the constrainer.
  */
-type GradumConstrainerProperties<ElementType extends object = object, ViewType extends GradumView = GradumView, ModelType extends GradumModel = GradumModel, EmitterType extends GradumEmitter = GradumEmitter> = GradumOperatorProperties<ElementType, ViewType, ModelType, EmitterType> & MakeConstrainerOptions & {
+type GradumConstrainerProperties<ViewType extends GradumView = GradumView, ModelType extends GradumModel = GradumModel, EmitterType extends GradumEmitter = GradumEmitter> = GradumOperatorProperties<ViewType, ModelType, EmitterType> & MakeConstrainerOptions & {
     constrainerName?: string;
 };
 
@@ -4685,8 +4822,11 @@ declare class GradumConstrainer<ElementType extends object = object, ViewType ex
      * This helps prevent infinite cycles in constraint propagation. Defaults to 5.
      */
     maxPasses: number;
+    private registered;
+    private pendingActive;
     /**
-     * @description Whether the constrainer is active. Defaults to true.
+     * @description Whether the constrainer is active. Defaults to true. Assigned before the constrainer is
+     * attached and initialized, it is kept, and applied when it is.
      */
     get active(): boolean;
     set active(value: boolean);
@@ -4700,12 +4840,13 @@ declare class GradumConstrainer<ElementType extends object = object, ViewType ex
     get queue(): GradumQueue<object>;
     /**
      * @constructor
-     * @description Create a constrainer bound to an element. Its object list comes from {@link createObjectList},
-     * and its trigger list from {@link createTriggerList}, both made as it initializes.
-     * @param {GradumConstrainerProperties} properties - The element to attach to, plus the constrainer name,
-     * priority, active state, and activation callbacks.
+     * @description Create a constrainer, bound to an element when it is attached to one. Its object list comes
+     * from {@link createObjectList}, and its trigger list from {@link createTriggerList}, both made as it
+     * initializes.
+     * @param {GradumConstrainerProperties} [properties={}] - The constrainer name, priority, active state, and
+     * activation callbacks.
      */
-    constructor(properties: GradumConstrainerProperties<ElementType, ViewType, ModelType, EmitterType>);
+    constructor(properties?: GradumConstrainerProperties<ViewType, ModelType, EmitterType>);
     /**
      * @function createObjectList
      * @protected
@@ -5985,9 +6126,13 @@ declare class GradumEventManagerModel extends GradumModel {
     wasRecentlyTrackpad: boolean;
     moveThreshold: number;
     longPressDuration: number;
+    longPressTolerance: PerInputDevice<number>;
     authorizeEventScaling: boolean | (() => boolean);
     scaleEventPosition: (position: Point) => Point;
     activePointers: Set<number>;
+    pressClaim: PressClaimHandlers & {
+        owner: object;
+    };
     readonly origins: GradumMap<number, Point>;
     readonly previousPositions: GradumMap<number, Point>;
     positions: GradumMap<number, Point>;
@@ -6500,6 +6645,8 @@ type EnabledGradumEventTypes = {
  * treats the interaction as a drag rather than a click.
  * @property {number} [longPressDuration=500] - How long, in milliseconds, a pointer must be held still
  * before a long press fires.
+ * @property {PerInputDevice<number>} [longPressTolerance={touch: 16}] - How far, in pixels, a pointer can
+ * stray from where it was pressed and still make a long press. See {@link GradumEventManager.longPressTolerance}.
  * @property {boolean | (() => boolean)} [authorizeEventScaling] - Whether fired events compute scaled
  * positions. Pass a callback to decide per event.
  * @property {(position: Point) => Point} [scaleEventPosition] - Converts a screen position into document
@@ -6509,6 +6656,7 @@ type EnabledGradumEventTypes = {
 type GradumEventManagerProperties<ModelType extends GradumEventManagerModel = GradumEventManagerModel> = GradumHeadlessProperties<any, any, ModelType> & GradumEventManagerStateProperties & EnabledGradumEventTypes & {
     moveThreshold?: number;
     longPressDuration?: number;
+    longPressTolerance?: PerInputDevice<number>;
     authorizeEventScaling?: boolean | (() => boolean);
     scaleEventPosition?: (position: Point) => Point;
     contextManager?: GradumContextManager;
@@ -6601,6 +6749,36 @@ declare enum InputDevice {
     trackpad = 2,
     touch = 3
 }
+/**
+ * @type {PressClaimHandlers}
+ * @group Event Handling
+ * @category GradumEventManager
+ *
+ * @description What the owner of a press hears of it, once it has claimed it with
+ * {@link GradumEventManager.claimPress}. Positions are in viewport coordinates.
+ * @property {(position: Point, e: PointerEvent) => void} [onMove] - A pointer of the press moved.
+ * @property {(position: Point, e: PointerEvent) => void} [onRelease] - A pointer of the press was lifted.
+ * @property {(e: PointerEvent) => void} [onCancel] - The browser took the press away, as when a touch turns into a
+ * scroll.
+ */
+type PressClaimHandlers = {
+    onMove?: (position: Point, e: PointerEvent) => void;
+    onRelease?: (position: Point, e: PointerEvent) => void;
+    onCancel?: (e: PointerEvent) => void;
+};
+/**
+ * @type {PerInputDevice}
+ * @group Event Handling
+ * @category GradumEventManager
+ *
+ * @template Type - The type of the value.
+ * @description A setting that can differ from one input device to another: a single value for all of them, or
+ * an object giving it for some, by {@link InputDevice} name, such as `{touch: 16}`. A device left out takes the
+ * setting's default for it.
+ */
+type PerInputDevice<Type> = Type | {
+    [device in keyof typeof InputDevice]?: Type;
+};
 
 /**
  * @internal
@@ -6686,6 +6864,26 @@ declare class GradumEventManagerPointerOperator extends GradumOperator<GradumEve
      */
     protected moveFocusAway(target: any): void;
     protected pointerDownFn(e: PointerEvent): void;
+    /**
+     * @description Give the press in progress to an owner, for the rest of it: see
+     * {@link GradumEventManager.claimPress}.
+     * @param {object} owner - What claims it.
+     * @param {PressClaimHandlers} [handlers] - What the owner hears of the press from now on.
+     * @returns {boolean} Whether there was a press to claim.
+     */
+    claim(owner: object, handlers?: PressClaimHandlers): boolean;
+    /**
+     * @protected
+     * @description Forget a lifted or cancelled pointer, and the press once its last pointer is gone.
+     * @param {number} id - The pointer's id.
+     */
+    protected forgetPointer(id: number): void;
+    /**
+     * @protected
+     * @description How far the pointer can stray and still make a long press, for the current input device.
+     * @returns {number} The distance, in pixels.
+     */
+    protected get longPressTolerance(): number;
     protected pointerMoveFn(e: PointerEvent): void;
     protected pointerUpFn(e: PointerEvent): void;
     protected pointerCancelFn(e: PointerEvent): void;
@@ -7230,6 +7428,14 @@ declare class GradumEventManager<ToolType extends string = string> extends Gradu
      * Defaults to `500`.
      */
     longPressDuration: number;
+    /**
+     * @description How far, in pixels, a pointer can stray from where it was pressed and still make a long press.
+     * Separate from {@link moveThreshold}: a finger always moves a little, so a press can stop being a click
+     * and still be a hold. A long press that comes after the press has turned into a drag fires all the same, and
+     * the drag goes on. Give one number for every device, or a value per device, such as `{touch: 24}`. A device
+     * left out uses {@link moveThreshold}. Defaults to `{touch: 16}`.
+     */
+    longPressTolerance: PerInputDevice<number>;
     private _contextManager;
     /**
      * @description The context manager holding the objects in focus for this event manager. Each event manager
@@ -7299,6 +7505,34 @@ declare class GradumEventManager<ToolType extends string = string> extends Gradu
      * @description Release the current lock, so the manager's own state applies again.
      */
     unlock(): void;
+    /**
+     * @function claimPress
+     * @description Make the press in progress an owner's, for the rest of it, such as a marking menu following the
+     * press that opened it. From then on, the manager fires no click, long press or drag for it, nor moves: the rest
+     * of the page neither moves the object under the pointer nor clicks it when the pointer is lifted. A drag or a
+     * press the page had already seen begin gets its `dragEnd` and `clickEnd` first, so that tools finish what
+     * they started. The owner follows the press through the handlers given. Further presses are the page's again.
+     * @param {object} owner - What claims the press. See {@link pressOwner}.
+     * @param {PressClaimHandlers} [handlers] - What the owner hears of the press from now on.
+     * @returns {boolean} Whether there was a press to claim.
+     *
+     * @example
+     * ```ts
+     * gradum(card).on(DefaultEventName.longPress, () => {
+     *     GradumEventManager.instance.claimPress(menu, {
+     *         onMove: position => menu.selectEntryInDirection(position),
+     *         onRelease: () => menu.show(false)
+     *     });
+     * });
+     * ```
+     */
+    claimPress(owner: object, handlers?: PressClaimHandlers): boolean;
+    /**
+     * @readonly
+     * @description What claimed the press in progress with {@link claimPress}, or `undefined` when the press is
+     * the page's, or there is none.
+     */
+    get pressOwner(): object;
     /**
      * @description Whether the manager is processing input. Reading combines the manager's own setting
      * with any active lock, so a lock can disable it without overwriting the underlying value; assigning
@@ -9675,6 +9909,9 @@ declare class GradumElement<ViewType extends GradumView = GradumView<any, any>, 
      * *Note: the callee is read through `this["prototype"]` rather than `InstanceType<this>`, because the
      * latter instantiates a generic class' parameters with their constraints instead of their defaults,
      * which is what forced casts at call sites.*
+     *
+     * *Note: the class must be registered with {@link define} first. An undefined subclass is built as its
+     * nearest defined ancestor, and an error is logged.*
      * @template {{prototype: GradumElement}} This - The class `create` was called on.
      * @template {GradumView} ViewType - Inferred from `properties.view`.
      * @template {object} DataType - Inferred from `properties.data`.
@@ -11909,7 +12146,7 @@ type FontProperties = {
 declare function loadLocalFont(font: FontProperties): void;
 
 export { $, AccessLevel, ActionMode, Anchor, AnchorPoint, ApplyDefaultsMergeProperties, Axis, BasicInputEvents, ClickMode, ClosestOrigin, Color, DefaultClickEventName, DefaultDragEventName, DefaultEventName, DefaultKeyEventName, DefaultMoveEventName, DefaultWheelEventName, Delegate, GradumBaseElement, GradumClickEventName, GradumConstrainer, GradumContextManager, GradumDragEvent, GradumDragEventName, GradumElement, GradumEmitter, GradumEvent, GradumEventManager, GradumEventName, GradumHandler, GradumHeadlessElement, GradumInteractEventName, GradumInteractor, GradumKeyEvent, GradumKeyEventName, GradumMap, GradumModel, GradumMovable, GradumMoveEventName, GradumNestedMap, GradumNodeList, GradumObserver, GradumOperator, GradumProxiedElement, GradumQueue, GradumRect, GradumSelector, GradumTool, GradumView, GradumWeakSet, GradumWheelEvent, GradumWheelEventName, InOut, InputDevice, Listener, ListenerSet, MathMLNamespace, MathMLTags, MetadataKey, ModelStore, NonPassiveEvents, OnOff, Open, PlainStore, Point, Propagation, Range, RegistryCategory, Reifect, Shown, Side, SideH, SideV, Space, StatefulReifect, SvgNamespace, SvgTags, YStore, a, aabbCorners, addInYArray, addInYMap, addRegistryCategory, alphabeticalSorting, areEqual, areSimilar, attachListenersAndBehaviors, auto, behavior, blindElement, blobToUrl, button, cache, callOnce, callOncePerInstance, camelToKebabCase, camelToSentenceCase, canvas, checker, clearCache, clearCacheEntry, clearUrlParams, closestPointOnAabb, closestPointOnEdge, closestPointOnSegment, constrainer, createProxy, createYArray, createYDoc, createYMap, css, dataSignal, deepObserveAll, deepObserveAny, define, detachListenersAndBehaviors, disposeEffect, div, eachEqualToAny, effect, element, equalToAny, expose, fetchSvg, findRegistered, flexCol, flexColCenter, flexRow, flexRowCenter, form, formatHHMMSS, formatMMSS, formatMmSs, g, generateTagFunction, getAllRegistered, getConstructorChain, getDeclaringPrototype, getEffectDisposer, getEventPosition, getFileExtension, getFirstDescriptorInChain, getFirstPrototypeInChainWith, getPrototypeChain, getRegisteredByCategories, getRegisteredElements, getRegisteredEntry, getRegisteredMvc, getSignal, getSuperDescriptor, getSuperMethod, getUrlParam, getVideoDuration, gr, gradum, gradumify, h1, h2, h3, h4, h5, h6, handler, hasPropertyInChain, hasSeparatingAxisForPolygons, hashBySize, hashString, img, initializeEffects, input, interactor, intersectSegments, isNull, isPointInConvexPolygon, isTextEntry, isUndefined, isolatedModelSignal, jsonToYjs, kebabToCamelCase, linearInterpolation, link, listener, loadLocalFont, markDirty, markDirtyPath, mod, mutator, nestedModelSignal, observe, operator, p, parse, pointInsideRect, polygonsIntersect, projectPolygonOntoAxis, pushUrlParams, randomFromRange, randomId, randomString, reattachListenersAndBehaviors, removeFromYArray, replaceUrlParams, segmentIntersectsPolygon, setSignal, signal, solver, spacer, span, stringify, style, stylesheet, textToElement, textarea, tool, toolSignal, trackSignal, trim, untrack, urlToBlob, video };
-export type { ApplyDefaultsOptions, AutoOptions, BasicPropertyConfig, BlockStoreType, CacheOptions, ChildHandler, CloneElementOptions, ConstrainerAddCallbackProperties, ConstrainerCallbackProperties, ConstrainerChecker, ConstrainerMutator, ConstrainerMutatorProperties, ConstrainerSolver, ContextLevelTarget, ContextOptions, Coordinate, CurryToolProperties, DataSignalOptions, DefaultEventNameEntry, DefaultEventNameKey, DefineOptions, ElementTagDefinition, ElementTagMap, EnabledGradumEventTypes, FeedforwardProperties, FlatKeyType, FlexRect, FontProperties, GetRectOptions, Gradum, GradumConstrainerProperties, GradumDragEventProperties, GradumElementDefaultInterface, GradumElementMvcInterface, GradumElementProperties, GradumElementPropertiesMap, GradumElementTagNameMap, GradumElementUiInterface, GradumEventManagerLockStateProperties, GradumEventManagerProperties, GradumEventManagerStateProperties, GradumEventNameEntry, GradumEventNameKey, GradumEventProperties, GradumHeadlessProperties, GradumInteractorProperties, GradumKeyEventProperties, GradumModelProperties, GradumModelProxy, GradumNestedModelOptions, GradumObserverProperties, GradumOperatorProperties, GradumProperties, GradumProxiedProperties, GradumRawEventProperties, GradumRectProperties, GradumToolProperties, GradumViewProperties, GradumWheelEventProperties, GradumifyOptions, HTMLElementMutableFields, HTMLElementNonFunctions, HTMLTag, HierarchyReferenceList, HitResolver, KeyType, ListenerCallback, ListenerOptions, ListenerProperties, MakeConstrainerOptions, MakeToolOptions, MatchListenerProperties, MathMLTag, MetadataKeys, MvcBlockKeyType, MvcBlocksType, MvcFlatKeyType, MvcGenerationProperties, MvcProperties, NodeListSlot, NodeListType, PartialRecord, PreventDefaultOptions, PreventDefaultsSetting, PropertyConfig, RectResolver, RectSource, RectSpace, RegistryEntry, ReifectAppliedOptions, ReifectEnabledObject, ReifectInterpolator, ReifectObjectData, ReifectOnSwitchCallback, SVGTag, SVGTagMap, ScopedKey, SetToolOptions, SignalBox, SignalEntry, StateInterpolator, StateSpecificProperty, StatefulReifectCoreProperties, StatefulReifectProperties, StatelessPropertyConfig, StatelessReifectCoreProperties, StatelessReifectProperties, StoreChange, StoreChangeCallback, StoreClass, StoreMapping, StoreRegistrationOptions, StylesRoot, StylesType, ToolBehaviorCallback, ToolBehaviorOptions, ValidElement, ValidHTMLElement, ValidMathMLElement, ValidNode, ValidSVGElement, ValidTag, YDocumentProperties };
+export type { ApplyDefaultsOptions, AutoOptions, BasicPropertyConfig, BlockStoreType, CacheOptions, ChildHandler, CloneElementOptions, ConstrainerAddCallbackProperties, ConstrainerCallbackProperties, ConstrainerChecker, ConstrainerMutator, ConstrainerMutatorProperties, ConstrainerSolver, ContextLevelTarget, ContextOptions, Coordinate, CurryToolProperties, DataSignalOptions, DefaultEventNameEntry, DefaultEventNameKey, DefineOptions, ElementTagDefinition, ElementTagMap, EnabledGradumEventTypes, FeedforwardProperties, FlatKeyType, FlexRect, FontProperties, GetRectOptions, Gradum, GradumConstrainerProperties, GradumDragEventProperties, GradumElementDefaultInterface, GradumElementMvcInterface, GradumElementProperties, GradumElementPropertiesMap, GradumElementTagNameMap, GradumElementUiInterface, GradumEventManagerLockStateProperties, GradumEventManagerProperties, GradumEventManagerStateProperties, GradumEventNameEntry, GradumEventNameKey, GradumEventProperties, GradumHeadlessProperties, GradumInteractorProperties, GradumKeyEventProperties, GradumModelProperties, GradumModelProxy, GradumNestedModelOptions, GradumObserverProperties, GradumOperatorProperties, GradumPieceProperties, GradumProperties, GradumProxiedProperties, GradumRawEventProperties, GradumRectProperties, GradumToolProperties, GradumViewProperties, GradumWheelEventProperties, GradumifyOptions, HTMLElementMutableFields, HTMLElementNonFunctions, HTMLTag, HierarchyReferenceList, HitResolver, KeyType, ListenerCallback, ListenerOptions, ListenerProperties, MakeConstrainerOptions, MakeToolOptions, MatchListenerProperties, MathMLTag, MetadataKeys, MvcBlockKeyType, MvcBlocksType, MvcFlatKeyType, MvcGenerationProperties, MvcProperties, NodeListSlot, NodeListType, PartialRecord, PerInputDevice, PressClaimHandlers, PreventDefaultOptions, PreventDefaultsSetting, PropertyConfig, RectResolver, RectSource, RectSpace, RegistryEntry, ReifectAppliedOptions, ReifectEnabledObject, ReifectInterpolator, ReifectObjectData, ReifectOnSwitchCallback, SVGTag, SVGTagMap, ScopedKey, SetToolOptions, SignalBox, SignalEntry, StateInterpolator, StateSpecificProperty, StatefulReifectCoreProperties, StatefulReifectProperties, StatelessPropertyConfig, StatelessReifectCoreProperties, StatelessReifectProperties, StoreChange, StoreChangeCallback, StoreClass, StoreMapping, StoreRegistrationOptions, StylesRoot, StylesType, ToolBehaviorCallback, ToolBehaviorOptions, ValidElement, ValidHTMLElement, ValidMathMLElement, ValidNode, ValidSVGElement, ValidTag, YDocumentProperties };
 
 // Flattened from relative module augmentations
 interface GradumSelector {

@@ -57,7 +57,7 @@ describe.each(roles)("adding and replacing a $role", ({role, First, Second}) => 
         const kept = get(el);
 
         expect(add(el, First)).toBe(true);
-        expect(add(el, new (First as any)({element: el}))).toBe(true);
+        expect(add(el, Object.assign(new (First as any)({}), {element: el}))).toBe(true);
         expect(get(el)).toBe(kept);
         expect(warn).not.toHaveBeenCalled();
     });
@@ -84,7 +84,7 @@ describe.each(roles)("adding and replacing a $role", ({role, First, Second}) => 
         const el = host();
         add(el, First);
         const previous = get(el);
-        const next = role === "Handler" ? new (First as any)() : new (First as any)({element: el});
+        const next = role === "Handler" ? new (First as any)() : Object.assign(new (First as any)({}), {element: el});
 
         expect(replace(el, next)).toBe(true);
         expect(get(el)).toBe(next);

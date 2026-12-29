@@ -46,7 +46,7 @@ describe("a part that prevents modification", () => {
         expect(isModificationPrevented(pressOn(grip), object, grip)).toBe(false);
         expect(isModificationPrevented(pressOn(knob), object, grip)).toBe(true);
 
-        const resize = new ResizeTool({element: grip} as any);
+        const resize = Object.assign(new ResizeTool({} as any), {element: grip});
         const sized = object as HTMLElement & {size?: Point};
         sized.size = new Point(100, 100);
         const drag = (target: Node) => ({target, keys: [], dispatchPath: pathOf(target), deltaPosition: new Point(10, 0),

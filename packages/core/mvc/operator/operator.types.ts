@@ -9,7 +9,6 @@ import {GradumViewProperties} from "../view/view.types";
  * @category Operator
  *
  * @extends {GradumViewProperties}
- * @template {object} ElementType - The type of the element.
  * @template {GradumView} ViewType - The element's view type, if any.
  * @template {GradumModel} ModelType - The element's model type, if any.
  * @template {GradumEmitter} EmitterType - The element's emitter type, if any.
@@ -18,11 +17,10 @@ import {GradumViewProperties} from "../view/view.types";
  * @property {ViewType} [view] - The MVC view.
  */
 type GradumOperatorProperties<
-    ElementType extends object = object,
     ViewType extends GradumView = GradumView,
     ModelType extends GradumModel = GradumModel,
     EmitterType extends GradumEmitter = GradumEmitter
-> = GradumViewProperties<ElementType, ModelType, EmitterType> & {
+> = GradumViewProperties<ModelType, EmitterType> & {
     view?: ViewType
 };
 

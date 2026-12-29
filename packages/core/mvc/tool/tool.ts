@@ -10,6 +10,8 @@ import {GradumOperator} from "../operator/operator";
 import {getToolSignals, holdToolSignals, shareToolSignals} from "../../decorators/toolSignal/toolSignal";
 import {addRegistryCategory, define} from "../../decorators/define/define";
 import {reattachListenersAndBehaviors} from "../../decorators/listener/listener";
+import {createPiece} from "../view/piece";
+import {GradumPieceProperties} from "../view/view.types";
 
 //Numbers the variations that are not given a name.
 let curriedCount = 0;
@@ -116,14 +118,14 @@ class GradumTool<
 
     /**
      * @constructor
-     * @description Create a tool bound to an element. Anything omitted from `properties` falls back to the
-     * value already declared on the instance, then to a default — the event manager to
-     * {@link GradumEventManager.instance}, the activation event to the default click name, and the click mode
-     * to `ClickMode.left`.
-     * @param {GradumToolProperties} properties - The element to attach to, plus the tool name, embedded
-     * target, activation event, click mode, mapped key, and the activation and engagement callbacks.
+     * @description Create a tool, carried by an element once it is attached to one. Anything omitted from
+     * `properties` falls back to the value already declared on the instance, then to a default — the event
+     * manager to {@link GradumEventManager.instance}, the activation event to the default click name, and the
+     * click mode to `ClickMode.left`.
+     * @param {GradumToolProperties} [properties={}] - The tool name, embedded target, activation event, click
+     * mode, mapped key, and the activation and engagement callbacks.
      */
-    public constructor(properties: GradumToolProperties<ElementType, ViewType, ModelType, EmitterType>) {
+    public constructor(properties: GradumToolProperties<ViewType, ModelType, EmitterType> = {}) {
         super(properties);
         holdToolSignals(this);
         this.toolName = properties.toolName ?? this.toolName ?? undefined;
@@ -144,35 +146,70 @@ class GradumTool<
     }
 
     /**
+     * @function create
+     * @static
+     * @override
+     * @description Build a tool with the given values, carried by nothing yet: the tool of the element it is
+     * attached to, configured for that element. Settings such as `anchor` or `axis` belong to each carrier, so this
+     * is the way to give one carrier its own. For a tool with an identity of its own, its own `toolName` and its
+     * own {@link toolSignal} values, use {@link GradumTool.curry}.
+     *
+     * *Note: a {@link toolSignal} given here warns. Those values are shared by every element carrying the tool's
+     * name, and the first one to initialize sets them, so the value would be lost on all but the first.*
+     * @template {{prototype: object}} This - The class `create` is called on.
+     * @param {GradumPieceProperties} [properties={}] - The values to assign, by field name.
+     * @returns {object} The tool, typed as the class this was called on.
+     * @example
+     * ```ts
+     * SelectionBoxHandle.create({tools: ResizeTool.create({anchor: Anchor.TopLeft, axis: Axis.horizontal})});
+     * ```
+     */
+    public static create<This extends {prototype: object}>(
+        this: This, properties: GradumPieceProperties<This["prototype"]> = {}
+    ): This["prototype"] {
+        const tool = createPiece(this as any, properties) as GradumTool;
+        const shared = Object.keys(tool.toolSignals).filter(key => key in properties);
+        if (shared.length) {
+            const name = (this as any).name?.replace(/^_+/, "") || "GradumTool";
+            console.warn(`Gradum: ${name}.create was given ${shared.map(key => `"${key}"`).join(", ")}, `
+                + `${shared.length > 1 ? "tool signals" : "a tool signal"} shared by every element carrying the `
+                + `"${tool.toolName}" tool: the value is kept only if no other carrier set it first. Use `
+                + `${name}.curry(...) for a tool with values of its own.`);
+        }
+        return tool;
+    }
+
+    /**
      * @static
      * @function curry
-     * @template {new (...args: any[]) => GradumTool} Type - The tool class this is called on.
+     * @template {{prototype: object}} This - The tool class this is called on.
      * @description Create a variation of this tool with some of its properties set in advance. The variation is a
      * tool class of its own, with its own name, so it can be used next to the original and curried again.
-     * @param {CurryToolProperties<InstanceType<Type>>} [properties={}] - The values to assign to each new instance, over the
+     * @param {CurryToolProperties} [properties={}] - The values to assign to each new instance, over the
      * tool's own defaults. A `toolName` is generated from the original's when not given, and `keyName` defaults to
      * the `toolName`. Set `inheritIgnore` to `false` for elements that ignore the original tool to still accept the
      * variation.
-     * @returns {Type} The new tool class.
+     * @returns {This} The new tool class.
      * @example
      * ```ts
      * const GreenPaintTool = BucketTool.curry({toolName: "greenPaint", color: Color.from("#2e9e4f")});
      * GradumButton.create({text: "Green", tools: GreenPaintTool});
      * ```
      */
-    public static curry<Type extends new (...args: any[]) => GradumTool<any, any, any, any>>(
-        this: Type, properties: CurryToolProperties<InstanceType<Type>> = {}
-    ): Type {
-        const {inheritIgnore = true, ...values} = properties;
+    public static curry<This extends {prototype: object} & (new (...args: any[]) => object)>(
+        this: This, properties: CurryToolProperties<This["prototype"]> = {}
+    ): This {
+        const {inheritIgnore = true, ...values} = properties as CurryToolProperties<GradumTool>;
         const id = ++curriedCount;
-        return class extends this {
+        const Tool = this as unknown as typeof GradumTool;
+        return class extends Tool {
             public constructor(...args: any[]) {
                 super(...args);
                 const toolName = values.toolName ?? `${this.toolName}-${id}`;
                 const variationOf = inheritIgnore ? [this.toolName, ...(this.variationOf ?? [])] : [];
                 Object.assign(this, {keyName: toolName}, values, {toolName, variationOf, curryOf: this.toolName});
             }
-        };
+        } as unknown as This;
     }
 
     /**

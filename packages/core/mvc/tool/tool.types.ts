@@ -13,7 +13,6 @@ import {GradumEventManager} from "../../eventHandling/gradumEventManager/gradumE
  * @extends GradumOperatorProperties
  * @extends MakeToolOptions
  *
- * @template {object} ElementType - The type of the element.
  * @template {GradumView} ViewType - The element's view type, if any.
  * @template {GradumModel} ModelType - The element's model type, if any.
  * @template {GradumEmitter} EmitterType - The element's emitter type, if any.
@@ -23,11 +22,10 @@ import {GradumEventManager} from "../../eventHandling/gradumEventManager/gradumE
  * @property {Node} [embeddedTarget] - If the tool is embedded, its target.
  */
 type GradumToolProperties<
-    ElementType extends object = object,
     ViewType extends GradumView = GradumView,
     ModelType extends GradumModel = GradumModel,
     EmitterType extends GradumEmitter = GradumEmitter
-> = GradumOperatorProperties<ElementType, ViewType, ModelType, EmitterType> & MakeToolOptions & {
+> = GradumOperatorProperties<ViewType, ModelType, EmitterType> & MakeToolOptions & {
     toolName?: string,
     embeddedTarget?: Node,
 };

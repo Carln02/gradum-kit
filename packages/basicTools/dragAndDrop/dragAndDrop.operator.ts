@@ -30,16 +30,29 @@ class DragAndDropOperator<
      * with the nodes its fields hold, such as a button's icon, so it looks the same. */
     public cloneOptions: CloneElementOptions = {exclude: ["tools"], deepCloneNodes: true};
 
+    //A group assigned before the operator was attached, written onto the container once it is.
+    private heldGroup: string;
+
     /**
      * @description Containers in the same group exchange objects. Without a group, a container only takes back
      * its own objects. Kept on the container as `dragGroup`, so a component can declare it as one of its fields.
+     * Assigned before the operator is attached, it is kept, and written onto the container when it initializes.
      */
     public get group(): string {
-        return (this.element as {dragGroup?: string}).dragGroup;
+        return (this.element as {dragGroup?: string})?.dragGroup ?? this.heldGroup;
     }
 
     public set group(value: string) {
-        (this.element as {dragGroup?: string}).dragGroup = value;
+        if (this.element) (this.element as {dragGroup?: string}).dragGroup = value;
+        else this.heldGroup = value;
+    }
+
+    public initialize() {
+        if (this.heldGroup !== undefined) {
+            (this.element as {dragGroup?: string}).dragGroup = this.heldGroup;
+            this.heldGroup = undefined;
+        }
+        super.initialize();
     }
 
     /** @description The node its objects are in, and are dropped into. The element's child handler. */

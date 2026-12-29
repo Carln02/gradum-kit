@@ -9,8 +9,8 @@ const manager = GradumEventManager.instance;   //Owns which tool is in hand, per
 
 //== A toolbar button that is a tool ===================================================================================
 const button = GradumButton.create({text: "My tool", parent: document.body});
-new GradumTool({element: button, toolName: "my-tool"}).initialize();   //Clicking the button now picks it up.
-//(Normally you'd use your own tool class, e.g. new ComponentTool({...}), so it comes with its behaviors.)
+gradum(button).addTool(new GradumTool({toolName: "my-tool"}));   //Clicking the button now picks it up.
+//(Normally you'd use your own tool class, e.g. gradum(button).addTool(ComponentTool), so it comes with its behaviors.)
 
 manager.setTool(button, ClickMode.left);             //Pick it up from code (e.g. the default tool on load).
 manager.getCurrentToolName();                        //"my-tool"
@@ -19,7 +19,7 @@ manager.onToolChange.add((previous, next) => {});
 //== An embedded tool: a handle that acts on another object ============================================================
 const box = div({parent: document.body});
 const handle = div({parent: box});
-new GradumTool({element: handle, toolName: "my-tool", embeddedTarget: box, customActivation: () => {}}).initialize();
+gradum(handle).addTool(new GradumTool({toolName: "my-tool", embeddedTarget: box, customActivation: () => {}}));
 //Using the handle applies the tool to the box, without changing the tool in hand.
 
 //== Objects opting out ================================================================================================

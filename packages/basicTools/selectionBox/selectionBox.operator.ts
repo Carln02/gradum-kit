@@ -19,9 +19,9 @@ class SelectionBoxOperator<
 
     /**
      * @description The class of box to show, such as a subclass of {@link SelectionBox}. Read when the box is
-     * first needed.
+     * first needed. Any subclass is accepted, whatever its type parameters.
      */
-    public boxType: typeof SelectionBox = SelectionBox;
+    public boxType: {prototype: SelectionBox<any, any, any, any>, create: typeof SelectionBox.create} = SelectionBox;
 
     /**
      * @description Properties given to the box when it is created, such as its `placement` or `zIndex`.
@@ -34,7 +34,7 @@ class SelectionBoxOperator<
     protected readonly updateBox = (selected: boolean) => {
         //An element that turns its box off is still selected, only without the box.
         if (selected && gradum(this.element).metadata?.get(MetadataKey.selectionBox) === false) selected = false;
-        if (selected && !this.box) this.box = this.boxType.create({...this.boxProperties}) as SelectionBox;
+        if (selected && !this.box) this.box = this.boxType.create({...this.boxProperties});
         if (selected) this.box.retarget(this.element);
         else {
             this.box?.clear();

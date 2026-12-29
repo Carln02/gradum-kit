@@ -65,6 +65,8 @@ type EnabledGradumEventTypes = {
  * treats the interaction as a drag rather than a click.
  * @property {number} [longPressDuration=500] - How long, in milliseconds, a pointer must be held still
  * before a long press fires.
+ * @property {PerInputDevice<number>} [longPressTolerance={touch: 16}] - How far, in pixels, a pointer can
+ * stray from where it was pressed and still make a long press. See {@link GradumEventManager.longPressTolerance}.
  * @property {boolean | (() => boolean)} [authorizeEventScaling] - Whether fired events compute scaled
  * positions. Pass a callback to decide per event.
  * @property {(position: Point) => Point} [scaleEventPosition] - Converts a screen position into document
@@ -77,6 +79,7 @@ type GradumEventManagerProperties<
     & GradumEventManagerStateProperties & EnabledGradumEventTypes & {
     moveThreshold?: number,
     longPressDuration?: number,
+    longPressTolerance?: PerInputDevice<number>,
 
     authorizeEventScaling?: boolean | (() => boolean),
     scaleEventPosition?: (position: Point) => Point,
@@ -177,7 +180,39 @@ enum InputDevice {
     touch
 }
 
+/**
+ * @type {PressClaimHandlers}
+ * @group Event Handling
+ * @category GradumEventManager
+ *
+ * @description What the owner of a press hears of it, once it has claimed it with
+ * {@link GradumEventManager.claimPress}. Positions are in viewport coordinates.
+ * @property {(position: Point, e: PointerEvent) => void} [onMove] - A pointer of the press moved.
+ * @property {(position: Point, e: PointerEvent) => void} [onRelease] - A pointer of the press was lifted.
+ * @property {(e: PointerEvent) => void} [onCancel] - The browser took the press away, as when a touch turns into a
+ * scroll.
+ */
+type PressClaimHandlers = {
+    onMove?: (position: Point, e: PointerEvent) => void,
+    onRelease?: (position: Point, e: PointerEvent) => void,
+    onCancel?: (e: PointerEvent) => void,
+};
+
+/**
+ * @type {PerInputDevice}
+ * @group Event Handling
+ * @category GradumEventManager
+ *
+ * @template Type - The type of the value.
+ * @description A setting that can differ from one input device to another: a single value for all of them, or
+ * an object giving it for some, by {@link InputDevice} name, such as `{touch: 16}`. A device left out takes the
+ * setting's default for it.
+ */
+type PerInputDevice<Type> = Type | {[device in keyof typeof InputDevice]?: Type};
+
 export {
+    PressClaimHandlers,
+    PerInputDevice,
     GradumEventManagerProperties,
     EnabledGradumEventTypes,
     GradumEventManagerStateProperties,

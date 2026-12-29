@@ -15,14 +15,7 @@ import {ClickMode} from "../../eventHandling/gradumEventManager/gradumEventManag
 describe("a tool is engaged through the element the interaction reached", () => {
     const makeHandle = (manager: GradumEventManager, target: Node, log: string[], name: string) => {
         const handle = div({parent: document.body});
-        const tool = new GradumTool({
-            element: handle,
-            toolName: "probe",
-            manager,
-            customActivation: () => {},
-            onEngage: (on: Node) => log.push(`engage ${name}${on === target ? " on target" : ""}`),
-            onDisengage: (on: Node) => log.push(`disengage ${name}${on === target ? " on target" : ""}`)
-        } as any);
+        const tool = Object.assign(new GradumTool({toolName: "probe", manager, customActivation: () => {}, onEngage: (on: Node) => log.push(`engage ${name}${on === target ? " on target" : ""}`), onDisengage: (on: Node) => log.push(`disengage ${name}${on === target ? " on target" : ""}`)} as any), {element: handle});
         tool.initialize();
         gradum(handle).embedTool(target, manager);
         return handle;
@@ -89,9 +82,7 @@ describe("a tool is engaged through the element the interaction reached", () => 
         const handle = makeHandle(manager, target, log, "a");
 
         const other = div({parent: document.body});
-        const otherTool = new GradumTool({
-            element: other, toolName: "other", manager, customActivation: () => {}
-        } as any);
+        const otherTool = Object.assign(new GradumTool({toolName: "other", manager, customActivation: () => {}} as any), {element: other});
         otherTool.initialize();
         gradum(other).embedTool(target, manager);
 
@@ -123,7 +114,7 @@ describe("a tool is engaged through the element the interaction reached", () => 
 
         const target = div({parent: document.body});
         const handle = div({parent: document.body});
-        const tool = new StampTool({element: handle, manager, customActivation: () => {}} as any);
+        const tool = Object.assign(new StampTool({manager, customActivation: () => {}} as any), {element: handle});
         tool.initialize();
         gradum(handle).embedTool(target, manager);
 
@@ -150,10 +141,7 @@ describe("a tool is engaged through the element the interaction reached", () => 
         const target = div({parent: document.body});
         const handles = ["topLeft", "topRight", "bottomLeft", "bottomRight"].map(corner => {
             const handle = div({parent: document.body});
-            const tool = new CornerTool({
-                element: handle, manager, customActivation: () => {},
-                onEngage: (_: Node, toolInstance: CornerTool) => toolInstance.corner = corner
-            } as any);
+            const tool = Object.assign(new CornerTool({manager, customActivation: () => {}, onEngage: (_: Node, toolInstance: CornerTool) => toolInstance.corner = corner} as any), {element: handle});
             tool.initialize();
             gradum(handle).embedTool(target, manager);
             return handle;
@@ -176,18 +164,12 @@ describe("a tool is engaged through the element the interaction reached", () => 
 
         const target = div({parent: document.body});
         const first = div({parent: document.body});
-        const firstTool = new SharedTool({
-            element: first, manager, customActivation: () => {},
-            onEngage: (_: Node, toolInstance: object) => seen.push(toolInstance)
-        } as any);
+        const firstTool = Object.assign(new SharedTool({manager, customActivation: () => {}, onEngage: (_: Node, toolInstance: object) => seen.push(toolInstance)} as any), {element: first});
         firstTool.initialize();
         gradum(first).embedTool(target, manager);
 
         const second = div({parent: document.body});
-        const secondTool = new SharedTool({
-            element: second, manager, customActivation: () => {},
-            onEngage: (_: Node, toolInstance: object) => seen.push(toolInstance)
-        } as any);
+        const secondTool = Object.assign(new SharedTool({manager, customActivation: () => {}, onEngage: (_: Node, toolInstance: object) => seen.push(toolInstance)} as any), {element: second});
         secondTool.initialize();
         gradum(second).embedTool(target, manager);
 
@@ -214,15 +196,11 @@ describe("a tool is engaged through the element the interaction reached", () => 
         }
 
         const firstEl = div({parent: document.body});
-        const first = new HeldTool({
-            element: firstEl, manager, onEngage: (_: Node, toolInstance: HeldTool) => toolInstance.mark = "first"
-        } as any);
+        const first = Object.assign(new HeldTool({manager, onEngage: (_: Node, toolInstance: HeldTool) => toolInstance.mark = "first"} as any), {element: firstEl});
         first.initialize();
 
         const secondEl = div({parent: document.body});
-        const second = new HeldTool({
-            element: secondEl, manager, onEngage: (_: Node, toolInstance: HeldTool) => toolInstance.mark = "second"
-        } as any);
+        const second = Object.assign(new HeldTool({manager, onEngage: (_: Node, toolInstance: HeldTool) => toolInstance.mark = "second"} as any), {element: secondEl});
         second.initialize();
 
         const acted = div({parent: document.body});
@@ -242,11 +220,7 @@ describe("a tool is engaged through the element the interaction reached", () => 
 
         const make = (name: string) => {
             const el = div({parent: document.body});
-            const tool = new GradumTool({
-                element: el, toolName: "held", manager,
-                onEngage: () => log.push(`engage ${name}`),
-                onDisengage: () => log.push(`disengage ${name}`)
-            } as any);
+            const tool = Object.assign(new GradumTool({toolName: "held", manager, onEngage: () => log.push(`engage ${name}`), onDisengage: () => log.push(`disengage ${name}`)} as any), {element: el});
             tool.initialize();
             return el;
         };
@@ -278,7 +252,7 @@ describe("a tool is engaged through the element the interaction reached", () => 
             }
         }
 
-        const first = new NamedTool({element: div({parent: document.body}), manager} as any);
+        const first = Object.assign(new NamedTool({manager} as any), {element: div({parent: document.body})});
         first.initialize();
 
         gradum(div({parent: document.body}))
@@ -318,7 +292,7 @@ describe("a tool is engaged through the element the interaction reached", () => 
         const log: string[] = [];
         const target = div({parent: document.body});
         const handle = div({parent: document.body});
-        const tool = new GradumTool({element: handle, toolName: "late", manager, customActivation: () => {}} as any);
+        const tool = Object.assign(new GradumTool({toolName: "late", manager, customActivation: () => {}} as any), {element: handle});
         tool.initialize();
         gradum(handle).embedTool(target, manager);
 
@@ -350,7 +324,7 @@ describe("a tool's behaviors run on the element it is used through", () => {
         const target = div({parent: document.body});
         const handles = ["topLeft", "topRight", "bottomLeft"].map(corner => {
             const handle = div({parent: document.body});
-            const tool = new CornerTool({element: handle, manager, customActivation: () => {}} as any);
+            const tool = Object.assign(new CornerTool({manager, customActivation: () => {}} as any), {element: handle});
             tool.initialize();
             tool.corner = corner;
             gradum(handle).embedTool(target, manager);
@@ -377,7 +351,7 @@ describe("a tool's behaviors run on the element it is used through", () => {
 
         const carrier = (mark: string) => {
             const element = div({parent: document.body});
-            const tool = new HeldTool({element, manager} as any);
+            const tool = Object.assign(new HeldTool({manager} as any), {element});
             tool.initialize();
             tool.mark = mark;
             return element;
@@ -419,7 +393,7 @@ describe("a tool's behaviors run on the element it is used through", () => {
         const target = div({parent: document.body});
         const make = (Type: typeof BaseTool) => {
             const handle = div({parent: document.body});
-            new Type({element: handle, manager, customActivation: () => {}} as any).initialize();
+            Object.assign(new Type({manager, customActivation: () => {}} as any), {element: handle}).initialize();
             gradum(handle).embedTool(target, manager);
             return handle;
         };
@@ -459,7 +433,7 @@ describe("a tool's behaviors run on the element it is used through", () => {
         }, "added", manager);
 
         const other = div({parent: document.body});
-        new PlainTool({element: other, manager, customActivation: () => {}} as any).initialize();
+        Object.assign(new PlainTool({manager, customActivation: () => {}} as any), {element: other}).initialize();
         gradum(other).embedTool(target, manager);
 
         drag(made, manager);
@@ -483,7 +457,7 @@ describe("a tool's behaviors run on the element it is used through", () => {
         const target = div({parent: document.body});
         const tools = ["first", "second"].map(mark => {
             const handle = div({parent: document.body});
-            const tool = new MarkTool({element: handle, manager, customActivation: () => {}} as any);
+            const tool = Object.assign(new MarkTool({manager, customActivation: () => {}} as any), {element: handle});
             gradum(handle).addTool(tool);
             tool.mark = mark;
             gradum(handle).embedTool(target, manager);

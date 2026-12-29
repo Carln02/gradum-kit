@@ -28,7 +28,7 @@ describe("removing an MVC piece takes its listeners with it", () => {
     //against a model, view and emitter the removal had just unlinked, so the first field read threw.
     it("stops a removed interactor's listeners from firing", () => {
         const element = div({parent: document.body});
-        const interactor = new CountingInteractor({element});
+        const interactor = Object.assign(new CountingInteractor(), {element});
         gradum(element).addInteractor(interactor);
         interactor.initialize();
 
@@ -42,8 +42,8 @@ describe("removing an MVC piece takes its listeners with it", () => {
 
     it("leaves the listeners of everything else on the element alone", () => {
         const element = div({parent: document.body});
-        const kept = new CountingInteractor({element});
-        const removed = new OtherInteractor({element});
+        const kept = Object.assign(new CountingInteractor(), {element});
+        const removed = Object.assign(new OtherInteractor(), {element});
         gradum(element).addInteractor(kept);
         gradum(element).addInteractor(removed);
         kept.initialize();
@@ -73,7 +73,7 @@ describe("removing an MVC piece takes its listeners with it", () => {
         }
 
         const element = div({parent: document.body});
-        const tool = new DetachTool({element} as any);
+        const tool = Object.assign(new DetachTool({} as any), {element});
         gradum(element).addTool(tool);
         tool.initialize();
 
@@ -87,7 +87,7 @@ describe("removing an MVC piece takes its listeners with it", () => {
 
     it("round-trips: removing then adding again binds the listeners afresh", () => {
         const element = div({parent: document.body});
-        const interactor = new CountingInteractor({element});
+        const interactor = Object.assign(new CountingInteractor(), {element});
         gradum(element).addInteractor(interactor);
         interactor.initialize();
 
@@ -104,10 +104,10 @@ describe("removing an MVC piece takes its listeners with it", () => {
         //The element's own initialization pass is what normally initializes its pieces. One handed over
         //afterwards has missed it, and would otherwise sit there bound to nothing.
         const element = div({parent: document.body});
-        gradum(element).addInteractor(new OtherInteractor({element}));
+        gradum(element).addInteractor(Object.assign(new OtherInteractor(), {element}));
         gradum(element).initializeMvc();
 
-        const interactor = new CountingInteractor({element});
+        const interactor = Object.assign(new CountingInteractor(), {element});
         gradum(element).addInteractor(interactor);
 
         gradum(element).executeAction("gradum-click", null, new Event("gradum-click"));
@@ -116,14 +116,14 @@ describe("removing an MVC piece takes its listeners with it", () => {
 
     it("swaps one interactor for another under the same key", () => {
         const element = div({parent: document.body});
-        const first = new CountingInteractor({element});
+        const first = Object.assign(new CountingInteractor(), {element});
         first.keyName = "variant";
         gradum(element).addInteractor(first);
         first.initialize();
 
         gradum(element).removeInteractor("variant");
 
-        const second = new OtherInteractor({element});
+        const second = Object.assign(new OtherInteractor(), {element});
         second.keyName = "variant";
         gradum(element).addInteractor(second);
         second.initialize();
@@ -139,7 +139,7 @@ describe("an interactor's target can be changed after it has initialized", () =>
         const first = div({parent: document.body});
         const second = div({parent: document.body});
 
-        const interactor = new CountingInteractor({element: first});
+        const interactor = Object.assign(new CountingInteractor(), {element: first});
         interactor.initialize();
 
         interactor.target = second;
@@ -155,7 +155,7 @@ describe("an interactor's target can be changed after it has initialized", () =>
         const element = div({parent: document.body});
         const other = div({parent: document.body});
 
-        const interactor = new CountingInteractor({element});
+        const interactor = Object.assign(new CountingInteractor(), {element});
         interactor.target = other;
         interactor.initialize();
 
@@ -165,7 +165,7 @@ describe("an interactor's target can be changed after it has initialized", () =>
 
     it("does nothing when the target is set to what it already was", () => {
         const element = div({parent: document.body});
-        const interactor = new CountingInteractor({element});
+        const interactor = Object.assign(new CountingInteractor(), {element});
         interactor.initialize();
 
         interactor.target = element;
@@ -178,8 +178,8 @@ describe("an interactor's target can be changed after it has initialized", () =>
 describe("adding an MVC piece under a key that is taken", () => {
     it("warns and keeps the piece already registered", () => {
         const element = div({parent: document.body});
-        const first = new CountingInteractor({element});
-        const second = new OtherInteractor({element});
+        const first = Object.assign(new CountingInteractor(), {element});
+        const second = Object.assign(new OtherInteractor(), {element});
         //The collision this guards against is two classes deriving the same key from their names, which is
         //what an explicit shared keyName stands in for here.
         first.keyName = "variant";
@@ -197,7 +197,7 @@ describe("adding an MVC piece under a key that is taken", () => {
 
     it("stays quiet when the same piece is added twice", () => {
         const element = div({parent: document.body});
-        const interactor = new CountingInteractor({element});
+        const interactor = Object.assign(new CountingInteractor(), {element});
 
         const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
         gradum(element).addInteractor(interactor);

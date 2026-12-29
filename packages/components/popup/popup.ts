@@ -1,5 +1,6 @@
 import {PopupFallbackMode, GradumPopupProperties} from "./popup.types";
 import "./popup.css";
+import {lightDismiss} from "./popup.lightDismiss";
 import {define} from "@gradum-kit/core";
 import {GradumView} from "@gradum-kit/core";
 import {GradumModel} from "@gradum-kit/core";
@@ -94,6 +95,36 @@ class GradumPopup<
     public set fallbackModes(value: PopupFallbackMode | Coordinate<PopupFallbackMode>) {}
     public get fallbackModes(): Coordinate<PopupFallbackMode> {return}
 
+    /**
+     * @description Whether a press outside the popup, or the Escape key, hides it. Defaults to `true`. See
+     * {@link isInside} for what counts as outside.
+     */
+    public dismissible: boolean = true;
+
+    /**
+     * @description Whether the Escape key hides the popup, when it is {@link dismissible}. Defaults to `true`.
+     */
+    public dismissOnEscape: boolean = true;
+
+    /**
+     * @protected
+     * @description Stops listening for dismissal, while the popup is shown.
+     */
+    protected stopDismissal: () => void;
+
+    /**
+     * @protected
+     * @description Whether a press is on the popup, which leaves it shown when it is {@link dismissible}. A press on
+     * the popup or on its {@link anchor}, which usually toggles it, is. Override it to count more as inside, such as
+     * a toolbar the popup works with.
+     * @param {Event} e - The press.
+     * @returns {boolean} Whether the press is inside.
+     */
+    protected isInside(e: Event): boolean {
+        const path = e.composedPath();
+        return path.includes(this) || path.includes(this.anchor);
+    }
+
     @cache({clearOnNextFrame: true}) protected get rect(): DOMRect {
         return this.getBoundingClientRect();
     }
@@ -125,6 +156,8 @@ class GradumPopup<
     public initialize() {
         super.initialize();
         this.show(false);
+        //Taken off the page, it can't be pressed outside of.
+        this.onDetach.add(() => this.stopDismissal?.());
         if (!this.parentElement) gradum(this).addToParent(GradumPopup.parentElement);
     }
 
@@ -136,14 +169,8 @@ class GradumPopup<
 
         document.addEventListener(DefaultEventName.scroll, () => this.show(false), {capture: true, passive: true});
         window.addEventListener(DefaultEventName.resize, () => {if (gradum(this).isShown) this.recomputePosition()}, {passive: true});
-        gradum(document.body).on(DefaultEventName.click, e => {
-            if (!gradum(this).isShown) return;
-            const t = e.target as Node;
-            if (this.contains(t)) return;
-            if (this.anchor instanceof Node && this.anchor.contains(t)) return;
-            this.show(false);
-        }, {capture: true});
     }
+
 
     /**
      * @function recomputePosition
@@ -221,7 +248,8 @@ class GradumPopup<
     /**
      * @function show
      * @description Show or hide the popup. Showing it repositions it against its anchor first, while it is
-     * still invisible, so it never appears at a stale position.
+     * still invisible, so it never appears at a stale position. A {@link dismissible} popup hides itself from then
+     * on when the user presses outside it.
      * @param {boolean} b - Whether to show the popup.
      * @returns {this} Itself, allowing for method chaining.
      */
@@ -232,7 +260,14 @@ class GradumPopup<
             this.recomputePosition();
             this.style.visibility = "";
             gradum(this).show(true);
+            this.stopDismissal?.();
+            if (this.dismissible) this.stopDismissal = lightDismiss(this, {
+                escape: this.dismissOnEscape,
+                isInside: e => this.isInside(e),
+                onDismiss: () => this.show(false)
+            });
         } else {
+            this.stopDismissal?.();
             gradum(this).setStyles({maxHeight: "", maxWidth: ""}, true).show(false);
         }
         return this;

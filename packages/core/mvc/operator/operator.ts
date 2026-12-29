@@ -5,6 +5,8 @@ import {GradumModel} from "../model/model";
 import {GradumEmitter} from "../emitter/emitter";
 import {addRegistryCategory, define} from "../../decorators/define/define";
 import {GradumOperatorProperties} from "./operator.types";
+import {createPiece, curryPiece, pieceSymbol} from "../view/piece";
+import {GradumPieceProperties} from "../view/view.types";
 import {OwnedDisposable, removeOwnedNode, runWithDisposableOwner, runWithOwner} from "./operator.ownership";
 
 /**
@@ -60,7 +62,8 @@ class GradumOperator<
     public keyName: string;
 
     /**
-     * @description The element it is bound to.
+     * @description The element it is bound to. Set when the operator is attached to an element, and cleared when
+     * it is taken off.
      */
     public element: ElementType;
 
@@ -80,14 +83,53 @@ class GradumOperator<
     public emitter: EmitterType;
 
     /**
-     * @constructor
-     * @description Create an operator bound to an element. The view, model, and emitter default to the
-     * element's own, so an operator shares them rather than owning any state itself.
-     * @param {GradumOperatorProperties} properties - The element to attach to, plus optional view, model, and
-     * emitter overrides.
+     * @function create
+     * @static
+     * @description Build a operator with the given values, attached to nothing yet. It does nothing until it is
+     * attached to an element, which gives it its element, view, model and emitter, and initializes it as a operator
+     * listed by class would be. The values are assigned after the operator's own field initializers, so they win
+     * over them.
+     * @template {{prototype: object}} This - The class `create` is called on.
+     * @param {GradumPieceProperties} [properties={}] - The values to assign, by field name.
+     * @returns {object} The operator, typed as the class this was called on.
+     * @example
+     * ```ts
+     * Timeline.create({operators: SelectionBoxOperator.create({boxProperties: {placement: "inside"}})});
+     * ```
      */
-    public constructor(properties: GradumOperatorProperties<ElementType, ViewType, ModelType, EmitterType>) {
-        this.element = properties.element;
+    public static create<This extends {prototype: object}>(
+        this: This, properties: GradumPieceProperties<This["prototype"]> = {}
+    ): This["prototype"] {
+        return createPiece(this as any, properties);
+    }
+
+    /**
+     * @function curry
+     * @static
+     * @description The class with some of its values set in advance: a subclass, used wherever the class is, whose
+     * instances each start with those values. Suits a class position, such as `defaultProperties`, where each
+     * element needs its own instance. It keeps the class's name, so its instances are given the same key.
+     * @template {{prototype: object}} This - The class `curry` is called on.
+     * @param {GradumPieceProperties} [properties={}] - The values each instance starts with, by field name.
+     * @returns {This} The subclass.
+     * @example
+     * ```ts
+     * static defaultProperties = {operators: SelectionBoxOperator.curry({boxProperties: {placement: "inside"}})};
+     * ```
+     */
+    public static curry<This extends {prototype: object} & (new (...args: any[]) => object)>(
+        this: This, properties: GradumPieceProperties<This["prototype"]> = {}
+    ): This {
+        return curryPiece(this, properties);
+    }
+
+    /**
+     * @constructor
+     * @description Create an operator. It is bound to an element when it is attached to one, and shares that
+     * element's view, model, and emitter rather than owning any state itself.
+     * @param {GradumOperatorProperties} [properties={}] - Optional view, model, and emitter overrides.
+     */
+    public constructor(properties: GradumOperatorProperties<ViewType, ModelType, EmitterType> = {}) {
         if (properties.model) this.model = properties.model;
         if (properties.emitter) this.emitter = properties.emitter;
         if (properties.view) this.view = properties.view;
@@ -238,6 +280,7 @@ class GradumOperator<
     }
 }
 
+(GradumOperator.prototype as any)[pieceSymbol] = true;
 addRegistryCategory(GradumOperator);
 define(GradumOperator);
 export {GradumOperator};

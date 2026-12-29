@@ -22,7 +22,7 @@ function watch(...objects: Node[]) {
 beforeEach(() => {
     context = new GradumContextManager();
     acted = [];
-    group = new GroupInteractor({element: document.createElement("div")}) as unknown as Group;
+    group = Object.assign(new GroupInteractor(), {element: document.createElement("div")}) as unknown as Group;
     group.initialize();
     Object.defineProperty(group, "manager", {value: {contextManager: context}});
 });

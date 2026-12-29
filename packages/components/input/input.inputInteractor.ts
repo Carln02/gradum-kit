@@ -26,7 +26,7 @@ export class GradumInputInputInteractor extends GradumInteractor<GradumInput> {
      * rather than the component itself.
      */
     public get target() {
-        return this.element.element;
+        return this.element?.element;
     }
 
     /**

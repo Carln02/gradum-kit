@@ -3,7 +3,9 @@ import {
     ClickMode,
     InputDevice,
     GradumEventManagerLockStateProperties,
-    GradumEventManagerStateProperties
+    GradumEventManagerStateProperties,
+    PerInputDevice,
+    PressClaimHandlers
 } from "./gradumEventManager.types";
 import {GradumEventManagerUtilsHandler} from "./handlers/gradumEventManager.utilsHandler";
 import {handler} from "../../decorators/mvc";
@@ -56,11 +58,16 @@ export class GradumEventManagerModel extends GradumModel {
     @signal public moveThreshold: number = 10;
     //Duration to reach long press
     @signal public longPressDuration: number = 500;
+    //How far a press can stray and still be held
+    @signal public longPressTolerance: PerInputDevice<number> = {touch: 16};
 
     @signal public authorizeEventScaling: boolean | (() => boolean);
     @signal public scaleEventPosition: (position: Point) => Point;
 
     public activePointers = new Set<number>();
+
+    //The owner of the current press, if one claimed it, with what it hears of it
+    public pressClaim: PressClaimHandlers & {owner: object};
 
     //Saved values (Maps to account for different touch points and their IDs)
     public readonly origins: GradumMap<number, Point> = new GradumMap();
@@ -92,6 +99,7 @@ export class GradumEventManagerModel extends GradumModel {
     public readonly currentTools: Map<ClickMode, Node> = new Map();
 
     @auto({
+        initialValue: InputDevice.unknown,
         callBefore: function (value) {
             if (value == InputDevice.trackpad) this.wasRecentlyTrackpad = true
         }

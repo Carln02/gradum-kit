@@ -1,6 +1,8 @@
 import {disposeEffect, initializeEffects} from "../../decorators/reactivity/reactivity";
 import {GradumModel} from "../model/model";
 import {addRegistryCategory, define} from "../../decorators/define/define";
+import {createPiece, curryPiece} from "../view/piece";
+import {GradumPieceProperties} from "../view/view.types";
 
 /**
  * @class GradumHandler
@@ -31,6 +33,46 @@ class GradumHandler<ModelType extends GradumModel = GradumModel> {
      * @description Whether {@link GradumHandler.initialize} has run.
      */
     public initialized: boolean = false;
+
+    /**
+     * @function create
+     * @static
+     * @description Build a handler with the given values, attached to nothing yet. It does nothing until it is
+     * added to an element or a model, which gives it its model, and initializes it as a handler listed by class
+     * would be. The values are assigned after the handler's own field initializers, so they win over them.
+     * @template {{prototype: object}} This - The class `create` is called on.
+     * @param {GradumPieceProperties} [properties={}] - The values to assign, by field name.
+     * @returns {object} The handler, typed as the class this was called on.
+     * @example
+     * ```ts
+     * Notes.create({handlers: NotesHandler.create({limit: 20})});
+     * ```
+     */
+    public static create<This extends {prototype: object}>(
+        this: This, properties: GradumPieceProperties<This["prototype"]> = {}
+    ): This["prototype"] {
+        return createPiece(this as any, properties);
+    }
+
+    /**
+     * @function curry
+     * @static
+     * @description The class with some of its values set in advance: a subclass, used wherever the class is, whose
+     * instances each start with those values. Suits a class position, such as `defaultProperties`, where each
+     * element needs its own instance. It keeps the class's name, so its instances are given the same key.
+     * @template {{prototype: object}} This - The class `curry` is called on.
+     * @param {GradumPieceProperties} [properties={}] - The values each instance starts with, by field name.
+     * @returns {This} The subclass.
+     * @example
+     * ```ts
+     * static defaultProperties = {handlers: NotesHandler.curry({limit: 20})};
+     * ```
+     */
+    public static curry<This extends {prototype: object} & (new (...args: any[]) => object)>(
+        this: This, properties: GradumPieceProperties<This["prototype"]> = {}
+    ): This {
+        return curryPiece(this, properties);
+    }
 
     /**
      * @constructor

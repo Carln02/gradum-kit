@@ -112,12 +112,9 @@ class SelectionBox<
     }
 
     protected createResizeGrip(anchor: Anchor, classes: string | string[], axis: Axis = Axis.both) {
-        const handle = SelectionBoxHandle.create({anchor, classes, tools: ResizeTool});
-        for (const tool of gradum(handle).tools) if (tool instanceof ResizeTool) {
-            tool.anchor = AnchorPoint.pointToEnum(AnchorPoint.enumToPoint(anchor).mul(-1));
-            tool.axis = axis;
-        }
-        return handle;
+        //Resized about the opposite corner or edge, so the grip follows the pointer.
+        const opposite = AnchorPoint.pointToEnum(AnchorPoint.enumToPoint(anchor).mul(-1));
+        return SelectionBoxHandle.create({anchor, classes, tools: ResizeTool.create({anchor: opposite, axis})});
     }
     /**
      * @description Frame another object, or none. The box moves to where {@link placement} puts it for that

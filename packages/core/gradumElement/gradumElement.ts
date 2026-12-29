@@ -55,6 +55,9 @@ class GradumElement<
      * *Note: the callee is read through `this["prototype"]` rather than `InstanceType<this>`, because the
      * latter instantiates a generic class' parameters with their constraints instead of their defaults,
      * which is what forced casts at call sites.*
+     *
+     * *Note: the class must be registered with {@link define} first. An undefined subclass is built as its
+     * nearest defined ancestor, and an error is logged.*
      * @template {{prototype: GradumElement}} This - The class `create` was called on.
      * @template {GradumView} ViewType - Inferred from `properties.view`.
      * @template {object} DataType - Inferred from `properties.data`.
@@ -74,7 +77,15 @@ class GradumElement<
         properties?: This["prototype"]["properties"]
             & GradumElementProperties<ViewType, DataType, ModelType, EmitterType>
     ): This["prototype"] & GradumElement<ViewType, DataType, ModelType, EmitterType> {
-        return (this as any).customCreate(properties ?? {});
+        const created = (this as any).customCreate(properties ?? {});
+        //A subclass that was never defined has no tag of its own, so the nearest defined ancestor's tag builds
+        //an instance of that ancestor instead, without the subclass' fields or overrides.
+        const Class = this as any;
+        if (typeof Element !== "undefined" && created instanceof Element && !(created instanceof Class) && Class.prototype instanceof created.constructor)
+            console.error(`Gradum: ${Class.name.replace(/^_+/, "")} was created but never defined, so a `
+                + `${created.constructor.name.replace(/^_+/, "")} was built in its place. Call `
+                + `define(${Class.name.replace(/^_+/, "")}, "tag-name") before creating it.`);
+        return created;
     }
 
     /**

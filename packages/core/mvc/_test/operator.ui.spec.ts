@@ -114,7 +114,7 @@ describe("operator UI phases", () => {
         class UiHostLateOperator extends UiHostTagOperator {}
         const {host} = createHost();
         calls.length = 0;
-        gradum(host).addOperator(new UiHostLateOperator({element: host} as any));
+        gradum(host).addOperator(Object.assign(new UiHostLateOperator({} as any), {element: host}));
         expect(calls).toEqual(["tag:elements", "tag:layout"]);
     });
 });
@@ -158,7 +158,7 @@ describe("operator UI ownership", () => {
         }
 
         const {host} = createHost();
-        const operator = new UiHostInnerOperator({element: host} as any);
+        const operator = Object.assign(new UiHostInnerOperator({} as any), {element: host});
         gradum(host).addOperator(operator);
 
         expect([...operator.owned]).toEqual([operator.inner]);

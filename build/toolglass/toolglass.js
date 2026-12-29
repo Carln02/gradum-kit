@@ -324,7 +324,7 @@ var GradumToolglass = (function (exports, core, components) {
                     core.gradum(this).removeTool(this.tool);
                 //Clicking a slot doesn't pick its tool up: it is used by acting through it.
                 if (Tool)
-                    core.gradum(this).addTool(new Tool({ element: this, toolName, customActivation: () => { } }));
+                    core.gradum(this).addTool(new Tool({ toolName, customActivation: () => { } }));
                 core.gradum(this).toggleClass("filled", !!Tool);
             }
             createIcon(toolName) {

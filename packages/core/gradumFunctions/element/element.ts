@@ -12,6 +12,7 @@ import {isUndefined} from "../../utils/dataManipulation/misc";
 import {ElementFunctionsUtils} from "./element.utils";
 import {GradumElementProperties} from "../../gradumElement/gradumElement.types";
 import {MvcFields, withPendingPass} from "../mvc/mvc";
+import {GradumModel} from "../../mvc/model/model";
 import {GradumElement} from "../../gradumElement/gradumElement";
 import {GradumBaseElement} from "../../gradumElement/gradumBaseElement/gradumBaseElement";
 import {GradumProxiedElement} from "../../gradumElement/gradumProxiedElement/gradumProxiedElement";
@@ -70,6 +71,8 @@ export function setupElementFunctions() {
             }
             //Into whichever model the element has, not only one passed alongside: an element using
             //`@dataSignal` without a model gets a default one as it is constructed, and `data` belongs there.
+            //An element with none at all is given a plain one, now that it has data to hold.
+            if (data && !this.model) this.model = GradumModel.create();
             if (data && this.model) {
                 this.model.setDataWithoutInitializing(data);
                 //Only assign when an id was actually supplied. Assigning unconditionally writes

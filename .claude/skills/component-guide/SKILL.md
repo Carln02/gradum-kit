@@ -362,7 +362,8 @@ Consequences:
   `super.initialize()`.
 - In any piece's `setupUILayout`, every piece's `setupUIElements` has already run.
 
-A piece added to an already initialized element initializes itself on the spot.
+A piece added to an already initialized element initializes itself on the spot. A piece added *during* the pass, such as an
+interactor a view adds from its `setupUIListeners`, is initialized in the same pass, with every phase.
 
 ## 10. Elements
 
@@ -480,7 +481,9 @@ gradum(card).metadata.set(true, MetadataKey.selectable);
 
 ### 10.6 Simple elements without a view or model
 
-An element can do everything itself. A default model is created for its `@dataSignal` fields:
+An element can do everything itself. A default model is created for its `@dataSignal` fields. An element
+with no model gets a plain `GradumModel` only when something needs one: `data` given to it, or a piece's
+`@dataSignal` read or written. That model is the element's own, shared by all its pieces:
 
 ```typescript
 export class Panel extends GradumElement {
@@ -572,7 +575,9 @@ public detach() {
 }
 ```
 
-Attaching the piece again rebuilds it.
+Attaching the piece again rebuilds it, on the element it is attached to: a piece is given its element when
+it is attached and loses it when it is taken off, so an interactor whose `target` was not set listens on
+whichever element it is attached to now.
 
 ## 12. Models and State Management
 
@@ -842,9 +847,35 @@ gradum(note).getOperator("tag");
 gradum(note).removeOperator("tag");                          // its UI and listeners go with it
 ```
 
-`addOperator` and the plural setters accept a class or an instance you configured yourself, such as
-`new TagOperator({element: note})`. `addInteractor`, `addTool`, `addConstrainer` and `addHandler` do too. A
-handler's constructor receives its model directly: `new NotesHandler(model)`.
+`addOperator` and the plural setters accept a class or an instance you configured yourself.
+`addInteractor`, `addTool`, `addConstrainer` and `addHandler` do too.
+
+**Configuring a piece: `create` and `curry`.** Every piece class (views, operators, interactors, tools,
+constrainers, handlers) has both:
+
+```typescript
+// One piece, configured now and attached later
+Timeline.create({operators: SelectionBoxOperator.create({boxProperties: {placement: "inside"}})});
+gradum(note).addOperator(TagOperator.create({tag: "urgent"}));
+
+// The class with values set in advance, where a class is expected: each element gets its own instance
+static defaultProperties = {operators: SelectionBoxOperator.curry({boxProperties: {placement: "inside"}})};
+```
+
+- `create(values)` builds the piece with any of its fields, and nothing else happens until it is attached.
+  Attaching it gives it its element, view, model and emitter, derives its key from its class, and
+  initializes it as a piece listed by class would be.
+- The values are assigned after the class's field initializers, so they win over them.
+- A piece has no element before it is attached, and constructors don't take one. Don't read `this.element`
+  in a constructor or a field initializer: the setup phases are the place.
+- `curry(values)` gives a subclass that keeps the class's name, so its instances get the same key.
+- A class whose body is only values can usually become a `create` or a `curry`. One that overrides a method
+  stays a subclass, and has `create` and `curry` too.
+- **A piece is in one place at a time.** Attaching one that is already attached elsewhere moves it, with a
+  warning. A `create` used where a `curry` belongs, such as in `defaultProperties`, makes every element take
+  the piece from the previous one, and warns each time.
+- Values assigned before a piece is attached are kept for it: a `@dataSignal` value is written into the
+  element's model, a constrainer's `active` applied once it is registered.
 
 Pieces can go on any element, plain ones included: `gradum(div).addOperator(BadgeOperator)` works on a `div`
 made without `create()`. A Gradum element initializes its pieces with itself; a plain element has no such
@@ -893,8 +924,9 @@ export class NotesHandler extends GradumHandler<NotesModel> {
 
 List it in the `handlers` of the element, which attaches it to the model. Read it with
 `model.getHandler("notes")` or `@handler()`. For a model used without an element, call
-`model.addHandler(new NotesHandler(model))`, with `keyName` set **explicitly** on the handler: the
-key is derived only when an element attaches it, and a handler without one is silently dropped. Handlers support `setup()`, `initialize()` and `@effect`.
+`model.addHandler(NotesHandler.create())`: the key is derived from the class there as well, `notes` here, and
+the handler is given the model. It is initialized as it is added if the model already is, otherwise when the
+model initializes. Handlers support `setup()`, `initialize()` and `@effect`.
 
 Prefer a method on the model while there are only a few. A handler becomes useful when a group of
 operations forms its own subject, or is reused by several models. If the logic needs the element, it is
@@ -918,7 +950,11 @@ export class HoverInteractor extends GradumInteractor<Node> {
 | `manager` | event manager to use |
 | `options` | listener options, such as `{capture: true}` |
 
-To listen elsewhere, override `target` as an accessor: `public accessor target = document;`.
+To listen elsewhere, override `target` as an accessor: `public accessor target = document;`. A target that
+depends on the element is read when the listeners are bound, after attaching, so a getter works and follows
+the interactor to another element: `public get target() {return this.element?.inputElement;}`. So does
+assigning `this.target` in a setup phase, which runs again on each attach. A field initializer reading
+`this.element` does not: there is no element yet when it runs.
 
 `@listener()` takes its event from the method's name: `click`, `dragStart`, `keyPressed`. Or be
 explicit: `@listener({type, target, toolName, options})`. It also works on elements, views and
@@ -1121,6 +1157,12 @@ const Kept = BucketTool.curry(bucket.toolSignals);
 - A setting the variation fixes is best left without a control: a green paint has no color to pick.
   Let the tool read its own value, and show the control only when it is meant to change.
 
+`create` is the other way to configure a tool, for one carrier: `ResizeTool.create({anchor, axis})` gives a
+grip a resize tool of its own, under the usual name. Settings that belong to each carrier, such as `anchor`,
+`axis` and `space`, go there. A `@toolSignal` given to `create` warns, since those values belong to the tool's
+name and the first carrier sets them: curry the tool to give it its own. In short, `create` configures a
+carrier's tool, `curry` makes a tool with an identity of its own.
+
 ## 17. Constrainers
 
 ### 17.1 Three mechanisms
@@ -1271,6 +1313,14 @@ gradum(button).on(DefaultEventName.click, () => {
   (`e.dispatchPath.slice(0, e.dispatchPath.indexOf(object))`) rather than climbing from `e.target`, which
   only knows DOM nodes.
 - Drags start after `moveThreshold` pixels, and keep the target they started on.
+- A long press needs the pointer held `longPressDuration` milliseconds within `longPressTolerance` pixels of where
+  it went down. The tolerance is its own, per device if wanted (`{touch: 24}`), so a finger that drifts past the
+  drag threshold still holds: the long press then fires during the drag, which goes on.
+- `manager.claimPress(owner, {onMove, onRelease, onCancel})` makes the press in progress the owner's for the rest
+  of it, such as a menu following the press that opened it. The page then gets no more click, drag or long press
+  from it, so nothing under the pointer is moved or clicked; a drag it had started gets its `dragEnd` first.
+  `manager.pressOwner` says who has it. Prefer it to swallowing native events on `document`, which misses the
+  events the manager assembles from them.
 - `GradumEventManager.instance` configures the rest: `moveThreshold`, `longPressDuration`,
   `preventDefaultWheel`, `authorizeEventScaling`, `scaleEventPosition`, and `lock()` / `unlock()`.
 
@@ -1303,6 +1353,26 @@ Components: `GradumButton`, `GradumIcon`, `GradumIconSwitch`, `GradumIconToggle`
 `GradumNumericalInput`, `GradumRichElement`, `GradumLabelElement`, `GradumSelect`, `GradumDropdown`,
 `GradumDrawer`, `GradumPopup`, `GradumMarkingMenu`, `GradumSelectWheel`. `Reifect` and
 `StatefulReifect` describe transitions between states.
+
+**Things shown over the page.** `lightDismiss(element, {onDismiss, escape?, isInside?})` closes something when
+the user presses outside it or hits Escape, and returns a function that stops it. It starts a frame late, so the
+press that showed it doesn't close it. `GradumPopup` uses it (`dismissible`, `dismissOnEscape`, and an
+overridable `isInside(e)`, which counts its anchor as inside).
+
+**Marking menus.** `GradumMarkingMenu` lays out its entries on a ring and answers which one is in a direction.
+`open(position, {opener, openedOn})` shows it, `followPress()` lets the press that opened it go on into choosing,
+and `choose(entry)` fires `onChoose`. Only one is open at a time (`GradumMarkingMenu.current`), it closes on a
+press elsewhere, and it mirrors or shifts its arc to stay in the window (`fallbackModes`, `viewportMargin`). How a
+followed press behaves is set with `releaseChooses`, `clickChooses`, `highlight`, `exclusive` and `releaseOutside`.
+`GradumMarkingMenuInteractor` opens it when its element is held:
+
+```typescript
+Card.create({interactors: GradumMarkingMenuInteractor.with({menu, openOn: {touch: "release"}})});
+```
+
+Its policies are fields: `devices`, `clickModes`, `openOn` (on the hold, or on its release), `followPress`,
+`consumePress`, and overridable `canOpen(e)`, `targetOf(e)` and `positionOf(e)`. When nested elements both
+answer a hold, `GradumMarkingMenu.takesOver(candidate, current)` decides: the innermost, unless reassigned.
 
 Plain elements have creation functions: `div({classes: "label"})`, `span`, `input`, and so on.
 Any other tag goes through `element({tag: "section"})`.
@@ -1349,6 +1419,11 @@ gradum(slider).metadata.set(true, MetadataKey.preventModification); // dragging 
   from something else.
 - `SelectionBox.supportedHandles(target)` decides which grips show. Override it to decide from the target's
   own properties.
+- `SelectionBoxOperator.boxType` takes any subclass of `SelectionBox`, which must be `define`d: an
+  undefined subclass is built as a plain `SelectionBox`, and an error is logged. Each grip carries its anchor as a class, such as
+  `anchor-top-left` or `anchor-center-right`, beside `resize-handle`, `edge-handle` and its axis.
+- A `GradumDrawer` follows its panel as it grows or shrinks. A `refresh()` called in the same turn as a
+  change also measures again on the next frame, once the change is laid out.
 
 **SVG elements need a namespace.** `element({tag: "svg"})` or `element({tag: "path"})` on its own
 creates an HTML element with that name, which the browser does not draw: no error, just nothing on

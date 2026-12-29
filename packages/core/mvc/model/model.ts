@@ -1399,12 +1399,14 @@ class GradumModel<
 
     /**
      * @function initialize
-     * @description Fire change notifications for all existing keys, marking the model as initialized.
-     * No-op if already initialized or if data is empty.
+     * @description Initialize the model's handlers, then fire change notifications for all existing keys, marking
+     * the model as initialized. No-op if already initialized or if data is empty.
      */
     public initialize() {
         if (!this.data || this.isInitialized) return;
         this.isInitialized = true;
+        //Before the keys are announced, as an element initializes its handlers before its model.
+        this.handlers?.forEach(handler => handler.initialize?.());
         for (const [key, child] of this.nestedModels) {
             if (this.syncProvidedNested(key)) continue;
             const newData = this.get(key);
@@ -2013,12 +2015,27 @@ class GradumModel<
 
     /**
      * @function addHandler
-     * @description Registers a GradumHandler for the given key.
+     * @description Register a handler on this model, under its `keyName`, or the key derived from its class when it
+     * has none: its class name without the `Handler` suffix, so `NotesHandler` is found at `"notes"`. A handler
+     * that has no model yet is given this one. It is initialized now if the model already is, otherwise when the
+     * model initializes.
      * @param {GradumHandler} handler - The handler instance to register.
      */
     public addHandler(handler: GradumHandler) {
-        if (!handler.keyName) return;
+        if (!handler) return;
+        if (!handler.keyName) {
+            const className = (handler.constructor?.name ?? "").replace(/^_+/, "");
+            const essence = className.endsWith("Handler") ? className.slice(0, -"Handler".length) : className;
+            handler.keyName = essence.charAt(0).toLowerCase() + essence.slice(1);
+        }
+        if (!handler.keyName) {
+            console.warn("Gradum: a handler was not added to the model — it has no keyName, and no class name to "
+                + "derive one from. Give it a keyName.");
+            return;
+        }
+        if (!handler.model) handler.model = this as any;
         this.handlers?.set(handler.keyName, handler);
+        if (this.isInitialized) handler.initialize?.();
     }
 
     /**

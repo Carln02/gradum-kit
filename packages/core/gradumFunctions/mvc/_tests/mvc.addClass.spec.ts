@@ -39,7 +39,7 @@ describe("the add methods accept a class", () => {
 
     it("still accepts an instance", () => {
         const host = AddHost.create() as any;
-        const operator = new TagOperator({element: host});
+        const operator = Object.assign(new TagOperator(), {element: host});
         gradum(host).addOperator(operator);
         expect(gradum(host).getOperator("tag")).toBe(operator);
     });

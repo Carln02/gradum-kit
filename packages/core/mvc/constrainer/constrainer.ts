@@ -98,15 +98,24 @@ class GradumConstrainer<
      */
     public maxPasses: number;
 
+    //Whether it is registered on its element, which is when activating it can reach the element.
+    private registered: boolean = false;
+
+    //An `active` assigned before the constrainer was registered, applied once it is.
+    private pendingActive: boolean;
+
     /**
-     * @description Whether the constrainer is active. Defaults to true.
+     * @description Whether the constrainer is active. Defaults to true. Assigned before the constrainer is
+     * attached and initialized, it is kept, and applied when it is.
      */
     public get active(): boolean {
+        if (!this.registered) return this.pendingActive ?? true;
         return gradum(this).activeConstrainers.includes(this.constrainerName);
     }
 
     public set active(value: boolean) {
-        gradum(this).toggleConstrainer(this.constrainerName, value);
+        if (!this.registered) this.pendingActive = value;
+        else gradum(this).toggleConstrainer(this.constrainerName, value);
     }
 
     /**
@@ -125,12 +134,13 @@ class GradumConstrainer<
 
     /**
      * @constructor
-     * @description Create a constrainer bound to an element. Its object list comes from {@link createObjectList},
-     * and its trigger list from {@link createTriggerList}, both made as it initializes.
-     * @param {GradumConstrainerProperties} properties - The element to attach to, plus the constrainer name,
-     * priority, active state, and activation callbacks.
+     * @description Create a constrainer, bound to an element when it is attached to one. Its object list comes
+     * from {@link createObjectList}, and its trigger list from {@link createTriggerList}, both made as it
+     * initializes.
+     * @param {GradumConstrainerProperties} [properties={}] - The constrainer name, priority, active state, and
+     * activation callbacks.
      */
-    public constructor(properties: GradumConstrainerProperties<ElementType, ViewType, ModelType, EmitterType>) {
+    public constructor(properties: GradumConstrainerProperties<ViewType, ModelType, EmitterType> = {}) {
         super(properties);
 
         this.constrainerName = properties.constrainerName ?? this.constrainerName ?? undefined;
@@ -187,6 +197,12 @@ class GradumConstrainer<
             onDeactivate: typeof this.onDeactivate === "function" ? this.onDeactivate.bind(this) : undefined,
             attachedInstance: this
         });
+        this.registered = true;
+        if (this.pendingActive !== undefined) {
+            const active = this.pendingActive;
+            this.pendingActive = undefined;
+            this.active = active;
+        }
 
         this.solversMetadata.forEach(metadata => {
             if (!metadata.name) return;
@@ -227,6 +243,7 @@ class GradumConstrainer<
      * constrainer again sets it up anew.
      */
     public detach(): void {
+        this.registered = false;
         detachConstrainer(this);
         super.detach();
     }

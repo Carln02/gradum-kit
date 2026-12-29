@@ -23,19 +23,19 @@ describe("GradumTool", () => {
 
     it("is a subclass of GradumOperator", () => {
         const element = div({parent: document.body});
-        const tool = new MinimalTool({element});
+        const tool = Object.assign(new MinimalTool(), {element});
         expect(tool).toBeInstanceOf(GradumOperator);
     });
 
-    it("constructor assigns element, view, model, emitter, toolName", () => {
+    it("constructor assigns view, model, emitter, toolName, and no element", () => {
         const element = div({parent: document.body});
         const model = new GradumModel({data: {}});
         const emitter = new GradumEmitter(model);
-        const view = new GradumView({element, model, emitter} as any);
+        const view = Object.assign(new GradumView({model, emitter} as any), {element});
 
-        const tool = new MinimalTool({element, view, model, emitter, toolName: "brush"} as any);
+        const tool = new MinimalTool({view, model, emitter, toolName: "brush"} as any);
 
-        expect(tool.element).toBe(element);
+        expect(tool.element).toBeUndefined();
         expect(tool.view).toBe(view);
         expect(tool.model).toBe(model);
         expect(tool.emitter).toBe(emitter);
@@ -44,19 +44,19 @@ describe("GradumTool", () => {
 
     it("toolName defaults to undefined when not provided", () => {
         const element = div({parent: document.body});
-        const tool = new MinimalTool({element} as any);
+        const tool = Object.assign(new MinimalTool({} as any), {element});
         expect(tool.toolName).toBeUndefined();
     });
 
     it("key property is set from properties", () => {
         const element = div({parent: document.body});
-        const tool = new MinimalTool({element, key: "b"} as any);
+        const tool = Object.assign(new MinimalTool({key: "b"} as any), {element});
         expect(tool.key).toBe("b");
     });
 
     it("initialize() does not throw when toolName is undefined", () => {
         const element = {};
-        const tool = new MinimalTool({element} as any);
+        const tool = Object.assign(new MinimalTool({} as any), {element});
         expect(() => tool.initialize()).not.toThrow();
     });
 
@@ -64,9 +64,9 @@ describe("GradumTool", () => {
         const element = div({parent: document.body});
         const model = new GradumModel({data: {}});
         const emitter = new GradumEmitter(model);
-        const view = new GradumView({element, model, emitter} as any);
+        const view = Object.assign(new GradumView({model, emitter} as any), {element});
 
-        const tool = new DemoTool({element, view, model, emitter, toolName: "brush"} as any);
+        const tool = Object.assign(new DemoTool({view, model, emitter, toolName: "brush"} as any), {element});
         expect(() => tool.initialize()).not.toThrow();
     });
 
@@ -74,9 +74,9 @@ describe("GradumTool", () => {
         const element = div({parent: document.body});
         const model = new GradumModel({data: {}});
         const emitter = new GradumEmitter(model);
-        const view = new GradumView({element, model, emitter} as any);
+        const view = Object.assign(new GradumView({model, emitter} as any), {element});
 
-        const tool = new DemoTool({element, view, model, emitter, toolName: "brush"} as any);
+        const tool = Object.assign(new DemoTool({view, model, emitter, toolName: "brush"} as any), {element});
         tool.initialize();
 
         expect(tool.rand).toBe(0);
@@ -85,7 +85,7 @@ describe("GradumTool", () => {
     });
 
     it("keyName can be assigned explicitly", () => {
-        const tool = new MinimalTool({element: {}} as any);
+        const tool = Object.assign(new MinimalTool({} as any), {element: {}});
         tool.keyName = "myTool";
         expect(tool.keyName).toBe("myTool");
     });

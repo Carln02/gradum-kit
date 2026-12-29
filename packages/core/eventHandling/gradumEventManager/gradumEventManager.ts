@@ -3,7 +3,9 @@ import {
     InputDevice,
     SetToolOptions,
     GradumEventManagerProperties,
-    GradumEventManagerStateProperties
+    GradumEventManagerStateProperties,
+    PressClaimHandlers,
+    PerInputDevice
 } from "./gradumEventManager.types";
 import {$, gradum} from "../../gradumFunctions/gradumFunctions";
 import {auto} from "../../decorators/auto/auto";
@@ -184,6 +186,15 @@ class GradumEventManager<ToolType extends string = string> extends GradumBaseEle
      */
     @expose("model") public longPressDuration: number;
 
+    /**
+     * @description How far, in pixels, a pointer can stray from where it was pressed and still make a long press.
+     * Separate from {@link moveThreshold}: a finger always moves a little, so a press can stop being a click
+     * and still be a hold. A long press that comes after the press has turned into a drag fires all the same, and
+     * the drag goes on. Give one number for every device, or a value per device, such as `{touch: 24}`. A device
+     * left out uses {@link moveThreshold}. Defaults to `{touch: 16}`.
+     */
+    @expose("model") public longPressTolerance: PerInputDevice<number>;
+
     private _contextManager: GradumContextManager;
 
     /**
@@ -343,6 +354,40 @@ class GradumEventManager<ToolType extends string = string> extends GradumBaseEle
      */
     public unlock() {
         this.model.lockState = {lockOrigin: document.body};
+    }
+
+    /**
+     * @function claimPress
+     * @description Make the press in progress an owner's, for the rest of it, such as a marking menu following the
+     * press that opened it. From then on, the manager fires no click, long press or drag for it, nor moves: the rest
+     * of the page neither moves the object under the pointer nor clicks it when the pointer is lifted. A drag or a
+     * press the page had already seen begin gets its `dragEnd` and `clickEnd` first, so that tools finish what
+     * they started. The owner follows the press through the handlers given. Further presses are the page's again.
+     * @param {object} owner - What claims the press. See {@link pressOwner}.
+     * @param {PressClaimHandlers} [handlers] - What the owner hears of the press from now on.
+     * @returns {boolean} Whether there was a press to claim.
+     *
+     * @example
+     * ```ts
+     * gradum(card).on(DefaultEventName.longPress, () => {
+     *     GradumEventManager.instance.claimPress(menu, {
+     *         onMove: position => menu.selectEntryInDirection(position),
+     *         onRelease: () => menu.show(false)
+     *     });
+     * });
+     * ```
+     */
+    public claimPress(owner: object, handlers?: PressClaimHandlers): boolean {
+        return this.pointerOperator.claim(owner, handlers);
+    }
+
+    /**
+     * @readonly
+     * @description What claimed the press in progress with {@link claimPress}, or `undefined` when the press is
+     * the page's, or there is none.
+     */
+    public get pressOwner(): object {
+        return this.model.pressClaim?.owner;
     }
 
     /**

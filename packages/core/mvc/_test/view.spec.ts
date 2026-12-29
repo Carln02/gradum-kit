@@ -13,23 +13,21 @@ class ProbeView extends GradumView {
 }
 
 describe("GradumView", () => {
-    it("constructor assigns element, model, and emitter", () => {
-        const element = {};
+    it("constructor assigns model and emitter, and no element: that comes with attaching", () => {
         const model = new GradumModel({data: {a: 1}});
         const emitter = new GradumEmitter(model);
 
-        const view = new GradumView({element, model, emitter} as any);
+        const view = new GradumView({model, emitter} as any);
 
-        expect(view.element).toBe(element);
+        expect(view.element).toBeUndefined();
         expect(view.model).toBe(model);
         expect(view.emitter).toBe(emitter);
     });
 
-    it("constructor works with only element (model and emitter are optional)", () => {
-        const element = {id: 42};
-        const view = new GradumView({element} as any);
+    it("constructor works with no properties at all", () => {
+        const view = new GradumView();
 
-        expect(view.element).toBe(element);
+        expect(view.element).toBeUndefined();
         expect(view.model).toBeUndefined();
         expect(view.emitter).toBeUndefined();
     });
@@ -39,7 +37,7 @@ describe("GradumView", () => {
         const model = new GradumModel({data: {}});
         const emitter = new GradumEmitter();
 
-        const view = new GradumView({element} as any);
+        const view = Object.assign(new GradumView({} as any), {element});
         view.model = model;
         view.emitter = emitter;
 
@@ -52,7 +50,7 @@ describe("GradumView", () => {
         const model = new GradumModel({data: {}});
         const emitter = new GradumEmitter(model);
 
-        const view = new ProbeView({element, model, emitter} as any);
+        const view = Object.assign(new ProbeView({model, emitter} as any), {element});
         view.initialize();
 
         // elements → layout → listeners → changed
@@ -61,7 +59,7 @@ describe("GradumView", () => {
 
     it("initialize() can be called multiple times (each call re-runs setup)", () => {
         const element = {};
-        const view = new ProbeView({element} as any);
+        const view = Object.assign(new ProbeView({} as any), {element});
 
         view.initialize();
         view.initialize();
@@ -82,7 +80,7 @@ describe("GradumView", () => {
             protected override setupChangedCallbacks(): void {}
         }
 
-        new SetupTrackingView({element: {}} as any);
+        Object.assign(new SetupTrackingView({} as any), {element: {}});
         expect(setupCalled).toBe(true);
     });
 });

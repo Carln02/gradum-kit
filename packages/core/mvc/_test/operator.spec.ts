@@ -22,25 +22,24 @@ class TrackingOperator extends GradumOperator {
 }
 
 describe("GradumOperator", () => {
-    it("constructor assigns element, view, model, and emitter from properties", () => {
+    it("constructor assigns view, model, and emitter from properties, and no element", () => {
         const element = {id: 1};
         const model = new GradumModel({data: {foo: 1}});
         const emitter = new GradumEmitter(model);
-        const view = new GradumView({element, model, emitter} as any);
+        const view = Object.assign(new GradumView({model, emitter} as any), {element});
 
-        const ctrl = new TrackingOperator({element, view, model, emitter} as any);
+        const ctrl = new TrackingOperator({view, model, emitter} as any);
 
-        expect(ctrl.element).toBe(element);
+        expect(ctrl.element).toBeUndefined();
         expect(ctrl.view).toBe(view);
         expect(ctrl.model).toBe(model);
         expect(ctrl.emitter).toBe(emitter);
     });
 
-    it("constructor works with only element (others are optional)", () => {
-        const element = {id: 2};
-        const ctrl = new TrackingOperator({element} as any);
+    it("constructor works with no properties at all", () => {
+        const ctrl = new TrackingOperator();
 
-        expect(ctrl.element).toBe(element);
+        expect(ctrl.element).toBeUndefined();
         expect(ctrl.view).toBeUndefined();
         expect(ctrl.model).toBeUndefined();
         expect(ctrl.emitter).toBeUndefined();
@@ -50,9 +49,9 @@ describe("GradumOperator", () => {
         const element = {};
         const model = new GradumModel({data: {}});
         const emitter = new GradumEmitter();
-        const view = new GradumView({element} as any);
+        const view = Object.assign(new GradumView({} as any), {element});
 
-        const ctrl = new TrackingOperator({element} as any);
+        const ctrl = Object.assign(new TrackingOperator({} as any), {element});
         ctrl.view = view;
         ctrl.model = model;
         ctrl.emitter = emitter;
@@ -63,7 +62,7 @@ describe("GradumOperator", () => {
     });
 
     it("initialize() calls setupUIListeners and setupChangedCallbacks", () => {
-        const ctrl = new TrackingOperator({element: {}} as any);
+        const ctrl = Object.assign(new TrackingOperator({} as any), {element: {}});
 
         expect(ctrl.listenerCalls).toBe(0);
         expect(ctrl.setupCalls).toBe(0);
@@ -75,7 +74,7 @@ describe("GradumOperator", () => {
     });
 
     it("initialize() can be called multiple times", () => {
-        const ctrl = new TrackingOperator({element: {}} as any);
+        const ctrl = Object.assign(new TrackingOperator({} as any), {element: {}});
         ctrl.initialize();
         ctrl.initialize();
 
@@ -84,7 +83,7 @@ describe("GradumOperator", () => {
     });
 
     it("keyName can be assigned", () => {
-        const ctrl = new TrackingOperator({element: {}} as any);
+        const ctrl = Object.assign(new TrackingOperator({} as any), {element: {}});
         ctrl.keyName = "myCtrl";
         expect(ctrl.keyName).toBe("myCtrl");
     });
@@ -97,7 +96,7 @@ describe("GradumOperator", () => {
             protected override setup(): void { setupCalled = true; }
         }
 
-        new SetupTrackingOperator({element: {}} as any);
+        Object.assign(new SetupTrackingOperator({} as any), {element: {}});
         expect(setupCalled).toBe(true);
     });
 });

@@ -11,7 +11,7 @@
  *   target has to be positioned (not `static`) for the box to cover it.
  */
 
-import { MetadataKey, gradum, Axis, GradumTool, toolSignal, behavior, Color, Propagation, input, DefaultEventName, effect, GradumOperator, GradumInteractor, listener, GradumEventName, Delegate, Anchor, Space, Point, isTextEntry, GradumElement, AnchorPoint, define, signal, initializeEffects } from '@gradum-kit/core';
+import { MetadataKey, gradum, Axis, GradumTool, toolSignal, behavior, Color, Propagation, input, DefaultEventName, effect, GradumOperator, GradumInteractor, listener, GradumEventName, Delegate, Anchor, Space, Point, isTextEntry, GradumElement, AnchorPoint, camelToKebabCase, define, signal, initializeEffects } from '@gradum-kit/core';
 
 //Names already set, before the package loaded, are kept.
 MetadataKey.resizable ??= "resizable";
@@ -440,15 +440,28 @@ class DragAndDropOperator extends GradumOperator {
     /** @description How the carried copy is cloned: without the object's tools, so it activates nothing, and
      * with the nodes its fields hold, such as a button's icon, so it looks the same. */
     cloneOptions = { exclude: ["tools"], deepCloneNodes: true };
+    //A group assigned before the operator was attached, written onto the container once it is.
+    heldGroup;
     /**
      * @description Containers in the same group exchange objects. Without a group, a container only takes back
      * its own objects. Kept on the container as `dragGroup`, so a component can declare it as one of its fields.
+     * Assigned before the operator is attached, it is kept, and written onto the container when it initializes.
      */
     get group() {
-        return this.element.dragGroup;
+        return this.element?.dragGroup ?? this.heldGroup;
     }
     set group(value) {
-        this.element.dragGroup = value;
+        if (this.element)
+            this.element.dragGroup = value;
+        else
+            this.heldGroup = value;
+    }
+    initialize() {
+        if (this.heldGroup !== undefined) {
+            this.element.dragGroup = this.heldGroup;
+            this.heldGroup = undefined;
+        }
+        super.initialize();
     }
     /** @description The node its objects are in, and are dropped into. The element's child handler. */
     get container() {
@@ -1062,7 +1075,8 @@ let SelectTool = (() => {
  * @template {GradumModel} [ModelType=GradumModel] - The type of its model.
  * @template {GradumEmitter} [EmitterType=GradumEmitter<any>] - The type of its emitter.
  * @description A grip on a {@link SelectionBox}: placed on one of its corners or edges, it applies the tool it
- * carries to the box's target.
+ * carries to the box's target. It carries its {@link anchor} as a class, such as `anchor-top-left` or
+ * `anchor-center-right`, so a stylesheet can address one grip.
  */
 let SelectionBoxHandle = (() => {
     let _classSuper = GradumElement;
@@ -1074,18 +1088,21 @@ let SelectionBoxHandle = (() => {
     let _outside_initializers = [];
     let _outside_extraInitializers = [];
     let _updateAnchor_decorators;
+    let _updateAnchorClass_decorators;
     return class SelectionBoxHandle extends _classSuper {
         static {
             const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
             _anchor_decorators = [signal];
             _outside_decorators = [signal];
             _updateAnchor_decorators = [effect];
+            _updateAnchorClass_decorators = [effect];
             __esDecorate(this, null, _updateAnchor_decorators, { kind: "method", name: "updateAnchor", static: false, private: false, access: { has: obj => "updateAnchor" in obj, get: obj => obj.updateAnchor }, metadata: _metadata }, null, _instanceExtraInitializers);
+            __esDecorate(this, null, _updateAnchorClass_decorators, { kind: "method", name: "updateAnchorClass", static: false, private: false, access: { has: obj => "updateAnchorClass" in obj, get: obj => obj.updateAnchorClass }, metadata: _metadata }, null, _instanceExtraInitializers);
             __esDecorate(null, null, _anchor_decorators, { kind: "field", name: "anchor", static: false, private: false, access: { has: obj => "anchor" in obj, get: obj => obj.anchor, set: (obj, value) => { obj.anchor = value; } }, metadata: _metadata }, _anchor_initializers, _anchor_extraInitializers);
             __esDecorate(null, null, _outside_decorators, { kind: "field", name: "outside", static: false, private: false, access: { has: obj => "outside" in obj, get: obj => obj.outside, set: (obj, value) => { obj.outside = value; } }, metadata: _metadata }, _outside_initializers, _outside_extraInitializers);
             if (_metadata) Object.defineProperty(this, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
         }
-        /** @description Where on the box the handle sits. */
+        /** @description Where on the box the handle sits. Also given to the handle as an `anchor-*` class. */
         anchor = (__runInitializers(this, _instanceExtraInitializers), __runInitializers(this, _anchor_initializers, void 0));
         /** @description Whether the handle sits next to its corner, outside the box, rather than centered on it. */
         outside = (__runInitializers(this, _anchor_extraInitializers), __runInitializers(this, _outside_initializers, false));
@@ -1098,12 +1115,20 @@ let SelectionBoxHandle = (() => {
                 transform: `translate(${shift(corner.x)}%, ${shift(corner.y)}%)`
             });
         }
+        //The class naming the anchor, swapped when the anchor changes.
+        anchorClass = __runInitializers(this, _outside_extraInitializers);
+        updateAnchorClass() {
+            const next = this.anchor ? `anchor-${camelToKebabCase(this.anchor)}` : undefined;
+            if (next === this.anchorClass)
+                return;
+            if (this.anchorClass)
+                gradum(this).removeClass(this.anchorClass);
+            if (next)
+                gradum(this).addClass(next);
+            this.anchorClass = next;
+        }
         retarget(target) {
             gradum(this).embedTool(target);
-        }
-        constructor() {
-            super(...arguments);
-            __runInitializers(this, _outside_extraInitializers);
         }
     };
 })();
@@ -1213,13 +1238,9 @@ let SelectionBox = (() => {
             gradum(this).addChild([...this.rotateHandles, ...this.resizeHandles, ...this.edgeHandles]);
         }
         createResizeGrip(anchor, classes, axis = Axis.both) {
-            const handle = SelectionBoxHandle.create({ anchor, classes, tools: ResizeTool });
-            for (const tool of gradum(handle).tools)
-                if (tool instanceof ResizeTool) {
-                    tool.anchor = AnchorPoint.pointToEnum(AnchorPoint.enumToPoint(anchor).mul(-1));
-                    tool.axis = axis;
-                }
-            return handle;
+            //Resized about the opposite corner or edge, so the grip follows the pointer.
+            const opposite = AnchorPoint.pointToEnum(AnchorPoint.enumToPoint(anchor).mul(-1));
+            return SelectionBoxHandle.create({ anchor, classes, tools: ResizeTool.create({ anchor: opposite, axis }) });
         }
         /**
          * @description Frame another object, or none. The box moves to where {@link placement} puts it for that
@@ -1341,7 +1362,7 @@ class SelectionBoxOperator extends GradumOperator {
     keyName = "selectionBox";
     /**
      * @description The class of box to show, such as a subclass of {@link SelectionBox}. Read when the box is
-     * first needed.
+     * first needed. Any subclass is accepted, whatever its type parameters.
      */
     boxType = SelectionBox;
     /**

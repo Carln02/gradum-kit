@@ -120,7 +120,7 @@ describe("a view listens for what it declares", () => {
 
     it("fires a declared listener once initialized", () => {
         const element = div({parent: document.body});
-        const view = new ListeningView({element});
+        const view = Object.assign(new ListeningView(), {element});
         view.initialize();
 
         click(element);
@@ -129,7 +129,7 @@ describe("a view listens for what it declares", () => {
 
     it("keeps them through an override of setupUIListeners that forgets super", () => {
         const element = div({parent: document.body});
-        const view = new OverridingView({element});
+        const view = Object.assign(new OverridingView(), {element});
         view.initialize();
 
         click(element);

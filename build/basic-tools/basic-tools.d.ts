@@ -236,12 +236,15 @@ declare class DragAndDropOperator<ElementType extends Element = Element, ViewTyp
     /** @description How the carried copy is cloned: without the object's tools, so it activates nothing, and
      * with the nodes its fields hold, such as a button's icon, so it looks the same. */
     cloneOptions: CloneElementOptions;
+    private heldGroup;
     /**
      * @description Containers in the same group exchange objects. Without a group, a container only takes back
      * its own objects. Kept on the container as `dragGroup`, so a component can declare it as one of its fields.
+     * Assigned before the operator is attached, it is kept, and written onto the container when it initializes.
      */
     get group(): string;
     set group(value: string);
+    initialize(): void;
     /** @description The node its objects are in, and are dropped into. The element's child handler. */
     get container(): Node;
     /** @description Whether an object can be picked up from this container. By default, any of its objects. */
@@ -529,14 +532,17 @@ declare class SelectTool<ElementType extends object = object, ViewType extends G
  * @template {GradumModel} [ModelType=GradumModel] - The type of its model.
  * @template {GradumEmitter} [EmitterType=GradumEmitter<any>] - The type of its emitter.
  * @description A grip on a {@link SelectionBox}: placed on one of its corners or edges, it applies the tool it
- * carries to the box's target.
+ * carries to the box's target. It carries its {@link anchor} as a class, such as `anchor-top-left` or
+ * `anchor-center-right`, so a stylesheet can address one grip.
  */
 declare class SelectionBoxHandle<ViewType extends GradumView = GradumView<any, any>, DataType extends object = object, ModelType extends GradumModel = GradumModel, EmitterType extends GradumEmitter = GradumEmitter<any>> extends GradumElement<ViewType, DataType, ModelType, EmitterType> {
-    /** @description Where on the box the handle sits. */
+    /** @description Where on the box the handle sits. Also given to the handle as an `anchor-*` class. */
     anchor: Anchor;
     /** @description Whether the handle sits next to its corner, outside the box, rather than centered on it. */
     outside: boolean;
     private updateAnchor;
+    private anchorClass;
+    private updateAnchorClass;
     retarget(target: Node): void;
 }
 
@@ -638,9 +644,12 @@ declare class SelectionBoxOperator<ElementType extends Element = Element, ViewTy
     keyName: string;
     /**
      * @description The class of box to show, such as a subclass of {@link SelectionBox}. Read when the box is
-     * first needed.
+     * first needed. Any subclass is accepted, whatever its type parameters.
      */
-    boxType: typeof SelectionBox;
+    boxType: {
+        prototype: SelectionBox<any, any, any, any>;
+        create: typeof SelectionBox.create;
+    };
     /**
      * @description Properties given to the box when it is created, such as its `placement` or `zIndex`.
      */

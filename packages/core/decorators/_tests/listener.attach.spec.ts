@@ -21,7 +21,7 @@ describe("a behavior is registered once per tool name", () => {
         }
 
         for (const label of ["first", "second", "third"]) {
-            const tool = new Stamper({element: div({id: `s-${label}`})} as any);
+            const tool = Object.assign(new Stamper({} as any), {element: div({id: `s-${label}`})});
             tool.label = label;
             tool.initialize();
         }
@@ -42,7 +42,7 @@ describe("a behavior is registered once per tool name", () => {
         }
 
         for (const name of ["corner-a", "corner-b"]) {
-            const tool = new Corner({element: div({id: name})} as any);
+            const tool = Object.assign(new Corner({} as any), {element: div({id: name})});
             //Assigned after construction, not through properties: a subclass field initializer runs after
             //super() and would overwrite whatever the constructor put there.
             tool.toolName = name;
@@ -63,7 +63,7 @@ describe("a behavior is registered once per tool name", () => {
             @behavior() public drag() {ran.push("drag"); return Propagation.propagate}
         }
 
-        new Pair({element: div({id: "pair"})} as any).initialize();
+        Object.assign(new Pair({} as any), {element: div({id: "pair"})}).initialize();
 
         gradum(div({id: "pair-target"})).applyTool("pair", "gradum-click", new Event("click"));
         gradum(div({id: "pair-target"})).applyTool("pair", "gradum-drag", new Event("drag"));
@@ -107,7 +107,7 @@ describe("behaviors receive their options argument", () => {
             }
         }
 
-        new Embedder({element: host} as any).initialize();
+        Object.assign(new Embedder({} as any), {element: host}).initialize();
         gradum(host).embedTool(embedded);
 
         gradum(host).applyTool("embedder", "gradum-click", new Event("click"));

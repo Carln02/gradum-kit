@@ -102,7 +102,7 @@ describe("GradumSelector MVC functions", () => {
 
         it("view setter from instance stores that exact instance", () => {
             const s = sel();
-            const v = new MyView({element: s.element} as any);
+            const v = Object.assign(new MyView({} as any), {element: s.element});
             s.view = v;
             expect(s.view).toBe(v);
         });
@@ -228,7 +228,7 @@ describe("GradumSelector MVC functions", () => {
 
         it("operators setter from instance array stores those instances", () => {
             const s = sel();
-            const ctrl = new MyOperator({element: s.element} as any);
+            const ctrl = Object.assign(new MyOperator({} as any), {element: s.element});
             ctrl.keyName = "myOp";
             s.operators = [ctrl];
             expect(s.operators).toContain(ctrl);
@@ -443,7 +443,7 @@ describe("GradumSelector MVC functions", () => {
     describe("addOperator / getOperator / removeOperator", () => {
         it("addOperator stores the operator under the provided keyName", () => {
             const s = sel();
-            const ctrl = new MyOperator({element: s.element} as any);
+            const ctrl = Object.assign(new MyOperator({} as any), {element: s.element});
             ctrl.keyName = "snap";
             s.addOperator(ctrl);
             expect(s.getOperator("snap")).toBe(ctrl);
@@ -451,7 +451,7 @@ describe("GradumSelector MVC functions", () => {
 
         it("addOperator auto-derives keyName when not set", () => {
             const s = sel();
-            const ctrl = new MyOperator({element: s.element} as any);
+            const ctrl = Object.assign(new MyOperator({} as any), {element: s.element});
             s.addOperator(ctrl);
             expect(ctrl.keyName).toBeDefined();
             expect(s.getOperator(ctrl.keyName)).toBe(ctrl);
@@ -460,7 +460,7 @@ describe("GradumSelector MVC functions", () => {
         it("addOperator wires operator to the mvc model and emitter", () => {
             const s = sel();
             s.setMvc({model: MyModel, emitter: GradumEmitter, initialize: false});
-            const ctrl = new MyOperator({element: s.element} as any);
+            const ctrl = Object.assign(new MyOperator({} as any), {element: s.element});
             ctrl.keyName = "wired";
             s.addOperator(ctrl);
             expect(ctrl.model).toBe(s.model);
@@ -469,7 +469,7 @@ describe("GradumSelector MVC functions", () => {
 
         it("removeOperator by key removes it from the map", () => {
             const s = sel();
-            const ctrl = new MyOperator({element: s.element} as any);
+            const ctrl = Object.assign(new MyOperator({} as any), {element: s.element});
             ctrl.keyName = "rm";
             s.addOperator(ctrl);
             s.removeOperator("rm");
@@ -478,7 +478,7 @@ describe("GradumSelector MVC functions", () => {
 
         it("removeOperator by instance removes it from the map", () => {
             const s = sel();
-            const ctrl = new MyOperator({element: s.element} as any);
+            const ctrl = Object.assign(new MyOperator({} as any), {element: s.element});
             ctrl.keyName = "rmByRef";
             s.addOperator(ctrl);
             s.removeOperator(ctrl);
@@ -487,7 +487,7 @@ describe("GradumSelector MVC functions", () => {
 
         it("addOperator says it added the piece", () => {
             const s = sel();
-            const ctrl = new MyOperator({element: s.element} as any);
+            const ctrl = Object.assign(new MyOperator({} as any), {element: s.element});
             ctrl.keyName = "chain";
             expect(s.addOperator(ctrl)).toBe(true);
         });
@@ -556,7 +556,7 @@ describe("GradumSelector MVC functions", () => {
     describe("addInteractor / getInteractor / removeInteractor", () => {
         it("addInteractor stores the interactor and makes it retrievable", () => {
             const s = sel();
-            const itc = new MyInteractor({element: s.element} as any);
+            const itc = Object.assign(new MyInteractor({} as any), {element: s.element});
             itc.keyName = "myI";
             s.addInteractor(itc);
             expect(s.getInteractor("myI")).toBe(itc);
@@ -564,7 +564,7 @@ describe("GradumSelector MVC functions", () => {
 
         it("removeInteractor by key removes it", () => {
             const s = sel();
-            const itc = new MyInteractor({element: s.element} as any);
+            const itc = Object.assign(new MyInteractor({} as any), {element: s.element});
             itc.keyName = "rmI";
             s.addInteractor(itc);
             s.removeInteractor("rmI");
@@ -573,7 +573,7 @@ describe("GradumSelector MVC functions", () => {
 
         it("removeInteractor by instance removes it", () => {
             const s = sel();
-            const itc = new MyInteractor({element: s.element} as any);
+            const itc = Object.assign(new MyInteractor({} as any), {element: s.element});
             itc.keyName = "rmIRef";
             s.addInteractor(itc);
             s.removeInteractor(itc);
@@ -582,7 +582,7 @@ describe("GradumSelector MVC functions", () => {
 
         it("addInteractor says it added the piece", () => {
             const s = sel();
-            const itc = new MyInteractor({element: s.element} as any);
+            const itc = Object.assign(new MyInteractor({} as any), {element: s.element});
             itc.keyName = "chain";
             expect(s.addInteractor(itc)).toBe(true);
         });
@@ -595,7 +595,7 @@ describe("GradumSelector MVC functions", () => {
     describe("addTool / getTool / removeTool", () => {
         it("addTool stores the tool and makes it retrievable", () => {
             const s = sel();
-            const tool = new MyTool({element: s.element} as any);
+            const tool = Object.assign(new MyTool({} as any), {element: s.element});
             tool.keyName = "myT";
             s.addTool(tool);
             expect(s.getTool("myT")).toBe(tool);
@@ -603,7 +603,7 @@ describe("GradumSelector MVC functions", () => {
 
         it("removeTool by key removes it", () => {
             const s = sel();
-            const tool = new MyTool({element: s.element} as any);
+            const tool = Object.assign(new MyTool({} as any), {element: s.element});
             tool.keyName = "rmT";
             s.addTool(tool);
             s.removeTool("rmT");
@@ -612,7 +612,7 @@ describe("GradumSelector MVC functions", () => {
 
         it("removeTool by instance removes it", () => {
             const s = sel();
-            const tool = new MyTool({element: s.element} as any);
+            const tool = Object.assign(new MyTool({} as any), {element: s.element});
             tool.keyName = "rmTRef";
             s.addTool(tool);
             s.removeTool(tool);
@@ -621,7 +621,7 @@ describe("GradumSelector MVC functions", () => {
 
         it("addTool says it added the piece", () => {
             const s = sel();
-            const tool = new MyTool({element: s.element} as any);
+            const tool = Object.assign(new MyTool({} as any), {element: s.element});
             tool.keyName = "chain";
             expect(s.addTool(tool)).toBe(true);
         });
@@ -634,7 +634,7 @@ describe("GradumSelector MVC functions", () => {
     describe("addConstrainer / getConstrainer / removeConstrainer", () => {
         it("addConstrainer stores the constrainer and makes it retrievable", () => {
             const s = sel();
-            const sub = new MyConstrainer({element: s.element} as any);
+            const sub = Object.assign(new MyConstrainer({} as any), {element: s.element});
             sub.keyName = "myS";
             s.addConstrainer(sub);
             expect(s.getConstrainer("myS")).toBe(sub);
@@ -642,7 +642,7 @@ describe("GradumSelector MVC functions", () => {
 
         it("removeConstrainer by key removes it", () => {
             const s = sel();
-            const sub = new MyConstrainer({element: s.element} as any);
+            const sub = Object.assign(new MyConstrainer({} as any), {element: s.element});
             sub.keyName = "rmS";
             s.addConstrainer(sub);
             s.removeConstrainer("rmS");
@@ -651,7 +651,7 @@ describe("GradumSelector MVC functions", () => {
 
         it("removeConstrainer by instance removes it", () => {
             const s = sel();
-            const sub = new MyConstrainer({element: s.element} as any);
+            const sub = Object.assign(new MyConstrainer({} as any), {element: s.element});
             sub.keyName = "rmSRef";
             s.addConstrainer(sub);
             s.removeConstrainer(sub);
@@ -660,7 +660,7 @@ describe("GradumSelector MVC functions", () => {
 
         it("addConstrainer says it added the piece", () => {
             const s = sel();
-            const sub = new MyConstrainer({element: s.element} as any);
+            const sub = Object.assign(new MyConstrainer({} as any), {element: s.element});
             sub.keyName = "chain";
             expect(s.addConstrainer(sub)).toBe(true);
         });

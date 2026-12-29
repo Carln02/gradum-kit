@@ -37,7 +37,7 @@ class PlainTool extends GradumTool {
 const build = <Type extends GradumTool>(Tool: new (properties: any) => Type, manager: GradumEventManager,
                                         properties: object = {}) => {
     const element = div({parent: document.body});
-    const tool = new Tool({element, manager, ...properties});
+    const tool = Object.assign(new Tool({manager, ...properties}), {element});
     tool.initialize();
     return {tool, element};
 };

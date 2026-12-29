@@ -255,13 +255,21 @@
  * @group MVC
  * @category View
  *
- * @template {object} ElementType - The type of the element the view renders.
  * @template {GradumModel} ModelType - The element's model type.
  * @template {GradumEmitter} EmitterType - The element's emitter type.
  * @description Properties used to construct a {@link GradumView}.
- * @property {ElementType} element - The element this view renders into.
  * @property {ModelType} [model] - The model the view reads from. Omit for a view with no state of its own.
  * @property {EmitterType} [emitter] - The emitter shared with the element and its operators.
+ */
+
+/**
+ * @typedef {Object} GradumPieceProperties
+ * @group MVC
+ * @category View
+ *
+ * @template {object} Type - The piece.
+ * @description What `create` and `curry` take for a view, operator, interactor, tool, constrainer or handler: any of
+ * its fields. Not its element, view, model or emitter: a piece is given those when it is attached to an element.
  */
 
 /**
@@ -270,7 +278,6 @@
  * @category Operator
  *
  * @extends {GradumViewProperties}
- * @template {object} ElementType - The type of the element.
  * @template {GradumView} ViewType - The element's view type, if any.
  * @template {GradumModel} ModelType - The element's model type, if any.
  * @template {GradumEmitter} EmitterType - The element's emitter type, if any.
@@ -357,7 +364,6 @@
  * @category Interactor
  *
  * @extends {GradumOperatorProperties}
- * @template {object} ElementType - The type of the element.
  * @template {GradumView} ViewType - The element's view type, if any.
  * @template {GradumModel} ModelType - The element's model type, if any.
  * @template {GradumEmitter} EmitterType - The element's emitter type, if any.
@@ -439,7 +445,6 @@
  * @extends GradumOperatorProperties
  * @extends MakeToolOptions
  *
- * @template {object} ElementType - The type of the element.
  * @template {GradumView} ViewType - The element's view type, if any.
  * @template {GradumModel} ModelType - The element's model type, if any.
  * @template {GradumEmitter} EmitterType - The element's emitter type, if any.
@@ -552,7 +557,6 @@
  * @extends GradumOperatorProperties
  * @extends MakeConstrainerOptions
  *
- * @template {object} ElementType - The type of the element.
  * @template {GradumView} ViewType - The element's view type, if any.
  * @template {GradumModel} ModelType - The element's model type, if any.
  * @template {GradumEmitter} EmitterType - The element's emitter type, if any.
@@ -823,6 +827,8 @@
  * treats the interaction as a drag rather than a click.
  * @property {number} [longPressDuration=500] - How long, in milliseconds, a pointer must be held still
  * before a long press fires.
+ * @property {PerInputDevice<number>} [longPressTolerance={touch: 16}] - How far, in pixels, a pointer can
+ * stray from where it was pressed and still make a long press. See {@link GradumEventManager.longPressTolerance}.
  * @property {boolean | (() => boolean)} [authorizeEventScaling] - Whether fired events compute scaled
  * positions. Pass a callback to decide per event.
  * @property {(position: Point) => Point} [scaleEventPosition] - Converts a screen position into document
@@ -852,6 +858,30 @@
  * @property {boolean} [activate=true] - Whether to fire the tool's activation callback.
  * @property {boolean} [setAsNoAction] - Whether the tool also becomes the one used for
  * `ClickMode.none`. Defaults to `true` when the click mode is `ClickMode.left`.
+ */
+
+/**
+ * @typedef {Object} PressClaimHandlers
+ * @group Event Handling
+ * @category GradumEventManager
+ *
+ * @description What the owner of a press hears of it, once it has claimed it with
+ * {@link GradumEventManager.claimPress}. Positions are in viewport coordinates.
+ * @property {(position: Point, e: PointerEvent) => void} [onMove] - A pointer of the press moved.
+ * @property {(position: Point, e: PointerEvent) => void} [onRelease] - A pointer of the press was lifted.
+ * @property {(e: PointerEvent) => void} [onCancel] - The browser took the press away, as when a touch turns into a
+ * scroll.
+ */
+
+/**
+ * @typedef {Object} PerInputDevice
+ * @group Event Handling
+ * @category GradumEventManager
+ *
+ * @template Type - The type of the value.
+ * @description A setting that can differ from one input device to another: a single value for all of them, or
+ * an object giving it for some, by {@link InputDevice} name, such as `{touch: 16}`. A device left out takes the
+ * setting's default for it.
  */
 
 /**
@@ -5855,6 +5885,77 @@ var GradumCore = (function (exports, yjs) {
 
     /**
      * @internal
+     * @description Marks the prototypes of views and operators (and so of interactors, tools and constrainers): pieces,
+     * which are given their element, view, model and emitter when they are attached to an element. Kept in a module
+     * with no imports, so the decorators can recognize a piece without importing the MVC classes.
+     */
+    const pieceSymbol = Symbol("__gradumPiece__");
+    //What a piece is given when it is attached, and so never takes as a property.
+    const givenOnAttach = ["element", "view", "model", "emitter"];
+    const nameOf = (target) => (target?.constructor?.name ?? "").replace(/^_+/, "") || "A piece";
+    /**
+     * @internal
+     * @function isPiece
+     * @description Whether an object is a view, operator, interactor, tool or constrainer.
+     * @param {any} target - The object.
+     * @returns {boolean} Whether it is a piece.
+     */
+    function isPiece(target) {
+        return !!target?.[pieceSymbol];
+    }
+    /**
+     * @internal
+     * @function assignPieceProperties
+     * @description Assign values to a piece, after its own field initializers have run, so the values win over them.
+     * The element, view, model and emitter are left out, with a warning: a piece is given them when it is attached.
+     * @param {object} piece - The piece.
+     * @param {object} [properties] - The values, by field name.
+     */
+    function assignPieceProperties(piece, properties) {
+        for (const [key, value] of Object.entries(properties ?? {})) {
+            if (givenOnAttach.includes(key)) {
+                console.warn(`Gradum: ${nameOf(piece)} was given ${key === "element" ? "an" : "a"} ${key} to be created `
+                    + `with, which a piece is given when it is attached. It was left out.`);
+                continue;
+            }
+            piece[key] = value;
+        }
+    }
+    /**
+     * @internal
+     * @function createPiece
+     * @description Build a piece of the given class, with the given values, attached to nothing yet.
+     * @param {new () => object} Class - The piece's class.
+     * @param {object} [properties] - The values to assign, by field name.
+     * @returns {object} The piece.
+     */
+    function createPiece(Class, properties) {
+        const piece = new Class();
+        assignPieceProperties(piece, properties);
+        return piece;
+    }
+    /**
+     * @internal
+     * @function curryPiece
+     * @description A subclass of a piece's class whose instances start with the given values. It keeps the class's
+     * name, so it is given the same key when attached, and its instances are instances of the class.
+     * @param {new (...args: any[]) => object} Class - The piece's class.
+     * @param {object} [properties] - The values each instance starts with, by field name.
+     * @returns {new (...args: any[]) => object} The subclass.
+     */
+    function curryPiece(Class, properties) {
+        const curried = class extends Class {
+            constructor(...args) {
+                super(...args);
+                assignPieceProperties(this, properties);
+            }
+        };
+        Object.defineProperty(curried, "name", { value: Class.name });
+        return curried;
+    }
+
+    /**
+     * @internal
      * @description The reactivity state, shared with the signal decorators defined in other files.
      */
     const utils$a = new ReactivityUtils();
@@ -5941,16 +6042,21 @@ var GradumCore = (function (exports, yjs) {
                 //model's data, and hears about changes through `trackPath` on that model instead (see below).
                 if (this instanceof GradumModel)
                     utils$a.bindPath(this, context.name, resolvedKeys);
-                //Created up front rather than on first read, so data passed to `create()` has a model to land in.
-                else
+                //Created up front rather than on first read, so data passed to `create()` has a model to land in. A
+                //piece has no element yet: it uses its element's model once attached.
+                else if (!isPiece(this))
                     resolveDataModel(this);
             });
             let defaultValue = undefined;
             let hasDefault = false;
             const decorated = signalUtils.signalDecorator(value, context, function () {
                 const model = resolveDataModel(this);
-                if (!model)
-                    return undefined;
+                if (!model) {
+                    const held = heldData.get(this)?.get(heldKey(resolvedKeys));
+                    if (held)
+                        return held.value;
+                    return hasDefault ? defaultValue : undefined;
+                }
                 if (model !== this)
                     utils$a.trackPath(model, resolvedKeys);
                 const raw = model.get(...resolvedKeys);
@@ -5963,7 +6069,15 @@ var GradumCore = (function (exports, yjs) {
                 }
                 return undefined;
             }, function (v) {
-                resolveDataModel(this)?.set(v, ...resolvedKeys);
+                const model = resolveDataModel(this);
+                if (model)
+                    return void model.set(v, ...resolvedKeys);
+                //A piece not attached yet keeps the value for the model it will be attached to.
+                if (!isPiece(this))
+                    return;
+                if (!heldData.has(this))
+                    heldData.set(this, new Map());
+                heldData.get(this).set(heldKey(resolvedKeys), { keys: resolvedKeys, value: v });
             });
             if (context.kind === "field") {
                 return function (initialFieldValue) {
@@ -5976,6 +6090,42 @@ var GradumCore = (function (exports, yjs) {
             }
             return decorated;
         };
+    }
+    //How an element's model is read and given, through `gradum(element).model`: provided by the MVC functions, which
+    //this module cannot import without a cycle.
+    let elementModels;
+    /**
+     * @internal
+     * @function provideElementModels
+     * @description Tell the {@link dataSignal}s how to read an element's model and give it one, so a model made for a
+     * data signal is the element's own, shared with its pieces, on plain elements too.
+     * @param {{get: (element: Node) => GradumModel, set: (element: Node, model: GradumModel) => void}} access - How to
+     * read and assign an element's model.
+     */
+    function provideElementModels(access) {
+        elementModels = access;
+    }
+    //Values written to the data signals of a piece that is not attached yet, by piece, then by key path.
+    const heldData = new WeakMap();
+    function heldKey(keys) {
+        return JSON.stringify(keys);
+    }
+    /**
+     * @internal
+     * @function applyHeldData
+     * @description Write into a piece's model the values its {@link dataSignal}s were given before it was attached, now
+     * that it has one. Called when a piece is attached to an element.
+     * @param {object} piece - The piece just attached.
+     */
+    function applyHeldData(piece) {
+        const held = heldData.get(piece);
+        if (!held)
+            return;
+        const model = resolveDataModel(piece);
+        if (!model)
+            return;
+        heldData.delete(piece);
+        held.forEach(({ keys, value }) => model.set(value, ...keys));
     }
     /**
      * @internal
@@ -5993,13 +6143,20 @@ var GradumCore = (function (exports, yjs) {
             return target;
         if (target.model instanceof GradumModel)
             return target.model;
+        //A piece reads its element's model, and has none of its own until it is attached.
+        if (isPiece(target) && !(target.element instanceof Node))
+            return undefined;
         //Elements hold their model through `gradum(element).model`, whose setter also links it to the view and
         //operators. A piece without an element (a free-standing view, say) just keeps the model on itself.
         const owner = target instanceof Node ? target : target.element instanceof Node ? target.element : undefined;
-        if (owner && owner.model instanceof GradumModel)
-            return target.model ?? owner.model;
+        const ownerModel = owner ? elementModels?.get(owner) ?? owner.model : undefined;
+        if (ownerModel instanceof GradumModel)
+            return target.model ?? ownerModel;
+        //None yet: a plain one, given to the element so that it and all its pieces share it.
         const model = new GradumModel({ data: {} });
-        if (owner)
+        if (owner && elementModels)
+            elementModels.set(owner, model);
+        else if (owner)
             owner.model = model;
         if (!(target.model instanceof GradumModel))
             target.model = model;
@@ -9118,13 +9275,15 @@ var GradumCore = (function (exports, yjs) {
              */
             /**
              * @function initialize
-             * @description Fire change notifications for all existing keys, marking the model as initialized.
-             * No-op if already initialized or if data is empty.
+             * @description Initialize the model's handlers, then fire change notifications for all existing keys, marking
+             * the model as initialized. No-op if already initialized or if data is empty.
              */
             initialize() {
                 if (!this.data || this.isInitialized)
                     return;
                 this.isInitialized = true;
+                //Before the keys are announced, as an element initializes its handlers before its model.
+                this.handlers?.forEach(handler => handler.initialize?.());
                 for (const [key, child] of this.nestedModels) {
                     if (this.syncProvidedNested(key))
                         continue;
@@ -9567,13 +9726,30 @@ var GradumCore = (function (exports, yjs) {
             }
             /**
              * @function addHandler
-             * @description Registers a GradumHandler for the given key.
+             * @description Register a handler on this model, under its `keyName`, or the key derived from its class when it
+             * has none: its class name without the `Handler` suffix, so `NotesHandler` is found at `"notes"`. A handler
+             * that has no model yet is given this one. It is initialized now if the model already is, otherwise when the
+             * model initializes.
              * @param {GradumHandler} handler - The handler instance to register.
              */
             addHandler(handler) {
-                if (!handler.keyName)
+                if (!handler)
                     return;
+                if (!handler.keyName) {
+                    const className = (handler.constructor?.name ?? "").replace(/^_+/, "");
+                    const essence = className.endsWith("Handler") ? className.slice(0, -"Handler".length) : className;
+                    handler.keyName = essence.charAt(0).toLowerCase() + essence.slice(1);
+                }
+                if (!handler.keyName) {
+                    console.warn("Gradum: a handler was not added to the model — it has no keyName, and no class name to "
+                        + "derive one from. Give it a keyName.");
+                    return;
+                }
+                if (!handler.model)
+                    handler.model = this;
                 this.handlers?.set(handler.keyName, handler);
+                if (this.isInitialized)
+                    handler.initialize?.();
             }
             /**
              * @function setDataWithoutInitializing
@@ -10040,8 +10216,11 @@ var GradumCore = (function (exports, yjs) {
             const mvc = this.peek(element);
             if (!mvc)
                 return;
+            view.element = attach ? this.host(element) : undefined;
             view.emitter = attach ? mvc.emitter : undefined;
             view.model = attach ? mvc.model : undefined;
+            if (attach)
+                applyHeldData(view);
         }
         updateEmitter(element, emitter, attach = true) {
             if (!emitter || !element)
@@ -10057,9 +10236,12 @@ var GradumCore = (function (exports, yjs) {
             const mvc = this.peek(element);
             if (!mvc)
                 return;
+            operator.element = attach ? this.host(element) : undefined;
             operator.emitter = attach ? mvc.emitter : undefined;
             operator.model = attach ? mvc.model : undefined;
             operator.view = attach ? mvc.view : undefined;
+            if (attach)
+                applyHeldData(operator);
         }
         updateHandler(element, handler, attach = true) {
             if (!element || !handler)
@@ -10075,9 +10257,12 @@ var GradumCore = (function (exports, yjs) {
             const mvc = this.peek(element);
             if (!mvc)
                 return;
+            interactor.element = attach ? this.host(element) : undefined;
             interactor.model = attach ? mvc.model : undefined;
             interactor.view = attach ? mvc.view : undefined;
             interactor.emitter = attach ? mvc.emitter : undefined;
+            if (attach)
+                applyHeldData(interactor);
         }
         updateTool(element, tool, attach = true) {
             if (!element || !tool)
@@ -10085,9 +10270,12 @@ var GradumCore = (function (exports, yjs) {
             const mvc = this.peek(element);
             if (!mvc)
                 return;
+            tool.element = attach ? this.host(element) : undefined;
             tool.model = attach ? mvc.model : undefined;
             tool.view = attach ? mvc.view : undefined;
             tool.emitter = attach ? mvc.emitter : undefined;
+            if (attach)
+                applyHeldData(tool);
         }
         updateConstrainer(element, constrainer, attach = true) {
             if (!element || !constrainer)
@@ -10095,9 +10283,12 @@ var GradumCore = (function (exports, yjs) {
             const mvc = this.peek(element);
             if (!mvc)
                 return;
+            constrainer.element = attach ? this.host(element) : undefined;
             constrainer.model = attach ? mvc.model : undefined;
             constrainer.view = attach ? mvc.view : undefined;
             constrainer.emitter = attach ? mvc.emitter : undefined;
+            if (attach)
+                applyHeldData(constrainer);
         }
         linkPieces(element) {
             if (!element)
@@ -10181,16 +10372,24 @@ var GradumCore = (function (exports, yjs) {
             this[methodName]?.(element, instance, false);
             map.delete(key);
         }
-        generateInstance(data, element) {
+        generateInstance(data) {
             if (!data)
                 return undefined;
-            // If element is a raw DOM node backing a GradumProxiedElement, pass the wrapper instead so
-            // that view/operator/etc. constructors receive the public class instance (e.g. FlowEntry)
-            // rather than the internal <g> element.
-            const effectiveElement = element?.[proxyWrapperSymbol] ?? element;
             if (typeof data === "function")
-                return new data(effectiveElement ? { element: effectiveElement } : undefined);
+                return new data();
             return data;
+        }
+        /**
+         * @protected
+         * @function host
+         * @description The object a piece of an element is given as its `element`: the element itself, or, for the raw
+         * node behind a {@link GradumProxiedElement}, the wrapper, so pieces see the public class (such as `FlowEntry`)
+         * rather than the internal node.
+         * @param {object} element - The element the piece is attached to.
+         * @returns {object} The object to give the piece.
+         */
+        host(element) {
+            return element?.[proxyWrapperSymbol] ?? element;
         }
         /**
          * @protected
@@ -10235,6 +10434,11 @@ var GradumCore = (function (exports, yjs) {
      */
     const MvcFields = ["metadata", "model", "view", "emitter", "operators", "handlers", "interactors", "tools", "constrainers"];
     const utils$8 = new MvcFunctionsUtils();
+    //A model made for a data signal goes on the element, where its pieces share it.
+    provideElementModels({
+        get: element => utils$8.peek(element)?.model,
+        set: (element, model) => { gradum(element).model = model; }
+    });
     //The pieces initialized as they were added to a plain element, which the element's initialization pass skips.
     const initializedPieces = new WeakSet();
     //The elements whose pieces are being applied by `setProperties`, which initializes them itself once it is done.
@@ -10339,9 +10543,19 @@ var GradumCore = (function (exports, yjs) {
                     return;
                 const mvc = utils$8.data(this.element);
                 const previous = mvc.view;
-                const next = value ? utils$8.generateInstance(value, this.element) : undefined;
+                const next = value ? utils$8.generateInstance(value) : undefined;
                 if (previous === next)
                     return;
+                //A view is in one place at a time: one that is another element's view is taken off it first.
+                const elsewhere = next?.element;
+                if (elsewhere && elsewhere !== utils$8.host(this.element)) {
+                    const name = (next.constructor?.name ?? "").replace(/^_+/, "") || "A view";
+                    console.warn(`Gradum: ${name}, already the view of another element, is being made the view of a new `
+                        + `one. It is moved: taken off the first, then attached here.`);
+                    const owner = utils$8.peek(elsewhere) ? elsewhere : elsewhere.element;
+                    if (utils$8.peek(owner)?.view === next)
+                        gradum(owner).view = undefined;
+                }
                 //Operators and interactors may have put their UI inside the previous view's elements, or read them in
                 //effects, so they are rebuilt along with the new view.
                 const live = !!mvc.initialized;
@@ -10380,8 +10594,12 @@ var GradumCore = (function (exports, yjs) {
                 if (!this.element)
                     return;
                 const mvc = utils$8.data(this.element);
-                if (!mvc.model)
+                //An element with no model is given a plain one to hold its data, only once it has data to hold.
+                if (!mvc.model) {
+                    if (value !== undefined)
+                        this.model = GradumModel.create({ data: value });
                     return;
+                }
                 mvc.model.data = value;
             },
             configurable: true, enumerable: true,
@@ -10514,7 +10732,10 @@ var GradumCore = (function (exports, yjs) {
             }
             if (!mvc.emitter)
                 mvc.emitter = new GradumEmitter();
-            if (properties.data && mvc.model)
+            //An element with no model is given a plain one to hold its data, only once it has data to hold.
+            if (properties.data && !mvc.model)
+                this.model = GradumModel.create({ data: properties.data });
+            else if (properties.data)
                 mvc.model.setDataWithoutInitializing(properties.data);
             if (properties.initialize === undefined || properties.initialize)
                 this.initializeMvc();
@@ -10531,17 +10752,21 @@ var GradumCore = (function (exports, yjs) {
             //Each UI phase runs across the view and every operator before the next starts, so an operator's
             //layout can use the elements the view (or another operator) created.
             //Pieces already initialized — added to a plain element, which initializes them on the spot — are skipped.
-            const pending = (piece) => piece && !initializedPieces.has(piece);
-            const uiPieces = [mvc.view, ...mvc.operators.values(), ...mvc.interactors.values(),
+            //Read again until none is left: a piece can add others as it initializes, such as a view adding an
+            //interactor from its `setupUIListeners`, and those belong to this pass too, phases and all.
+            const done = new Set();
+            const pending = (piece) => piece && !initializedPieces.has(piece) && !done.has(piece);
+            const pendingUiPieces = () => [mvc.view, ...mvc.operators.values(), ...mvc.interactors.values(),
                 ...mvc.tools.values(), ...mvc.constrainers.values()].filter(pending);
-            uiPieces.forEach(piece => piece.initializeUIElements?.());
-            uiPieces.forEach(piece => piece.initializeUILayout?.());
-            uiPieces.forEach(piece => piece.initialize());
             //Before the model's own initialize, so that anything it does can rely on its handlers being live.
-            mvc.model?.handlers.forEach(handler => {
-                if (pending(handler))
-                    handler.initialize?.();
-            });
+            const pendingHandlers = () => [...(mvc.model?.handlers.values() ?? [])].filter(pending);
+            for (let uiPieces = pendingUiPieces(), handlers = pendingHandlers(); uiPieces.length || handlers.length; uiPieces = pendingUiPieces(), handlers = pendingHandlers()) {
+                [...uiPieces, ...handlers].forEach(piece => done.add(piece));
+                uiPieces.forEach(piece => piece.initializeUIElements?.());
+                uiPieces.forEach(piece => piece.initializeUILayout?.());
+                uiPieces.forEach(piece => piece.initialize());
+                handlers.forEach(handler => handler.initialize?.());
+            }
             mvc.model?.initialize();
             mvc.initialized = true;
             return this;
@@ -10604,6 +10829,39 @@ var GradumCore = (function (exports, yjs) {
          * which detaches it and puts the new piece in its place.
          * @returns {boolean} Whether the element now has the piece, or one of its class or a subclass, at that key.
          */
+        /**
+         * @internal
+         * @function movePiece
+         * @description Take a piece off the element or model it is attached to, when it is being attached somewhere else,
+         * with a warning: a piece belongs to one component at a time. Nothing is done for a piece attached nowhere, or
+         * already where it is going.
+         * @param {object} element - The element the piece is being attached to.
+         * @param {string} kind - The piece's role ("operator", "handler", ...).
+         * @param {any} piece - The piece.
+         */
+        function movePiece(element, kind, piece) {
+            const name = (piece.constructor?.name ?? "").replace(/^_+/, "") || "A piece";
+            const warn = () => console.warn(`Gradum: ${name}, already attached to another component, is being attached `
+                + `to a new one. It is moved: taken off the first, then attached here. To give each its own, create one `
+                + `for each, or use ${name}.curry(...) where a class is expected.`);
+            if (kind === "handler") {
+                const model = utils$8.data(element).model;
+                const previous = piece.model;
+                if (!previous || previous === model || previous.handlers?.get(piece.keyName) !== piece)
+                    return;
+                warn();
+                piece.detach?.();
+                previous.handlers.delete(piece.keyName);
+                piece.model = undefined;
+                return;
+            }
+            const previous = piece.element;
+            if (!previous || previous === utils$8.host(element))
+                return;
+            warn();
+            //Recorded under the raw node for a proxied element, whose wrapper is what the piece was given.
+            utils$8.removeInstance(utils$8.peek(previous) ? previous : previous.element, kind, piece);
+        }
         function attachPiece(element, kind, piece, replace) {
             if (!element || !piece)
                 return false;
@@ -10623,7 +10881,7 @@ var GradumCore = (function (exports, yjs) {
                 if (key !== undefined && mapOf().get(key) instanceof piece)
                     return true;
             }
-            const instance = utils$8.generateInstance(piece, kind === "handler" ? undefined : element);
+            const instance = utils$8.generateInstance(piece);
             if (!instance)
                 return false;
             if (!instance.keyName)
@@ -10644,6 +10902,8 @@ var GradumCore = (function (exports, yjs) {
                     return false;
                 }
             }
+            //A piece is in one place at a time: one attached elsewhere is taken off there first.
+            movePiece(element, kind, instance);
             mapOf().set(instance.keyName, instance);
             utils$8["update" + suffix](element, instance);
             //A piece added to an element that has already initialized has missed the pass that would have initialized
@@ -11220,6 +11480,9 @@ var GradumCore = (function (exports, yjs) {
          * *Note: the callee is read through `this["prototype"]` rather than `InstanceType<this>`, because the
          * latter instantiates a generic class' parameters with their constraints instead of their defaults,
          * which is what forced casts at call sites.*
+         *
+         * *Note: the class must be registered with {@link define} first. An undefined subclass is built as its
+         * nearest defined ancestor, and an error is logged.*
          * @template {{prototype: GradumElement}} This - The class `create` was called on.
          * @template {GradumView} ViewType - Inferred from `properties.view`.
          * @template {object} DataType - Inferred from `properties.data`.
@@ -11229,7 +11492,15 @@ var GradumCore = (function (exports, yjs) {
          * @returns {GradumElement} The created instance, typed as the class this was called on.
          */
         static create(properties) {
-            return this.customCreate(properties ?? {});
+            const created = this.customCreate(properties ?? {});
+            //A subclass that was never defined has no tag of its own, so the nearest defined ancestor's tag builds
+            //an instance of that ancestor instead, without the subclass' fields or overrides.
+            const Class = this;
+            if (typeof Element !== "undefined" && created instanceof Element && !(created instanceof Class) && Class.prototype instanceof created.constructor)
+                console.error(`Gradum: ${Class.name.replace(/^_+/, "")} was created but never defined, so a `
+                    + `${created.constructor.name.replace(/^_+/, "")} was built in its place. Call `
+                    + `define(${Class.name.replace(/^_+/, "")}, "tag-name") before creating it.`);
+            return created;
         }
         /**
          * @protected
@@ -11719,6 +11990,9 @@ var GradumCore = (function (exports, yjs) {
                 }
                 //Into whichever model the element has, not only one passed alongside: an element using
                 //`@dataSignal` without a model gets a default one as it is constructed, and `data` belongs there.
+                //An element with none at all is given a plain one, now that it has data to hold.
+                if (data && !this.model)
+                    this.model = GradumModel.create();
                 if (data && this.model) {
                     this.model.setDataWithoutInitializing(data);
                     //Only assign when an id was actually supplied. Assigning unconditionally writes
@@ -15461,7 +15735,8 @@ var GradumCore = (function (exports, yjs) {
          */
         keyName;
         /**
-         * @description The element it is bound to.
+         * @description The element it is bound to. Set when the operator is attached to an element, and cleared when
+         * it is taken off.
          */
         element;
         /**
@@ -15477,14 +15752,47 @@ var GradumCore = (function (exports, yjs) {
          */
         emitter;
         /**
-         * @constructor
-         * @description Create an operator bound to an element. The view, model, and emitter default to the
-         * element's own, so an operator shares them rather than owning any state itself.
-         * @param {GradumOperatorProperties} properties - The element to attach to, plus optional view, model, and
-         * emitter overrides.
+         * @function create
+         * @static
+         * @description Build a operator with the given values, attached to nothing yet. It does nothing until it is
+         * attached to an element, which gives it its element, view, model and emitter, and initializes it as a operator
+         * listed by class would be. The values are assigned after the operator's own field initializers, so they win
+         * over them.
+         * @template {{prototype: object}} This - The class `create` is called on.
+         * @param {GradumPieceProperties} [properties={}] - The values to assign, by field name.
+         * @returns {object} The operator, typed as the class this was called on.
+         * @example
+         * ```ts
+         * Timeline.create({operators: SelectionBoxOperator.create({boxProperties: {placement: "inside"}})});
+         * ```
          */
-        constructor(properties) {
-            this.element = properties.element;
+        static create(properties = {}) {
+            return createPiece(this, properties);
+        }
+        /**
+         * @function curry
+         * @static
+         * @description The class with some of its values set in advance: a subclass, used wherever the class is, whose
+         * instances each start with those values. Suits a class position, such as `defaultProperties`, where each
+         * element needs its own instance. It keeps the class's name, so its instances are given the same key.
+         * @template {{prototype: object}} This - The class `curry` is called on.
+         * @param {GradumPieceProperties} [properties={}] - The values each instance starts with, by field name.
+         * @returns {This} The subclass.
+         * @example
+         * ```ts
+         * static defaultProperties = {operators: SelectionBoxOperator.curry({boxProperties: {placement: "inside"}})};
+         * ```
+         */
+        static curry(properties = {}) {
+            return curryPiece(this, properties);
+        }
+        /**
+         * @constructor
+         * @description Create an operator. It is bound to an element when it is attached to one, and shares that
+         * element's view, model, and emitter rather than owning any state itself.
+         * @param {GradumOperatorProperties} [properties={}] - Optional view, model, and emitter overrides.
+         */
+        constructor(properties = {}) {
             if (properties.model)
                 this.model = properties.model;
             if (properties.emitter)
@@ -15629,6 +15937,7 @@ var GradumCore = (function (exports, yjs) {
             initializeEffects(this);
         }
     }
+    GradumOperator.prototype[pieceSymbol] = true;
     addRegistryCategory(GradumOperator);
     define(GradumOperator);
 
@@ -15693,14 +16002,24 @@ var GradumCore = (function (exports, yjs) {
          * This helps prevent infinite cycles in constraint propagation. Defaults to 5.
          */
         maxPasses;
+        //Whether it is registered on its element, which is when activating it can reach the element.
+        registered = false;
+        //An `active` assigned before the constrainer was registered, applied once it is.
+        pendingActive;
         /**
-         * @description Whether the constrainer is active. Defaults to true.
+         * @description Whether the constrainer is active. Defaults to true. Assigned before the constrainer is
+         * attached and initialized, it is kept, and applied when it is.
          */
         get active() {
+            if (!this.registered)
+                return this.pendingActive ?? true;
             return gradum(this).activeConstrainers.includes(this.constrainerName);
         }
         set active(value) {
-            gradum(this).toggleConstrainer(this.constrainerName, value);
+            if (!this.registered)
+                this.pendingActive = value;
+            else
+                gradum(this).toggleConstrainer(this.constrainerName, value);
         }
         /**
          * @description Delegate fired whenever an object is added to or removed from the constrainer's object list.
@@ -15716,12 +16035,13 @@ var GradumCore = (function (exports, yjs) {
         }
         /**
          * @constructor
-         * @description Create a constrainer bound to an element. Its object list comes from {@link createObjectList},
-         * and its trigger list from {@link createTriggerList}, both made as it initializes.
-         * @param {GradumConstrainerProperties} properties - The element to attach to, plus the constrainer name,
-         * priority, active state, and activation callbacks.
+         * @description Create a constrainer, bound to an element when it is attached to one. Its object list comes
+         * from {@link createObjectList}, and its trigger list from {@link createTriggerList}, both made as it
+         * initializes.
+         * @param {GradumConstrainerProperties} [properties={}] - The constrainer name, priority, active state, and
+         * activation callbacks.
          */
-        constructor(properties) {
+        constructor(properties = {}) {
             super(properties);
             this.constrainerName = properties.constrainerName ?? this.constrainerName ?? undefined;
             if (properties.onActivate)
@@ -15778,6 +16098,12 @@ var GradumCore = (function (exports, yjs) {
                 onDeactivate: typeof this.onDeactivate === "function" ? this.onDeactivate.bind(this) : undefined,
                 attachedInstance: this
             });
+            this.registered = true;
+            if (this.pendingActive !== undefined) {
+                const active = this.pendingActive;
+                this.pendingActive = undefined;
+                this.active = active;
+            }
             this.solversMetadata.forEach(metadata => {
                 if (!metadata.name)
                     return;
@@ -15817,6 +16143,7 @@ var GradumCore = (function (exports, yjs) {
          * constrainer again sets it up anew.
          */
         detach() {
+            this.registered = false;
             detachConstrainer(this);
             super.detach();
         }
@@ -18242,6 +18569,9 @@ var GradumCore = (function (exports, yjs) {
         let _longPressDuration_decorators;
         let _longPressDuration_initializers = [];
         let _longPressDuration_extraInitializers = [];
+        let _longPressTolerance_decorators;
+        let _longPressTolerance_initializers = [];
+        let _longPressTolerance_extraInitializers = [];
         let _authorizeEventScaling_decorators;
         let _authorizeEventScaling_initializers = [];
         let _authorizeEventScaling_extraInitializers = [];
@@ -18258,9 +18588,11 @@ var GradumCore = (function (exports, yjs) {
                 _wasRecentlyTrackpad_decorators = [signal];
                 _moveThreshold_decorators = [signal];
                 _longPressDuration_decorators = [signal];
+                _longPressTolerance_decorators = [signal];
                 _authorizeEventScaling_decorators = [signal];
                 _scaleEventPosition_decorators = [signal];
                 _set_inputDevice_decorators = [auto({
+                        initialValue: exports.InputDevice.unknown,
                         callBefore: function (value) {
                             if (value == exports.InputDevice.trackpad)
                                 this.wasRecentlyTrackpad = true;
@@ -18273,6 +18605,7 @@ var GradumCore = (function (exports, yjs) {
                 __esDecorate(null, null, _wasRecentlyTrackpad_decorators, { kind: "field", name: "wasRecentlyTrackpad", static: false, private: false, access: { has: obj => "wasRecentlyTrackpad" in obj, get: obj => obj.wasRecentlyTrackpad, set: (obj, value) => { obj.wasRecentlyTrackpad = value; } }, metadata: _metadata }, _wasRecentlyTrackpad_initializers, _wasRecentlyTrackpad_extraInitializers);
                 __esDecorate(null, null, _moveThreshold_decorators, { kind: "field", name: "moveThreshold", static: false, private: false, access: { has: obj => "moveThreshold" in obj, get: obj => obj.moveThreshold, set: (obj, value) => { obj.moveThreshold = value; } }, metadata: _metadata }, _moveThreshold_initializers, _moveThreshold_extraInitializers);
                 __esDecorate(null, null, _longPressDuration_decorators, { kind: "field", name: "longPressDuration", static: false, private: false, access: { has: obj => "longPressDuration" in obj, get: obj => obj.longPressDuration, set: (obj, value) => { obj.longPressDuration = value; } }, metadata: _metadata }, _longPressDuration_initializers, _longPressDuration_extraInitializers);
+                __esDecorate(null, null, _longPressTolerance_decorators, { kind: "field", name: "longPressTolerance", static: false, private: false, access: { has: obj => "longPressTolerance" in obj, get: obj => obj.longPressTolerance, set: (obj, value) => { obj.longPressTolerance = value; } }, metadata: _metadata }, _longPressTolerance_initializers, _longPressTolerance_extraInitializers);
                 __esDecorate(null, null, _authorizeEventScaling_decorators, { kind: "field", name: "authorizeEventScaling", static: false, private: false, access: { has: obj => "authorizeEventScaling" in obj, get: obj => obj.authorizeEventScaling, set: (obj, value) => { obj.authorizeEventScaling = value; } }, metadata: _metadata }, _authorizeEventScaling_initializers, _authorizeEventScaling_extraInitializers);
                 __esDecorate(null, null, _scaleEventPosition_decorators, { kind: "field", name: "scaleEventPosition", static: false, private: false, access: { has: obj => "scaleEventPosition" in obj, get: obj => obj.scaleEventPosition, set: (obj, value) => { obj.scaleEventPosition = value; } }, metadata: _metadata }, _scaleEventPosition_initializers, _scaleEventPosition_extraInitializers);
                 if (_metadata) Object.defineProperty(this, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
@@ -18301,9 +18634,13 @@ var GradumCore = (function (exports, yjs) {
             moveThreshold = (__runInitializers(this, _wasRecentlyTrackpad_extraInitializers), __runInitializers(this, _moveThreshold_initializers, 10));
             //Duration to reach long press
             longPressDuration = (__runInitializers(this, _moveThreshold_extraInitializers), __runInitializers(this, _longPressDuration_initializers, 500));
-            authorizeEventScaling = (__runInitializers(this, _longPressDuration_extraInitializers), __runInitializers(this, _authorizeEventScaling_initializers, void 0));
+            //How far a press can stray and still be held
+            longPressTolerance = (__runInitializers(this, _longPressDuration_extraInitializers), __runInitializers(this, _longPressTolerance_initializers, { touch: 16 }));
+            authorizeEventScaling = (__runInitializers(this, _longPressTolerance_extraInitializers), __runInitializers(this, _authorizeEventScaling_initializers, void 0));
             scaleEventPosition = (__runInitializers(this, _authorizeEventScaling_extraInitializers), __runInitializers(this, _scaleEventPosition_initializers, void 0));
             activePointers = (__runInitializers(this, _scaleEventPosition_extraInitializers), new Set());
+            //The owner of the current press, if one claimed it, with what it hears of it
+            pressClaim;
             //Saved values (Maps to account for different touch points and their IDs)
             origins = new GradumMap();
             previousPositions = new GradumMap();
@@ -18725,19 +19062,69 @@ var GradumCore = (function (exports, yjs) {
             //Update click mode
             this.model.activePointers.add(id);
             this.model.utils.setClickMode(isTouch ? this.model.activePointers.size : e.button, isTouch);
-            //Return if click events are disabled
-            if (!this.element.clickEventsEnabled)
+            //Return if click events are disabled, or if the press is already someone's
+            if (!this.element.clickEventsEnabled || this.model.pressClaim)
                 return;
             // Fire click start
             this.fireClick(this.model.origins.first, GradumEventName.clickStart);
             this.model.currentAction = exports.ActionMode.click;
-            // Long-press timer
+            // Long-press timer. A press that has become a drag, without straying past the tolerance, is still held.
             this.model.utils.setTimer(GradumEventName.longPress, () => {
-                if (this.model.currentAction !== exports.ActionMode.click)
+                if (this.model.currentAction === exports.ActionMode.click)
+                    this.model.currentAction = exports.ActionMode.longPress;
+                else if (this.model.currentAction !== exports.ActionMode.drag)
                     return;
-                this.model.currentAction = exports.ActionMode.longPress;
                 this.fireClick(this.model.origins.first, GradumEventName.longPress);
             }, this.model.longPressDuration);
+        }
+        /**
+         * @description Give the press in progress to an owner, for the rest of it: see
+         * {@link GradumEventManager.claimPress}.
+         * @param {object} owner - What claims it.
+         * @param {PressClaimHandlers} [handlers] - What the owner hears of the press from now on.
+         * @returns {boolean} Whether there was a press to claim.
+         */
+        claim(owner, handlers = {}) {
+            if (!this.model.activePointers.size)
+                return false;
+            this.model.utils.clearTimer(GradumEventName.longPress);
+            //What the rest of the page started, it sees end.
+            if (!this.model.pressClaim) {
+                const positions = this.model.positions ?? this.model.previousPositions;
+                if (this.model.currentAction === exports.ActionMode.drag && this.element.dragEventsEnabled)
+                    this.fireDrag(positions, GradumEventName.dragEnd);
+                if (this.model.currentAction !== exports.ActionMode.none && this.element.clickEventsEnabled)
+                    this.fireClick(this.model.origins.first, GradumEventName.clickEnd);
+            }
+            this.model.currentAction = exports.ActionMode.none;
+            this.model.pressClaim = { ...handlers, owner };
+            return true;
+        }
+        /**
+         * @protected
+         * @description Forget a lifted or cancelled pointer, and the press once its last pointer is gone.
+         * @param {number} id - The pointer's id.
+         */
+        forgetPointer(id) {
+            this.model.origins.delete(id);
+            this.model.previousPositions.delete(id);
+            this.model.activePointers.delete(id);
+            if (this.model.activePointers.size)
+                return;
+            this.model.currentAction = exports.ActionMode.none;
+            this.model.currentClick = exports.ClickMode.none;
+            this.model.pressClaim = undefined;
+        }
+        /**
+         * @protected
+         * @description How far the pointer can stray and still make a long press, for the current input device.
+         * @returns {number} The distance, in pixels.
+         */
+        get longPressTolerance() {
+            const tolerance = this.model.longPressTolerance;
+            if (typeof tolerance === "number")
+                return tolerance;
+            return tolerance?.[exports.InputDevice[this.model.inputDevice]] ?? this.model.moveThreshold;
         }
         pointerMoveFn(e) {
             if (!this.element.enabled)
@@ -18753,6 +19140,17 @@ var GradumCore = (function (exports, yjs) {
             this.model.positions = new GradumMap();
             // Only update the current pointer's position (others remain tracked from prior moves)
             this.model.positions.set(e.pointerId, new Point(e.clientX, e.clientY));
+            //Strayed too far to be held
+            const origin = this.model.origins.get(e.pointerId);
+            if (origin && Point.dist(this.model.positions.get(e.pointerId), origin) > this.longPressTolerance)
+                this.model.utils.clearTimer(GradumEventName.longPress);
+            //A claimed press goes to its owner alone
+            const claim = this.model.pressClaim;
+            if (claim && this.model.activePointers.has(e.pointerId)) {
+                claim.onMove?.(this.model.positions.get(e.pointerId), e);
+                this.model.previousPositions.set(e.pointerId, this.model.positions.get(e.pointerId));
+                return;
+            }
             // Clear cached target origin, and the hit targets grabbed with it, if not dragging
             if (this.model.currentAction !== exports.ActionMode.drag) {
                 this.model.lastTargetOrigin = null;
@@ -18818,6 +19216,14 @@ var GradumCore = (function (exports, yjs) {
             //Initialize a new positions map
             this.model.positions = new GradumMap();
             this.model.positions.set(e.pointerId, new Point(e.clientX, e.clientY));
+            //A claimed press goes to its owner alone
+            const claim = this.model.pressClaim;
+            if (claim) {
+                if (this.model.activePointers.has(e.pointerId))
+                    claim.onRelease?.(this.model.positions.get(e.pointerId), e);
+                this.forgetPointer(e.pointerId);
+                return;
+            }
             //If action was drag --> fire drag end
             if (this.model.currentAction === exports.ActionMode.drag && this.element.dragEventsEnabled) {
                 this.fireDrag(this.model.positions, GradumEventName.dragEnd);
@@ -18847,6 +19253,12 @@ var GradumCore = (function (exports, yjs) {
             this.model.utils.clearTimer(GradumEventName.longPress);
             this.model.positions = new GradumMap();
             this.model.positions.set(e.pointerId, new Point(e.clientX, e.clientY));
+            const claim = this.model.pressClaim;
+            if (claim) {
+                claim.onCancel?.(e);
+                this.forgetPointer(e.pointerId);
+                return;
+            }
             if (this.model.currentAction === exports.ActionMode.drag && this.element.dragEventsEnabled)
                 this.fireDrag(this.model.positions, GradumEventName.dragEnd);
             if (this.element.clickEventsEnabled)
@@ -19153,6 +19565,40 @@ var GradumCore = (function (exports, yjs) {
          * @description Whether {@link GradumHandler.initialize} has run.
          */
         initialized = false;
+        /**
+         * @function create
+         * @static
+         * @description Build a handler with the given values, attached to nothing yet. It does nothing until it is
+         * added to an element or a model, which gives it its model, and initializes it as a handler listed by class
+         * would be. The values are assigned after the handler's own field initializers, so they win over them.
+         * @template {{prototype: object}} This - The class `create` is called on.
+         * @param {GradumPieceProperties} [properties={}] - The values to assign, by field name.
+         * @returns {object} The handler, typed as the class this was called on.
+         * @example
+         * ```ts
+         * Notes.create({handlers: NotesHandler.create({limit: 20})});
+         * ```
+         */
+        static create(properties = {}) {
+            return createPiece(this, properties);
+        }
+        /**
+         * @function curry
+         * @static
+         * @description The class with some of its values set in advance: a subclass, used wherever the class is, whose
+         * instances each start with those values. Suits a class position, such as `defaultProperties`, where each
+         * element needs its own instance. It keeps the class's name, so its instances are given the same key.
+         * @template {{prototype: object}} This - The class `curry` is called on.
+         * @param {GradumPieceProperties} [properties={}] - The values each instance starts with, by field name.
+         * @returns {This} The subclass.
+         * @example
+         * ```ts
+         * static defaultProperties = {handlers: NotesHandler.curry({limit: 20})};
+         * ```
+         */
+        static curry(properties = {}) {
+            return curryPiece(this, properties);
+        }
         /**
          * @constructor
          * @description Create a handler. Handlers are normally constructed without arguments — the MVC wiring
@@ -20059,6 +20505,9 @@ var GradumCore = (function (exports, yjs) {
         let _longPressDuration_decorators;
         let _longPressDuration_initializers = [];
         let _longPressDuration_extraInitializers = [];
+        let _longPressTolerance_decorators;
+        let _longPressTolerance_initializers = [];
+        let _longPressTolerance_extraInitializers = [];
         let _set_keyEventsEnabled_decorators;
         let _set_wheelEventsEnabled_decorators;
         let _set_moveEventsEnabled_decorators;
@@ -20082,6 +20531,7 @@ var GradumCore = (function (exports, yjs) {
                 _scaleEventPosition_decorators = [expose("model")];
                 _moveThreshold_decorators = [expose("model")];
                 _longPressDuration_decorators = [expose("model")];
+                _longPressTolerance_decorators = [expose("model")];
                 _set_keyEventsEnabled_decorators = [auto()];
                 _set_wheelEventsEnabled_decorators = [auto()];
                 _set_moveEventsEnabled_decorators = [auto()];
@@ -20109,6 +20559,7 @@ var GradumCore = (function (exports, yjs) {
                 __esDecorate(null, null, _scaleEventPosition_decorators, { kind: "field", name: "scaleEventPosition", static: false, private: false, access: { has: obj => "scaleEventPosition" in obj, get: obj => obj.scaleEventPosition, set: (obj, value) => { obj.scaleEventPosition = value; } }, metadata: _metadata }, _scaleEventPosition_initializers, _scaleEventPosition_extraInitializers);
                 __esDecorate(null, null, _moveThreshold_decorators, { kind: "field", name: "moveThreshold", static: false, private: false, access: { has: obj => "moveThreshold" in obj, get: obj => obj.moveThreshold, set: (obj, value) => { obj.moveThreshold = value; } }, metadata: _metadata }, _moveThreshold_initializers, _moveThreshold_extraInitializers);
                 __esDecorate(null, null, _longPressDuration_decorators, { kind: "field", name: "longPressDuration", static: false, private: false, access: { has: obj => "longPressDuration" in obj, get: obj => obj.longPressDuration, set: (obj, value) => { obj.longPressDuration = value; } }, metadata: _metadata }, _longPressDuration_initializers, _longPressDuration_extraInitializers);
+                __esDecorate(null, null, _longPressTolerance_decorators, { kind: "field", name: "longPressTolerance", static: false, private: false, access: { has: obj => "longPressTolerance" in obj, get: obj => obj.longPressTolerance, set: (obj, value) => { obj.longPressTolerance = value; } }, metadata: _metadata }, _longPressTolerance_initializers, _longPressTolerance_extraInitializers);
                 if (_metadata) Object.defineProperty(this, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
             }
             /**
@@ -20217,7 +20668,15 @@ var GradumCore = (function (exports, yjs) {
              * Defaults to `500`.
              */
             longPressDuration = (__runInitializers(this, _moveThreshold_extraInitializers), __runInitializers(this, _longPressDuration_initializers, void 0));
-            _contextManager = __runInitializers(this, _longPressDuration_extraInitializers);
+            /**
+             * @description How far, in pixels, a pointer can stray from where it was pressed and still make a long press.
+             * Separate from {@link moveThreshold}: a finger always moves a little, so a press can stop being a click
+             * and still be a hold. A long press that comes after the press has turned into a drag fires all the same, and
+             * the drag goes on. Give one number for every device, or a value per device, such as `{touch: 24}`. A device
+             * left out uses {@link moveThreshold}. Defaults to `{touch: 16}`.
+             */
+            longPressTolerance = (__runInitializers(this, _longPressDuration_extraInitializers), __runInitializers(this, _longPressTolerance_initializers, void 0));
+            _contextManager = __runInitializers(this, _longPressTolerance_extraInitializers);
             /**
              * @description The context manager holding the objects in focus for this event manager. Each event manager
              * creates its own. Assign another one to replace it, or to share one between event managers.
@@ -20365,6 +20824,38 @@ var GradumCore = (function (exports, yjs) {
              */
             unlock() {
                 this.model.lockState = { lockOrigin: document.body };
+            }
+            /**
+             * @function claimPress
+             * @description Make the press in progress an owner's, for the rest of it, such as a marking menu following the
+             * press that opened it. From then on, the manager fires no click, long press or drag for it, nor moves: the rest
+             * of the page neither moves the object under the pointer nor clicks it when the pointer is lifted. A drag or a
+             * press the page had already seen begin gets its `dragEnd` and `clickEnd` first, so that tools finish what
+             * they started. The owner follows the press through the handlers given. Further presses are the page's again.
+             * @param {object} owner - What claims the press. See {@link pressOwner}.
+             * @param {PressClaimHandlers} [handlers] - What the owner hears of the press from now on.
+             * @returns {boolean} Whether there was a press to claim.
+             *
+             * @example
+             * ```ts
+             * gradum(card).on(DefaultEventName.longPress, () => {
+             *     GradumEventManager.instance.claimPress(menu, {
+             *         onMove: position => menu.selectEntryInDirection(position),
+             *         onRelease: () => menu.show(false)
+             *     });
+             * });
+             * ```
+             */
+            claimPress(owner, handlers) {
+                return this.pointerOperator.claim(owner, handlers);
+            }
+            /**
+             * @readonly
+             * @description What claimed the press in progress with {@link claimPress}, or `undefined` when the press is
+             * the page's, or there is none.
+             */
+            get pressOwner() {
+                return this.model.pressClaim?.owner;
             }
             /**
              * @description Whether the manager is processing input. Reading combines the manager's own setting
@@ -21313,7 +21804,8 @@ var GradumCore = (function (exports, yjs) {
      */
     class GradumInteractor extends GradumOperator {
         /**
-         * @description The node the interactor's `@listener` methods are bound to. Defaults to the element itself.
+         * @description The node the interactor's `@listener` methods are bound to. Defaults to the element it is
+         * attached to, or the node behind it: attached to another element, it listens there.
          *
          * It can be changed at any point: assigning after the interactor has initialized takes the listeners off
          * the old node and binds them to the new one, so an interactor can follow a target that is only known
@@ -21321,7 +21813,10 @@ var GradumCore = (function (exports, yjs) {
          * simply decides where they will first be bound.
          */
         get target() {
-            return this._target;
+            if (this._target)
+                return this._target;
+            const host = this.element;
+            return host instanceof Node ? host : host?.element instanceof Node ? host.element : undefined;
         }
         set target(value) {
             if (this._target === value)
@@ -21349,24 +21844,23 @@ var GradumCore = (function (exports, yjs) {
         options;
         /**
          * @constructor
-         * @description Create an interactor bound to an element. Anything omitted from `properties` falls back to
-         * the value already declared on the instance, then to a default — the event manager to
-         * {@link GradumEventManager.instance}, and the listener options to an empty object.
-         * @param {GradumInteractorProperties} properties - The element to attach to, plus the tool name, target,
-         * event manager, and listener options.
+         * @description Create an interactor, bound to an element when it is attached to one. Anything omitted from
+         * `properties` falls back to the value already declared on the instance, then to a default — the event
+         * manager to {@link GradumEventManager.instance}, and the listener options to an empty object.
+         * @param {GradumInteractorProperties} [properties={}] - The tool name, target, event manager, and listener
+         * options.
          */
-        constructor(properties) {
+        constructor(properties = {}) {
             super(properties);
             this.manager = properties.manager ?? this.manager ?? GradumEventManager.instance;
             this.toolName = properties.toolName ?? this.toolName ?? undefined;
             this.options = properties.listenerOptions ?? {};
-            const host = this.element;
-            try {
-                this.target = properties.target ?? this.target ?? (host instanceof Node ? host
-                    : host?.element instanceof Node ? host.element
-                        : undefined);
-            }
-            catch { }
+            //Read-only in a subclass that fixes its own target.
+            if (properties.target)
+                try {
+                    this.target = properties.target;
+                }
+                catch { }
         }
     }
     addRegistryCategory(GradumInteractor);
@@ -21454,14 +21948,14 @@ var GradumCore = (function (exports, yjs) {
         activeClassesTarget;
         /**
          * @constructor
-         * @description Create a tool bound to an element. Anything omitted from `properties` falls back to the
-         * value already declared on the instance, then to a default — the event manager to
-         * {@link GradumEventManager.instance}, the activation event to the default click name, and the click mode
-         * to `ClickMode.left`.
-         * @param {GradumToolProperties} properties - The element to attach to, plus the tool name, embedded
-         * target, activation event, click mode, mapped key, and the activation and engagement callbacks.
+         * @description Create a tool, carried by an element once it is attached to one. Anything omitted from
+         * `properties` falls back to the value already declared on the instance, then to a default — the event
+         * manager to {@link GradumEventManager.instance}, the activation event to the default click name, and the
+         * click mode to `ClickMode.left`.
+         * @param {GradumToolProperties} [properties={}] - The tool name, embedded target, activation event, click
+         * mode, mapped key, and the activation and engagement callbacks.
          */
-        constructor(properties) {
+        constructor(properties = {}) {
             super(properties);
             holdToolSignals(this);
             this.toolName = properties.toolName ?? this.toolName ?? undefined;
@@ -21491,16 +21985,47 @@ var GradumCore = (function (exports, yjs) {
             this.setup();
         }
         /**
+         * @function create
+         * @static
+         * @override
+         * @description Build a tool with the given values, carried by nothing yet: the tool of the element it is
+         * attached to, configured for that element. Settings such as `anchor` or `axis` belong to each carrier, so this
+         * is the way to give one carrier its own. For a tool with an identity of its own, its own `toolName` and its
+         * own {@link toolSignal} values, use {@link GradumTool.curry}.
+         *
+         * *Note: a {@link toolSignal} given here warns. Those values are shared by every element carrying the tool's
+         * name, and the first one to initialize sets them, so the value would be lost on all but the first.*
+         * @template {{prototype: object}} This - The class `create` is called on.
+         * @param {GradumPieceProperties} [properties={}] - The values to assign, by field name.
+         * @returns {object} The tool, typed as the class this was called on.
+         * @example
+         * ```ts
+         * SelectionBoxHandle.create({tools: ResizeTool.create({anchor: Anchor.TopLeft, axis: Axis.horizontal})});
+         * ```
+         */
+        static create(properties = {}) {
+            const tool = createPiece(this, properties);
+            const shared = Object.keys(tool.toolSignals).filter(key => key in properties);
+            if (shared.length) {
+                const name = this.name?.replace(/^_+/, "") || "GradumTool";
+                console.warn(`Gradum: ${name}.create was given ${shared.map(key => `"${key}"`).join(", ")}, `
+                    + `${shared.length > 1 ? "tool signals" : "a tool signal"} shared by every element carrying the `
+                    + `"${tool.toolName}" tool: the value is kept only if no other carrier set it first. Use `
+                    + `${name}.curry(...) for a tool with values of its own.`);
+            }
+            return tool;
+        }
+        /**
          * @static
          * @function curry
-         * @template {new (...args: any[]) => GradumTool} Type - The tool class this is called on.
+         * @template {{prototype: object}} This - The tool class this is called on.
          * @description Create a variation of this tool with some of its properties set in advance. The variation is a
          * tool class of its own, with its own name, so it can be used next to the original and curried again.
-         * @param {CurryToolProperties<InstanceType<Type>>} [properties={}] - The values to assign to each new instance, over the
+         * @param {CurryToolProperties} [properties={}] - The values to assign to each new instance, over the
          * tool's own defaults. A `toolName` is generated from the original's when not given, and `keyName` defaults to
          * the `toolName`. Set `inheritIgnore` to `false` for elements that ignore the original tool to still accept the
          * variation.
-         * @returns {Type} The new tool class.
+         * @returns {This} The new tool class.
          * @example
          * ```ts
          * const GreenPaintTool = BucketTool.curry({toolName: "greenPaint", color: Color.from("#2e9e4f")});
@@ -21510,7 +22035,8 @@ var GradumCore = (function (exports, yjs) {
         static curry(properties = {}) {
             const { inheritIgnore = true, ...values } = properties;
             const id = ++curriedCount;
-            return class extends this {
+            const Tool = this;
+            return class extends Tool {
                 constructor(...args) {
                     super(...args);
                     const toolName = values.toolName ?? `${this.toolName}-${id}`;
@@ -21600,7 +22126,8 @@ var GradumCore = (function (exports, yjs) {
      */
     class GradumView {
         /**
-         * @description The main component this view is attached to.
+         * @description The main component this view is attached to. Set when the view is attached to an element, and
+         * cleared when it is taken off.
          */
         element;
         /**
@@ -21612,11 +22139,46 @@ var GradumCore = (function (exports, yjs) {
          */
         emitter;
         /**
-         * @constructor
-         * @param {GradumViewProperties<ElementType, ModelType, EmitterType>} properties - Properties to initialize the view with.
+         * @function create
+         * @static
+         * @description Build a view with the given values, attached to nothing yet. It does nothing until it is
+         * attached to an element, which gives it its element, view, model and emitter, and initializes it as a view
+         * listed by class would be. The values are assigned after the view's own field initializers, so they win
+         * over them.
+         * @template {{prototype: object}} This - The class `create` is called on.
+         * @param {GradumPieceProperties} [properties={}] - The values to assign, by field name.
+         * @returns {object} The view, typed as the class this was called on.
+         * @example
+         * ```ts
+         * Timeline.create({operators: SelectionBoxOperator.create({boxProperties: {placement: "inside"}})});
+         * ```
          */
-        constructor(properties) {
-            this.element = properties.element;
+        static create(properties = {}) {
+            return createPiece(this, properties);
+        }
+        /**
+         * @function curry
+         * @static
+         * @description The class with some of its values set in advance: a subclass, used wherever the class is, whose
+         * instances each start with those values. Suits a class position, such as `defaultProperties`, where each
+         * element needs its own instance. It keeps the class's name, so its instances are given the same key.
+         * @template {{prototype: object}} This - The class `curry` is called on.
+         * @param {GradumPieceProperties} [properties={}] - The values each instance starts with, by field name.
+         * @returns {This} The subclass.
+         * @example
+         * ```ts
+         * static defaultProperties = {operators: SelectionBoxOperator.curry({boxProperties: {placement: "inside"}})};
+         * ```
+         */
+        static curry(properties = {}) {
+            return curryPiece(this, properties);
+        }
+        /**
+         * @constructor
+         * @param {GradumViewProperties<ModelType, EmitterType>} [properties={}] - Properties to initialize the
+         * view with. Its element is not one of them: the view is given it when it is attached.
+         */
+        constructor(properties = {}) {
             if (properties.model)
                 this.model = properties.model;
             if (properties.emitter)
@@ -21764,6 +22326,7 @@ var GradumCore = (function (exports, yjs) {
         setupUIListeners() {
         }
     }
+    GradumView.prototype[pieceSymbol] = true;
     addRegistryCategory(GradumView);
     define(GradumView);
 

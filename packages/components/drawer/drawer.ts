@@ -52,6 +52,12 @@ class GradumDrawer<
 
     private dragging: boolean = false;
 
+    //The frame booked by `refresh` to measure the panel again, once pending style changes are laid out.
+    private remeasureFrame: number;
+
+    //Whether the observer acts on resizes yet: not before the drawer has been laid out and shown.
+    private observing: boolean = false;
+
     /**
      * @protected
      * @description Watches the panel while the drawer is open, so the drawer follows its content when
@@ -255,10 +261,15 @@ class GradumDrawer<
         //itself out collapsed and stay that way. The observer is no help there — it is held off until the
         //drawer's first transition.
         this.onAttach.add(() => this.refresh(true));
+        this.onDetach.add(() => {
+            if (this.remeasureFrame !== undefined) cancelAnimationFrame(this.remeasureFrame);
+            this.remeasureFrame = undefined;
+        });
 
         requestAnimationFrame(() => {
             gradum(this).show(true);
             this.enableTransition(true);
+            this.observing = true;
         });
     }
 
@@ -384,7 +395,9 @@ class GradumDrawer<
      * Call it after changing the panel's contents outside the drawer's own observers.
      *
      * Settles within the call, so it is safe to call at interactive rates: a drawer whose panel resizes
-     * continuously can be refreshed on every change without the calls treading on each other.
+     * continuously can be refreshed on every change without the calls treading on each other. An open drawer
+     * also measures again on the next frame, once style changes still waiting for it have been laid out, so
+     * a call made in the same turn as the change that resized the panel still ends at the new size.
      * @param {boolean} [instant=false] - Whether the position is written straight away rather than on the
      * next animation frame. Used to lay the drawer out as it is built, where there is nothing to animate
      * from and no frame to wait for.
@@ -396,6 +409,20 @@ class GradumDrawer<
             + (this.open ? this.measurePanel() : 0);
         this.translation = translation;
         if (instant) this.applyTranslation(translation, true);
+        this.bookRemeasure();
+    }
+
+    //Measures the open panel again on the next frame, once, however many refreshes asked for it.
+    private bookRemeasure() {
+        if (this.remeasureFrame !== undefined || !this.open) return;
+        this.remeasureFrame = requestAnimationFrame(() => {
+            this.remeasureFrame = undefined;
+            if (!this.open || !this.isConnected) return;
+            const translation = this.offset.open + this.measurePanel();
+            if (translation === this.translation) return;
+            this.translation = translation;
+            this.applyTranslation(translation, true);
+        });
     }
 
     /**
@@ -464,23 +491,26 @@ class GradumDrawer<
      * @function setupResizeObserver
      * @protected
      * @description Start following the panel's size while the drawer is open, so the drawer grows and
-     * shrinks with its content. Resizes are ignored mid-transition and mid-drag, where the size is already
-     * being driven deliberately.
+     * shrinks with its content. Resizes are ignored mid-drag, and while the drawer itself is moving, where
+     * the size is already being driven deliberately; the drawer measures again once the move ends.
      */
     protected setupResizeObserver() {
-        let mutex = 0;
-        let initializationLock = true;
+        //Only the drawer's own moves count: transitions inside the panel bubble up here too, and one that is
+        //cancelled never ends.
+        let moving = 0;
+        const own = (e: Event) => e.target === this || e.target === this.panelContainer;
+        const ended = (e: Event) => {
+            if (!own(e)) return;
+            moving = Math.max(0, moving - 1);
+            if (moving === 0 && this.open && !this.dragging) this.refresh();
+        };
+        gradum(this).on("transitionstart", (e: Event) => {if (own(e)) moving++})
+            .on("transitionend", ended)
+            .on("transitioncancel", ended);
 
-        gradum(this).on("transitionstart", () => mutex++)
-            .on("transitionend", () => {mutex--; initializationLock = false});
-        gradum(this.panelContainer).on("transitionstart", () => mutex++)
-            .on("transitionend", () => mutex--);
-
-        this.resizeObserver = new ResizeObserver(entries => {
-            if (!this.open || this.dragging || mutex > 0 || initializationLock) return;
-            const entry = Array.isArray(entries[0].borderBoxSize) ? entries[0].borderBoxSize[0] : entries[0].borderBoxSize;
-            const size = entry[this.isVertical ? "blockSize" : "inlineSize"];
-            this.translation = (this.open ? this.offset.open : this.offset.closed) + size;
+        this.resizeObserver = new ResizeObserver(() => {
+            if (!this.observing || !this.open || this.dragging || moving > 0) return;
+            this.refresh();
         });
     }
 }

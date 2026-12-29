@@ -37,7 +37,8 @@ class GradumInteractor<
     private declare _target: Node;
 
     /**
-     * @description The node the interactor's `@listener` methods are bound to. Defaults to the element itself.
+     * @description The node the interactor's `@listener` methods are bound to. Defaults to the element it is
+     * attached to, or the node behind it: attached to another element, it listens there.
      *
      * It can be changed at any point: assigning after the interactor has initialized takes the listeners off
      * the old node and binds them to the new one, so an interactor can follow a target that is only known
@@ -45,7 +46,9 @@ class GradumInteractor<
      * simply decides where they will first be bound.
      */
     public get target(): Node {
-        return this._target;
+        if (this._target) return this._target;
+        const host = this.element as any;
+        return host instanceof Node ? host : host?.element instanceof Node ? host.element : undefined;
     }
 
     public set target(value: Node) {
@@ -77,22 +80,20 @@ class GradumInteractor<
 
     /**
      * @constructor
-     * @description Create an interactor bound to an element. Anything omitted from `properties` falls back to
-     * the value already declared on the instance, then to a default — the event manager to
-     * {@link GradumEventManager.instance}, and the listener options to an empty object.
-     * @param {GradumInteractorProperties} properties - The element to attach to, plus the tool name, target,
-     * event manager, and listener options.
+     * @description Create an interactor, bound to an element when it is attached to one. Anything omitted from
+     * `properties` falls back to the value already declared on the instance, then to a default — the event
+     * manager to {@link GradumEventManager.instance}, and the listener options to an empty object.
+     * @param {GradumInteractorProperties} [properties={}] - The tool name, target, event manager, and listener
+     * options.
      */
-    public constructor(properties: GradumInteractorProperties<ElementType, ViewType, ModelType, EmitterType>) {
+    public constructor(properties: GradumInteractorProperties<ViewType, ModelType, EmitterType> = {}) {
         super(properties);
         this.manager = properties.manager ?? this.manager ?? GradumEventManager.instance;
         this.toolName = properties.toolName ?? this.toolName ?? undefined;
         this.options = properties.listenerOptions ?? {};
 
-        const host = this.element as any;
-        try {this.target = properties.target ?? this.target ?? (host instanceof Node ? host
-                : host?.element instanceof Node ? host.element
-                    : undefined)} catch {}
+        //Read-only in a subclass that fixes its own target.
+        if (properties.target) try {this.target = properties.target} catch {}
     }
 }
 

@@ -324,7 +324,7 @@ let ToolglassSlot = (() => {
                 gradum(this).removeTool(this.tool);
             //Clicking a slot doesn't pick its tool up: it is used by acting through it.
             if (Tool)
-                gradum(this).addTool(new Tool({ element: this, toolName, customActivation: () => { } }));
+                gradum(this).addTool(new Tool({ toolName, customActivation: () => { } }));
             gradum(this).toggleClass("filled", !!Tool);
         }
         createIcon(toolName) {

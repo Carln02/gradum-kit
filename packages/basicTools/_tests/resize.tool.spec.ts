@@ -54,7 +54,7 @@ describe("the resize tool", () => {
         object.size = new Point(100, 100);
         const grip = (axis: Axis, space: Space) => {
             const element = div({parent: document.body});
-            const resize = new ResizeTool({element, customActivation: () => {}} as any);
+            const resize = Object.assign(new ResizeTool({customActivation: () => {}} as any), {element});
             resize.initialize();
             Object.assign(resize, {axis, space});
             gradum(element).embedTool(object);

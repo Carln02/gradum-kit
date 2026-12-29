@@ -121,7 +121,7 @@ describe("Constrainer functions – extras", () => {
             public objectList = new GradumNodeList().add(a, b);
         }
 
-        const constrainer = new ShadowingConstrainer({element: host, constrainerName: "main"} as any);
+        const constrainer = Object.assign(new ShadowingConstrainer({constrainerName: "main"} as any), {element: host});
         constrainer.initialize();
         constrainer.addSolver({
             name: "collect",
@@ -147,7 +147,7 @@ describe("Constrainer functions – extras", () => {
             public maxPasses = 2;
         }
 
-        const constrainer = new LimitedConstrainer({element: host, constrainerName: "main"} as any);
+        const constrainer = Object.assign(new LimitedConstrainer({constrainerName: "main"} as any), {element: host});
         constrainer.initialize();
         constrainer.addSolver({
             name: "requeue",

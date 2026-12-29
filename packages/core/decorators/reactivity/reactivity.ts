@@ -4,6 +4,7 @@ import {SignalUtils} from "./reactivity.signal";
 import {EffectUtils} from "./reactivity.effect";
 import {GradumModel} from "../../mvc/model/model";
 import {KeyType} from "../../types/basic.types";
+import {isPiece} from "../../mvc/view/piece";
 
 /**
  * @internal
@@ -189,8 +190,9 @@ function dataSignal(...keysAndOptions: (KeyType | DataSignalOptions)[]) {
             //A model is notified of its own changes through the path bound here. Anything else reads its
             //model's data, and hears about changes through `trackPath` on that model instead (see below).
             if (this instanceof GradumModel) utils.bindPath(this, context.name, resolvedKeys);
-            //Created up front rather than on first read, so data passed to `create()` has a model to land in.
-            else resolveDataModel(this);
+            //Created up front rather than on first read, so data passed to `create()` has a model to land in. A
+            //piece has no element yet: it uses its element's model once attached.
+            else if (!isPiece(this)) resolveDataModel(this);
         });
 
         let defaultValue: Value = undefined;
@@ -201,7 +203,11 @@ function dataSignal(...keysAndOptions: (KeyType | DataSignalOptions)[]) {
             context,
             function (this: any) {
                 const model = resolveDataModel(this);
-                if (!model) return undefined;
+                if (!model) {
+                    const held = heldData.get(this)?.get(heldKey(resolvedKeys));
+                    if (held) return held.value;
+                    return hasDefault ? defaultValue : undefined;
+                }
                 if (model !== this) utils.trackPath(model, resolvedKeys);
 
                 const raw = model.get(...resolvedKeys);
@@ -214,7 +220,12 @@ function dataSignal(...keysAndOptions: (KeyType | DataSignalOptions)[]) {
                 return undefined;
             },
             function (this: any, v: Value) {
-                resolveDataModel(this)?.set(v, ...resolvedKeys);
+                const model = resolveDataModel(this);
+                if (model) return void model.set(v, ...resolvedKeys);
+                //A piece not attached yet keeps the value for the model it will be attached to.
+                if (!isPiece(this)) return;
+                if (!heldData.has(this)) heldData.set(this, new Map());
+                heldData.get(this).set(heldKey(resolvedKeys), {keys: resolvedKeys, value: v});
             }
         );
 
@@ -232,6 +243,45 @@ function dataSignal(...keysAndOptions: (KeyType | DataSignalOptions)[]) {
     };
 }
 
+//How an element's model is read and given, through `gradum(element).model`: provided by the MVC functions, which
+//this module cannot import without a cycle.
+let elementModels: {get(element: Node): GradumModel, set(element: Node, model: GradumModel): void};
+
+/**
+ * @internal
+ * @function provideElementModels
+ * @description Tell the {@link dataSignal}s how to read an element's model and give it one, so a model made for a
+ * data signal is the element's own, shared with its pieces, on plain elements too.
+ * @param {{get: (element: Node) => GradumModel, set: (element: Node, model: GradumModel) => void}} access - How to
+ * read and assign an element's model.
+ */
+export function provideElementModels(access: typeof elementModels) {
+    elementModels = access;
+}
+
+//Values written to the data signals of a piece that is not attached yet, by piece, then by key path.
+const heldData = new WeakMap<object, Map<string, {keys: KeyType[], value: any}>>();
+
+function heldKey(keys: KeyType[]): string {
+    return JSON.stringify(keys);
+}
+
+/**
+ * @internal
+ * @function applyHeldData
+ * @description Write into a piece's model the values its {@link dataSignal}s were given before it was attached, now
+ * that it has one. Called when a piece is attached to an element.
+ * @param {object} piece - The piece just attached.
+ */
+export function applyHeldData(piece: object) {
+    const held = heldData.get(piece);
+    if (!held) return;
+    const model = resolveDataModel(piece);
+    if (!model) return;
+    heldData.delete(piece);
+    held.forEach(({keys, value}) => model.set(value, ...keys));
+}
+
 /**
  * @internal
  * @function resolveDataModel
@@ -245,14 +295,19 @@ function resolveDataModel(target: any): GradumModel {
     if (!target) return undefined;
     if (target instanceof GradumModel) return target;
     if (target.model instanceof GradumModel) return target.model;
+    //A piece reads its element's model, and has none of its own until it is attached.
+    if (isPiece(target) && !(target.element instanceof Node)) return undefined;
 
     //Elements hold their model through `gradum(element).model`, whose setter also links it to the view and
     //operators. A piece without an element (a free-standing view, say) just keeps the model on itself.
     const owner = target instanceof Node ? target : target.element instanceof Node ? target.element : undefined;
-    if (owner && owner.model instanceof GradumModel) return target.model ?? owner.model;
+    const ownerModel = owner ? elementModels?.get(owner) ?? owner.model : undefined;
+    if (ownerModel instanceof GradumModel) return target.model ?? ownerModel;
 
+    //None yet: a plain one, given to the element so that it and all its pieces share it.
     const model = new GradumModel({data: {}});
-    if (owner) owner.model = model;
+    if (owner && elementModels) elementModels.set(owner, model);
+    else if (owner) owner.model = model;
     if (!(target.model instanceof GradumModel)) target.model = model;
     return target.model;
 }

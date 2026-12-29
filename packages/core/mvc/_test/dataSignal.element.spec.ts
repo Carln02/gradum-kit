@@ -4,6 +4,7 @@ import {GradumModel} from "../model/model";
 import {GradumView} from "../view/view";
 import {define} from "../../decorators/define/define";
 import {dataSignal, effect} from "../../decorators/reactivity/reactivity";
+import {gradum} from "../../gradumFunctions/gradumFunctions";
 
 async function flushMicrotasks(times = 4) {
     for (let i = 0; i < times; i++) await Promise.resolve();
@@ -90,14 +91,33 @@ describe("@dataSignal outside a model", () => {
         expect(circle.color).toBe("orange");
     });
 
-    it("uses the model of the element a view belongs to", () => {
+    it("uses the model of the element a view is attached to", () => {
         const host = new ViewedElement();
-        const view = new LabelView({element: host});
+        gradum(host).view = LabelView;
+        const view = gradum(host).view as LabelView;
+        expect(view.caption).toBe("none");
         expect(view.model).toBeInstanceOf(GradumModel);
         expect(host.model).toBe(view.model);
-        expect(view.caption).toBe("none");
 
         host.model.set("shown", "caption");
         expect(view.caption).toBe("shown");
+    });
+
+    it("keeps a value written before the view is attached, and writes it into the element's model then", () => {
+        const view = new LabelView();
+        view.caption = "early";
+        expect(view.model).toBeUndefined();
+        expect(view.caption).toBe("early");
+
+        const host = new ViewedElement();
+        gradum(host).view = view;
+        expect(host.model.get("caption")).toBe("early");
+        expect(view.caption).toBe("early");
+    });
+
+    it("leaves the element's data as it is when only the default was there before attaching", () => {
+        const host = ViewedElement.create({model: GradumModel.create({data: {caption: "kept"}, initialize: true})} as any);
+        gradum(host).view = new LabelView();
+        expect((gradum(host).view as LabelView).caption).toBe("kept");
     });
 });

@@ -14025,6 +14025,77 @@
 
   /**
    * @internal
+   * @description Marks the prototypes of views and operators (and so of interactors, tools and constrainers): pieces,
+   * which are given their element, view, model and emitter when they are attached to an element. Kept in a module
+   * with no imports, so the decorators can recognize a piece without importing the MVC classes.
+   */
+  const pieceSymbol = Symbol("__gradumPiece__");
+  //What a piece is given when it is attached, and so never takes as a property.
+  const givenOnAttach = ["element", "view", "model", "emitter"];
+  const nameOf = (target) => (target?.constructor?.name ?? "").replace(/^_+/, "") || "A piece";
+  /**
+   * @internal
+   * @function isPiece
+   * @description Whether an object is a view, operator, interactor, tool or constrainer.
+   * @param {any} target - The object.
+   * @returns {boolean} Whether it is a piece.
+   */
+  function isPiece(target) {
+      return !!target?.[pieceSymbol];
+  }
+  /**
+   * @internal
+   * @function assignPieceProperties
+   * @description Assign values to a piece, after its own field initializers have run, so the values win over them.
+   * The element, view, model and emitter are left out, with a warning: a piece is given them when it is attached.
+   * @param {object} piece - The piece.
+   * @param {object} [properties] - The values, by field name.
+   */
+  function assignPieceProperties(piece, properties) {
+      for (const [key, value] of Object.entries(properties ?? {})) {
+          if (givenOnAttach.includes(key)) {
+              console.warn(`Gradum: ${nameOf(piece)} was given ${key === "element" ? "an" : "a"} ${key} to be created `
+                  + `with, which a piece is given when it is attached. It was left out.`);
+              continue;
+          }
+          piece[key] = value;
+      }
+  }
+  /**
+   * @internal
+   * @function createPiece
+   * @description Build a piece of the given class, with the given values, attached to nothing yet.
+   * @param {new () => object} Class - The piece's class.
+   * @param {object} [properties] - The values to assign, by field name.
+   * @returns {object} The piece.
+   */
+  function createPiece(Class, properties) {
+      const piece = new Class();
+      assignPieceProperties(piece, properties);
+      return piece;
+  }
+  /**
+   * @internal
+   * @function curryPiece
+   * @description A subclass of a piece's class whose instances start with the given values. It keeps the class's
+   * name, so it is given the same key when attached, and its instances are instances of the class.
+   * @param {new (...args: any[]) => object} Class - The piece's class.
+   * @param {object} [properties] - The values each instance starts with, by field name.
+   * @returns {new (...args: any[]) => object} The subclass.
+   */
+  function curryPiece(Class, properties) {
+      const curried = class extends Class {
+          constructor(...args) {
+              super(...args);
+              assignPieceProperties(this, properties);
+          }
+      };
+      Object.defineProperty(curried, "name", { value: Class.name });
+      return curried;
+  }
+
+  /**
+   * @internal
    * @description The reactivity state, shared with the signal decorators defined in other files.
    */
   const utils$a = new ReactivityUtils();
@@ -14111,16 +14182,21 @@
               //model's data, and hears about changes through `trackPath` on that model instead (see below).
               if (this instanceof GradumModel)
                   utils$a.bindPath(this, context.name, resolvedKeys);
-              //Created up front rather than on first read, so data passed to `create()` has a model to land in.
-              else
+              //Created up front rather than on first read, so data passed to `create()` has a model to land in. A
+              //piece has no element yet: it uses its element's model once attached.
+              else if (!isPiece(this))
                   resolveDataModel(this);
           });
           let defaultValue = undefined;
           let hasDefault = false;
           const decorated = signalUtils.signalDecorator(value, context, function () {
               const model = resolveDataModel(this);
-              if (!model)
-                  return undefined;
+              if (!model) {
+                  const held = heldData.get(this)?.get(heldKey(resolvedKeys));
+                  if (held)
+                      return held.value;
+                  return hasDefault ? defaultValue : undefined;
+              }
               if (model !== this)
                   utils$a.trackPath(model, resolvedKeys);
               const raw = model.get(...resolvedKeys);
@@ -14133,7 +14209,15 @@
               }
               return undefined;
           }, function (v) {
-              resolveDataModel(this)?.set(v, ...resolvedKeys);
+              const model = resolveDataModel(this);
+              if (model)
+                  return void model.set(v, ...resolvedKeys);
+              //A piece not attached yet keeps the value for the model it will be attached to.
+              if (!isPiece(this))
+                  return;
+              if (!heldData.has(this))
+                  heldData.set(this, new Map());
+              heldData.get(this).set(heldKey(resolvedKeys), { keys: resolvedKeys, value: v });
           });
           if (context.kind === "field") {
               return function (initialFieldValue) {
@@ -14146,6 +14230,42 @@
           }
           return decorated;
       };
+  }
+  //How an element's model is read and given, through `gradum(element).model`: provided by the MVC functions, which
+  //this module cannot import without a cycle.
+  let elementModels;
+  /**
+   * @internal
+   * @function provideElementModels
+   * @description Tell the {@link dataSignal}s how to read an element's model and give it one, so a model made for a
+   * data signal is the element's own, shared with its pieces, on plain elements too.
+   * @param {{get: (element: Node) => GradumModel, set: (element: Node, model: GradumModel) => void}} access - How to
+   * read and assign an element's model.
+   */
+  function provideElementModels(access) {
+      elementModels = access;
+  }
+  //Values written to the data signals of a piece that is not attached yet, by piece, then by key path.
+  const heldData = new WeakMap();
+  function heldKey(keys) {
+      return JSON.stringify(keys);
+  }
+  /**
+   * @internal
+   * @function applyHeldData
+   * @description Write into a piece's model the values its {@link dataSignal}s were given before it was attached, now
+   * that it has one. Called when a piece is attached to an element.
+   * @param {object} piece - The piece just attached.
+   */
+  function applyHeldData(piece) {
+      const held = heldData.get(piece);
+      if (!held)
+          return;
+      const model = resolveDataModel(piece);
+      if (!model)
+          return;
+      heldData.delete(piece);
+      held.forEach(({ keys, value }) => model.set(value, ...keys));
   }
   /**
    * @internal
@@ -14163,13 +14283,20 @@
           return target;
       if (target.model instanceof GradumModel)
           return target.model;
+      //A piece reads its element's model, and has none of its own until it is attached.
+      if (isPiece(target) && !(target.element instanceof Node))
+          return undefined;
       //Elements hold their model through `gradum(element).model`, whose setter also links it to the view and
       //operators. A piece without an element (a free-standing view, say) just keeps the model on itself.
       const owner = target instanceof Node ? target : target.element instanceof Node ? target.element : undefined;
-      if (owner && owner.model instanceof GradumModel)
-          return target.model ?? owner.model;
+      const ownerModel = owner ? elementModels?.get(owner) ?? owner.model : undefined;
+      if (ownerModel instanceof GradumModel)
+          return target.model ?? ownerModel;
+      //None yet: a plain one, given to the element so that it and all its pieces share it.
       const model = new GradumModel({ data: {} });
-      if (owner)
+      if (owner && elementModels)
+          elementModels.set(owner, model);
+      else if (owner)
           owner.model = model;
       if (!(target.model instanceof GradumModel))
           target.model = model;
@@ -17020,13 +17147,15 @@
            */
           /**
            * @function initialize
-           * @description Fire change notifications for all existing keys, marking the model as initialized.
-           * No-op if already initialized or if data is empty.
+           * @description Initialize the model's handlers, then fire change notifications for all existing keys, marking
+           * the model as initialized. No-op if already initialized or if data is empty.
            */
           initialize() {
               if (!this.data || this.isInitialized)
                   return;
               this.isInitialized = true;
+              //Before the keys are announced, as an element initializes its handlers before its model.
+              this.handlers?.forEach(handler => handler.initialize?.());
               for (const [key, child] of this.nestedModels) {
                   if (this.syncProvidedNested(key))
                       continue;
@@ -17469,13 +17598,30 @@
           }
           /**
            * @function addHandler
-           * @description Registers a GradumHandler for the given key.
+           * @description Register a handler on this model, under its `keyName`, or the key derived from its class when it
+           * has none: its class name without the `Handler` suffix, so `NotesHandler` is found at `"notes"`. A handler
+           * that has no model yet is given this one. It is initialized now if the model already is, otherwise when the
+           * model initializes.
            * @param {GradumHandler} handler - The handler instance to register.
            */
           addHandler(handler) {
-              if (!handler.keyName)
+              if (!handler)
                   return;
+              if (!handler.keyName) {
+                  const className = (handler.constructor?.name ?? "").replace(/^_+/, "");
+                  const essence = className.endsWith("Handler") ? className.slice(0, -"Handler".length) : className;
+                  handler.keyName = essence.charAt(0).toLowerCase() + essence.slice(1);
+              }
+              if (!handler.keyName) {
+                  console.warn("Gradum: a handler was not added to the model — it has no keyName, and no class name to "
+                      + "derive one from. Give it a keyName.");
+                  return;
+              }
+              if (!handler.model)
+                  handler.model = this;
               this.handlers?.set(handler.keyName, handler);
+              if (this.isInitialized)
+                  handler.initialize?.();
           }
           /**
            * @function setDataWithoutInitializing
@@ -17942,8 +18088,11 @@
           const mvc = this.peek(element);
           if (!mvc)
               return;
+          view.element = attach ? this.host(element) : undefined;
           view.emitter = attach ? mvc.emitter : undefined;
           view.model = attach ? mvc.model : undefined;
+          if (attach)
+              applyHeldData(view);
       }
       updateEmitter(element, emitter, attach = true) {
           if (!emitter || !element)
@@ -17959,9 +18108,12 @@
           const mvc = this.peek(element);
           if (!mvc)
               return;
+          operator.element = attach ? this.host(element) : undefined;
           operator.emitter = attach ? mvc.emitter : undefined;
           operator.model = attach ? mvc.model : undefined;
           operator.view = attach ? mvc.view : undefined;
+          if (attach)
+              applyHeldData(operator);
       }
       updateHandler(element, handler, attach = true) {
           if (!element || !handler)
@@ -17977,9 +18129,12 @@
           const mvc = this.peek(element);
           if (!mvc)
               return;
+          interactor.element = attach ? this.host(element) : undefined;
           interactor.model = attach ? mvc.model : undefined;
           interactor.view = attach ? mvc.view : undefined;
           interactor.emitter = attach ? mvc.emitter : undefined;
+          if (attach)
+              applyHeldData(interactor);
       }
       updateTool(element, tool, attach = true) {
           if (!element || !tool)
@@ -17987,9 +18142,12 @@
           const mvc = this.peek(element);
           if (!mvc)
               return;
+          tool.element = attach ? this.host(element) : undefined;
           tool.model = attach ? mvc.model : undefined;
           tool.view = attach ? mvc.view : undefined;
           tool.emitter = attach ? mvc.emitter : undefined;
+          if (attach)
+              applyHeldData(tool);
       }
       updateConstrainer(element, constrainer, attach = true) {
           if (!element || !constrainer)
@@ -17997,9 +18155,12 @@
           const mvc = this.peek(element);
           if (!mvc)
               return;
+          constrainer.element = attach ? this.host(element) : undefined;
           constrainer.model = attach ? mvc.model : undefined;
           constrainer.view = attach ? mvc.view : undefined;
           constrainer.emitter = attach ? mvc.emitter : undefined;
+          if (attach)
+              applyHeldData(constrainer);
       }
       linkPieces(element) {
           if (!element)
@@ -18083,16 +18244,24 @@
           this[methodName]?.(element, instance, false);
           map.delete(key);
       }
-      generateInstance(data, element) {
+      generateInstance(data) {
           if (!data)
               return undefined;
-          // If element is a raw DOM node backing a GradumProxiedElement, pass the wrapper instead so
-          // that view/operator/etc. constructors receive the public class instance (e.g. FlowEntry)
-          // rather than the internal <g> element.
-          const effectiveElement = element?.[proxyWrapperSymbol] ?? element;
           if (typeof data === "function")
-              return new data(effectiveElement ? { element: effectiveElement } : undefined);
+              return new data();
           return data;
+      }
+      /**
+       * @protected
+       * @function host
+       * @description The object a piece of an element is given as its `element`: the element itself, or, for the raw
+       * node behind a {@link GradumProxiedElement}, the wrapper, so pieces see the public class (such as `FlowEntry`)
+       * rather than the internal node.
+       * @param {object} element - The element the piece is attached to.
+       * @returns {object} The object to give the piece.
+       */
+      host(element) {
+          return element?.[proxyWrapperSymbol] ?? element;
       }
       /**
        * @protected
@@ -18137,6 +18306,11 @@
    */
   const MvcFields = ["metadata", "model", "view", "emitter", "operators", "handlers", "interactors", "tools", "constrainers"];
   const utils$8 = new MvcFunctionsUtils();
+  //A model made for a data signal goes on the element, where its pieces share it.
+  provideElementModels({
+      get: element => utils$8.peek(element)?.model,
+      set: (element, model) => { gradum(element).model = model; }
+  });
   //The pieces initialized as they were added to a plain element, which the element's initialization pass skips.
   const initializedPieces = new WeakSet();
   //The elements whose pieces are being applied by `setProperties`, which initializes them itself once it is done.
@@ -18241,9 +18415,19 @@
                   return;
               const mvc = utils$8.data(this.element);
               const previous = mvc.view;
-              const next = value ? utils$8.generateInstance(value, this.element) : undefined;
+              const next = value ? utils$8.generateInstance(value) : undefined;
               if (previous === next)
                   return;
+              //A view is in one place at a time: one that is another element's view is taken off it first.
+              const elsewhere = next?.element;
+              if (elsewhere && elsewhere !== utils$8.host(this.element)) {
+                  const name = (next.constructor?.name ?? "").replace(/^_+/, "") || "A view";
+                  console.warn(`Gradum: ${name}, already the view of another element, is being made the view of a new `
+                      + `one. It is moved: taken off the first, then attached here.`);
+                  const owner = utils$8.peek(elsewhere) ? elsewhere : elsewhere.element;
+                  if (utils$8.peek(owner)?.view === next)
+                      gradum(owner).view = undefined;
+              }
               //Operators and interactors may have put their UI inside the previous view's elements, or read them in
               //effects, so they are rebuilt along with the new view.
               const live = !!mvc.initialized;
@@ -18282,8 +18466,12 @@
               if (!this.element)
                   return;
               const mvc = utils$8.data(this.element);
-              if (!mvc.model)
+              //An element with no model is given a plain one to hold its data, only once it has data to hold.
+              if (!mvc.model) {
+                  if (value !== undefined)
+                      this.model = GradumModel.create({ data: value });
                   return;
+              }
               mvc.model.data = value;
           },
           configurable: true, enumerable: true,
@@ -18416,7 +18604,10 @@
           }
           if (!mvc.emitter)
               mvc.emitter = new GradumEmitter();
-          if (properties.data && mvc.model)
+          //An element with no model is given a plain one to hold its data, only once it has data to hold.
+          if (properties.data && !mvc.model)
+              this.model = GradumModel.create({ data: properties.data });
+          else if (properties.data)
               mvc.model.setDataWithoutInitializing(properties.data);
           if (properties.initialize === undefined || properties.initialize)
               this.initializeMvc();
@@ -18433,17 +18624,21 @@
           //Each UI phase runs across the view and every operator before the next starts, so an operator's
           //layout can use the elements the view (or another operator) created.
           //Pieces already initialized — added to a plain element, which initializes them on the spot — are skipped.
-          const pending = (piece) => piece && !initializedPieces.has(piece);
-          const uiPieces = [mvc.view, ...mvc.operators.values(), ...mvc.interactors.values(),
+          //Read again until none is left: a piece can add others as it initializes, such as a view adding an
+          //interactor from its `setupUIListeners`, and those belong to this pass too, phases and all.
+          const done = new Set();
+          const pending = (piece) => piece && !initializedPieces.has(piece) && !done.has(piece);
+          const pendingUiPieces = () => [mvc.view, ...mvc.operators.values(), ...mvc.interactors.values(),
               ...mvc.tools.values(), ...mvc.constrainers.values()].filter(pending);
-          uiPieces.forEach(piece => piece.initializeUIElements?.());
-          uiPieces.forEach(piece => piece.initializeUILayout?.());
-          uiPieces.forEach(piece => piece.initialize());
           //Before the model's own initialize, so that anything it does can rely on its handlers being live.
-          mvc.model?.handlers.forEach(handler => {
-              if (pending(handler))
-                  handler.initialize?.();
-          });
+          const pendingHandlers = () => [...(mvc.model?.handlers.values() ?? [])].filter(pending);
+          for (let uiPieces = pendingUiPieces(), handlers = pendingHandlers(); uiPieces.length || handlers.length; uiPieces = pendingUiPieces(), handlers = pendingHandlers()) {
+              [...uiPieces, ...handlers].forEach(piece => done.add(piece));
+              uiPieces.forEach(piece => piece.initializeUIElements?.());
+              uiPieces.forEach(piece => piece.initializeUILayout?.());
+              uiPieces.forEach(piece => piece.initialize());
+              handlers.forEach(handler => handler.initialize?.());
+          }
           mvc.model?.initialize();
           mvc.initialized = true;
           return this;
@@ -18506,6 +18701,39 @@
        * which detaches it and puts the new piece in its place.
        * @returns {boolean} Whether the element now has the piece, or one of its class or a subclass, at that key.
        */
+      /**
+       * @internal
+       * @function movePiece
+       * @description Take a piece off the element or model it is attached to, when it is being attached somewhere else,
+       * with a warning: a piece belongs to one component at a time. Nothing is done for a piece attached nowhere, or
+       * already where it is going.
+       * @param {object} element - The element the piece is being attached to.
+       * @param {string} kind - The piece's role ("operator", "handler", ...).
+       * @param {any} piece - The piece.
+       */
+      function movePiece(element, kind, piece) {
+          const name = (piece.constructor?.name ?? "").replace(/^_+/, "") || "A piece";
+          const warn = () => console.warn(`Gradum: ${name}, already attached to another component, is being attached `
+              + `to a new one. It is moved: taken off the first, then attached here. To give each its own, create one `
+              + `for each, or use ${name}.curry(...) where a class is expected.`);
+          if (kind === "handler") {
+              const model = utils$8.data(element).model;
+              const previous = piece.model;
+              if (!previous || previous === model || previous.handlers?.get(piece.keyName) !== piece)
+                  return;
+              warn();
+              piece.detach?.();
+              previous.handlers.delete(piece.keyName);
+              piece.model = undefined;
+              return;
+          }
+          const previous = piece.element;
+          if (!previous || previous === utils$8.host(element))
+              return;
+          warn();
+          //Recorded under the raw node for a proxied element, whose wrapper is what the piece was given.
+          utils$8.removeInstance(utils$8.peek(previous) ? previous : previous.element, kind, piece);
+      }
       function attachPiece(element, kind, piece, replace) {
           if (!element || !piece)
               return false;
@@ -18525,7 +18753,7 @@
               if (key !== undefined && mapOf().get(key) instanceof piece)
                   return true;
           }
-          const instance = utils$8.generateInstance(piece, kind === "handler" ? undefined : element);
+          const instance = utils$8.generateInstance(piece);
           if (!instance)
               return false;
           if (!instance.keyName)
@@ -18546,6 +18774,8 @@
                   return false;
               }
           }
+          //A piece is in one place at a time: one attached elsewhere is taken off there first.
+          movePiece(element, kind, instance);
           mapOf().set(instance.keyName, instance);
           utils$8["update" + suffix](element, instance);
           //A piece added to an element that has already initialized has missed the pass that would have initialized
@@ -19122,6 +19352,9 @@
        * *Note: the callee is read through `this["prototype"]` rather than `InstanceType<this>`, because the
        * latter instantiates a generic class' parameters with their constraints instead of their defaults,
        * which is what forced casts at call sites.*
+       *
+       * *Note: the class must be registered with {@link define} first. An undefined subclass is built as its
+       * nearest defined ancestor, and an error is logged.*
        * @template {{prototype: GradumElement}} This - The class `create` was called on.
        * @template {GradumView} ViewType - Inferred from `properties.view`.
        * @template {object} DataType - Inferred from `properties.data`.
@@ -19131,7 +19364,15 @@
        * @returns {GradumElement} The created instance, typed as the class this was called on.
        */
       static create(properties) {
-          return this.customCreate(properties ?? {});
+          const created = this.customCreate(properties ?? {});
+          //A subclass that was never defined has no tag of its own, so the nearest defined ancestor's tag builds
+          //an instance of that ancestor instead, without the subclass' fields or overrides.
+          const Class = this;
+          if (typeof Element !== "undefined" && created instanceof Element && !(created instanceof Class) && Class.prototype instanceof created.constructor)
+              console.error(`Gradum: ${Class.name.replace(/^_+/, "")} was created but never defined, so a `
+                  + `${created.constructor.name.replace(/^_+/, "")} was built in its place. Call `
+                  + `define(${Class.name.replace(/^_+/, "")}, "tag-name") before creating it.`);
+          return created;
       }
       /**
        * @protected
@@ -19621,6 +19862,9 @@
               }
               //Into whichever model the element has, not only one passed alongside: an element using
               //`@dataSignal` without a model gets a default one as it is constructed, and `data` belongs there.
+              //An element with none at all is given a plain one, now that it has data to hold.
+              if (data && !this.model)
+                  this.model = GradumModel.create();
               if (data && this.model) {
                   this.model.setDataWithoutInitializing(data);
                   //Only assign when an id was actually supplied. Assigning unconditionally writes
@@ -23318,7 +23562,8 @@
        */
       keyName;
       /**
-       * @description The element it is bound to.
+       * @description The element it is bound to. Set when the operator is attached to an element, and cleared when
+       * it is taken off.
        */
       element;
       /**
@@ -23334,14 +23579,47 @@
        */
       emitter;
       /**
-       * @constructor
-       * @description Create an operator bound to an element. The view, model, and emitter default to the
-       * element's own, so an operator shares them rather than owning any state itself.
-       * @param {GradumOperatorProperties} properties - The element to attach to, plus optional view, model, and
-       * emitter overrides.
+       * @function create
+       * @static
+       * @description Build a operator with the given values, attached to nothing yet. It does nothing until it is
+       * attached to an element, which gives it its element, view, model and emitter, and initializes it as a operator
+       * listed by class would be. The values are assigned after the operator's own field initializers, so they win
+       * over them.
+       * @template {{prototype: object}} This - The class `create` is called on.
+       * @param {GradumPieceProperties} [properties={}] - The values to assign, by field name.
+       * @returns {object} The operator, typed as the class this was called on.
+       * @example
+       * ```ts
+       * Timeline.create({operators: SelectionBoxOperator.create({boxProperties: {placement: "inside"}})});
+       * ```
        */
-      constructor(properties) {
-          this.element = properties.element;
+      static create(properties = {}) {
+          return createPiece(this, properties);
+      }
+      /**
+       * @function curry
+       * @static
+       * @description The class with some of its values set in advance: a subclass, used wherever the class is, whose
+       * instances each start with those values. Suits a class position, such as `defaultProperties`, where each
+       * element needs its own instance. It keeps the class's name, so its instances are given the same key.
+       * @template {{prototype: object}} This - The class `curry` is called on.
+       * @param {GradumPieceProperties} [properties={}] - The values each instance starts with, by field name.
+       * @returns {This} The subclass.
+       * @example
+       * ```ts
+       * static defaultProperties = {operators: SelectionBoxOperator.curry({boxProperties: {placement: "inside"}})};
+       * ```
+       */
+      static curry(properties = {}) {
+          return curryPiece(this, properties);
+      }
+      /**
+       * @constructor
+       * @description Create an operator. It is bound to an element when it is attached to one, and shares that
+       * element's view, model, and emitter rather than owning any state itself.
+       * @param {GradumOperatorProperties} [properties={}] - Optional view, model, and emitter overrides.
+       */
+      constructor(properties = {}) {
           if (properties.model)
               this.model = properties.model;
           if (properties.emitter)
@@ -23486,6 +23764,7 @@
           initializeEffects(this);
       }
   }
+  GradumOperator.prototype[pieceSymbol] = true;
   addRegistryCategory(GradumOperator);
   define(GradumOperator);
 
@@ -23550,14 +23829,24 @@
        * This helps prevent infinite cycles in constraint propagation. Defaults to 5.
        */
       maxPasses;
+      //Whether it is registered on its element, which is when activating it can reach the element.
+      registered = false;
+      //An `active` assigned before the constrainer was registered, applied once it is.
+      pendingActive;
       /**
-       * @description Whether the constrainer is active. Defaults to true.
+       * @description Whether the constrainer is active. Defaults to true. Assigned before the constrainer is
+       * attached and initialized, it is kept, and applied when it is.
        */
       get active() {
+          if (!this.registered)
+              return this.pendingActive ?? true;
           return gradum(this).activeConstrainers.includes(this.constrainerName);
       }
       set active(value) {
-          gradum(this).toggleConstrainer(this.constrainerName, value);
+          if (!this.registered)
+              this.pendingActive = value;
+          else
+              gradum(this).toggleConstrainer(this.constrainerName, value);
       }
       /**
        * @description Delegate fired whenever an object is added to or removed from the constrainer's object list.
@@ -23573,12 +23862,13 @@
       }
       /**
        * @constructor
-       * @description Create a constrainer bound to an element. Its object list comes from {@link createObjectList},
-       * and its trigger list from {@link createTriggerList}, both made as it initializes.
-       * @param {GradumConstrainerProperties} properties - The element to attach to, plus the constrainer name,
-       * priority, active state, and activation callbacks.
+       * @description Create a constrainer, bound to an element when it is attached to one. Its object list comes
+       * from {@link createObjectList}, and its trigger list from {@link createTriggerList}, both made as it
+       * initializes.
+       * @param {GradumConstrainerProperties} [properties={}] - The constrainer name, priority, active state, and
+       * activation callbacks.
        */
-      constructor(properties) {
+      constructor(properties = {}) {
           super(properties);
           this.constrainerName = properties.constrainerName ?? this.constrainerName ?? undefined;
           if (properties.onActivate)
@@ -23635,6 +23925,12 @@
               onDeactivate: typeof this.onDeactivate === "function" ? this.onDeactivate.bind(this) : undefined,
               attachedInstance: this
           });
+          this.registered = true;
+          if (this.pendingActive !== undefined) {
+              const active = this.pendingActive;
+              this.pendingActive = undefined;
+              this.active = active;
+          }
           this.solversMetadata.forEach(metadata => {
               if (!metadata.name)
                   return;
@@ -23674,6 +23970,7 @@
        * constrainer again sets it up anew.
        */
       detach() {
+          this.registered = false;
           detachConstrainer(this);
           super.detach();
       }
@@ -25979,6 +26276,9 @@
       let _longPressDuration_decorators;
       let _longPressDuration_initializers = [];
       let _longPressDuration_extraInitializers = [];
+      let _longPressTolerance_decorators;
+      let _longPressTolerance_initializers = [];
+      let _longPressTolerance_extraInitializers = [];
       let _authorizeEventScaling_decorators;
       let _authorizeEventScaling_initializers = [];
       let _authorizeEventScaling_extraInitializers = [];
@@ -25995,9 +26295,11 @@
               _wasRecentlyTrackpad_decorators = [signal];
               _moveThreshold_decorators = [signal];
               _longPressDuration_decorators = [signal];
+              _longPressTolerance_decorators = [signal];
               _authorizeEventScaling_decorators = [signal];
               _scaleEventPosition_decorators = [signal];
               _set_inputDevice_decorators = [auto({
+                      initialValue: InputDevice.unknown,
                       callBefore: function (value) {
                           if (value == InputDevice.trackpad)
                               this.wasRecentlyTrackpad = true;
@@ -26010,6 +26312,7 @@
               __esDecorate$2(null, null, _wasRecentlyTrackpad_decorators, { kind: "field", name: "wasRecentlyTrackpad", static: false, private: false, access: { has: obj => "wasRecentlyTrackpad" in obj, get: obj => obj.wasRecentlyTrackpad, set: (obj, value) => { obj.wasRecentlyTrackpad = value; } }, metadata: _metadata }, _wasRecentlyTrackpad_initializers, _wasRecentlyTrackpad_extraInitializers);
               __esDecorate$2(null, null, _moveThreshold_decorators, { kind: "field", name: "moveThreshold", static: false, private: false, access: { has: obj => "moveThreshold" in obj, get: obj => obj.moveThreshold, set: (obj, value) => { obj.moveThreshold = value; } }, metadata: _metadata }, _moveThreshold_initializers, _moveThreshold_extraInitializers);
               __esDecorate$2(null, null, _longPressDuration_decorators, { kind: "field", name: "longPressDuration", static: false, private: false, access: { has: obj => "longPressDuration" in obj, get: obj => obj.longPressDuration, set: (obj, value) => { obj.longPressDuration = value; } }, metadata: _metadata }, _longPressDuration_initializers, _longPressDuration_extraInitializers);
+              __esDecorate$2(null, null, _longPressTolerance_decorators, { kind: "field", name: "longPressTolerance", static: false, private: false, access: { has: obj => "longPressTolerance" in obj, get: obj => obj.longPressTolerance, set: (obj, value) => { obj.longPressTolerance = value; } }, metadata: _metadata }, _longPressTolerance_initializers, _longPressTolerance_extraInitializers);
               __esDecorate$2(null, null, _authorizeEventScaling_decorators, { kind: "field", name: "authorizeEventScaling", static: false, private: false, access: { has: obj => "authorizeEventScaling" in obj, get: obj => obj.authorizeEventScaling, set: (obj, value) => { obj.authorizeEventScaling = value; } }, metadata: _metadata }, _authorizeEventScaling_initializers, _authorizeEventScaling_extraInitializers);
               __esDecorate$2(null, null, _scaleEventPosition_decorators, { kind: "field", name: "scaleEventPosition", static: false, private: false, access: { has: obj => "scaleEventPosition" in obj, get: obj => obj.scaleEventPosition, set: (obj, value) => { obj.scaleEventPosition = value; } }, metadata: _metadata }, _scaleEventPosition_initializers, _scaleEventPosition_extraInitializers);
               if (_metadata) Object.defineProperty(this, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
@@ -26038,9 +26341,13 @@
           moveThreshold = (__runInitializers$2(this, _wasRecentlyTrackpad_extraInitializers), __runInitializers$2(this, _moveThreshold_initializers, 10));
           //Duration to reach long press
           longPressDuration = (__runInitializers$2(this, _moveThreshold_extraInitializers), __runInitializers$2(this, _longPressDuration_initializers, 500));
-          authorizeEventScaling = (__runInitializers$2(this, _longPressDuration_extraInitializers), __runInitializers$2(this, _authorizeEventScaling_initializers, void 0));
+          //How far a press can stray and still be held
+          longPressTolerance = (__runInitializers$2(this, _longPressDuration_extraInitializers), __runInitializers$2(this, _longPressTolerance_initializers, { touch: 16 }));
+          authorizeEventScaling = (__runInitializers$2(this, _longPressTolerance_extraInitializers), __runInitializers$2(this, _authorizeEventScaling_initializers, void 0));
           scaleEventPosition = (__runInitializers$2(this, _authorizeEventScaling_extraInitializers), __runInitializers$2(this, _scaleEventPosition_initializers, void 0));
           activePointers = (__runInitializers$2(this, _scaleEventPosition_extraInitializers), new Set());
+          //The owner of the current press, if one claimed it, with what it hears of it
+          pressClaim;
           //Saved values (Maps to account for different touch points and their IDs)
           origins = new GradumMap();
           previousPositions = new GradumMap();
@@ -26462,19 +26769,69 @@
           //Update click mode
           this.model.activePointers.add(id);
           this.model.utils.setClickMode(isTouch ? this.model.activePointers.size : e.button, isTouch);
-          //Return if click events are disabled
-          if (!this.element.clickEventsEnabled)
+          //Return if click events are disabled, or if the press is already someone's
+          if (!this.element.clickEventsEnabled || this.model.pressClaim)
               return;
           // Fire click start
           this.fireClick(this.model.origins.first, GradumEventName.clickStart);
           this.model.currentAction = ActionMode.click;
-          // Long-press timer
+          // Long-press timer. A press that has become a drag, without straying past the tolerance, is still held.
           this.model.utils.setTimer(GradumEventName.longPress, () => {
-              if (this.model.currentAction !== ActionMode.click)
+              if (this.model.currentAction === ActionMode.click)
+                  this.model.currentAction = ActionMode.longPress;
+              else if (this.model.currentAction !== ActionMode.drag)
                   return;
-              this.model.currentAction = ActionMode.longPress;
               this.fireClick(this.model.origins.first, GradumEventName.longPress);
           }, this.model.longPressDuration);
+      }
+      /**
+       * @description Give the press in progress to an owner, for the rest of it: see
+       * {@link GradumEventManager.claimPress}.
+       * @param {object} owner - What claims it.
+       * @param {PressClaimHandlers} [handlers] - What the owner hears of the press from now on.
+       * @returns {boolean} Whether there was a press to claim.
+       */
+      claim(owner, handlers = {}) {
+          if (!this.model.activePointers.size)
+              return false;
+          this.model.utils.clearTimer(GradumEventName.longPress);
+          //What the rest of the page started, it sees end.
+          if (!this.model.pressClaim) {
+              const positions = this.model.positions ?? this.model.previousPositions;
+              if (this.model.currentAction === ActionMode.drag && this.element.dragEventsEnabled)
+                  this.fireDrag(positions, GradumEventName.dragEnd);
+              if (this.model.currentAction !== ActionMode.none && this.element.clickEventsEnabled)
+                  this.fireClick(this.model.origins.first, GradumEventName.clickEnd);
+          }
+          this.model.currentAction = ActionMode.none;
+          this.model.pressClaim = { ...handlers, owner };
+          return true;
+      }
+      /**
+       * @protected
+       * @description Forget a lifted or cancelled pointer, and the press once its last pointer is gone.
+       * @param {number} id - The pointer's id.
+       */
+      forgetPointer(id) {
+          this.model.origins.delete(id);
+          this.model.previousPositions.delete(id);
+          this.model.activePointers.delete(id);
+          if (this.model.activePointers.size)
+              return;
+          this.model.currentAction = ActionMode.none;
+          this.model.currentClick = ClickMode.none;
+          this.model.pressClaim = undefined;
+      }
+      /**
+       * @protected
+       * @description How far the pointer can stray and still make a long press, for the current input device.
+       * @returns {number} The distance, in pixels.
+       */
+      get longPressTolerance() {
+          const tolerance = this.model.longPressTolerance;
+          if (typeof tolerance === "number")
+              return tolerance;
+          return tolerance?.[InputDevice[this.model.inputDevice]] ?? this.model.moveThreshold;
       }
       pointerMoveFn(e) {
           if (!this.element.enabled)
@@ -26490,6 +26847,17 @@
           this.model.positions = new GradumMap();
           // Only update the current pointer's position (others remain tracked from prior moves)
           this.model.positions.set(e.pointerId, new Point(e.clientX, e.clientY));
+          //Strayed too far to be held
+          const origin = this.model.origins.get(e.pointerId);
+          if (origin && Point.dist(this.model.positions.get(e.pointerId), origin) > this.longPressTolerance)
+              this.model.utils.clearTimer(GradumEventName.longPress);
+          //A claimed press goes to its owner alone
+          const claim = this.model.pressClaim;
+          if (claim && this.model.activePointers.has(e.pointerId)) {
+              claim.onMove?.(this.model.positions.get(e.pointerId), e);
+              this.model.previousPositions.set(e.pointerId, this.model.positions.get(e.pointerId));
+              return;
+          }
           // Clear cached target origin, and the hit targets grabbed with it, if not dragging
           if (this.model.currentAction !== ActionMode.drag) {
               this.model.lastTargetOrigin = null;
@@ -26555,6 +26923,14 @@
           //Initialize a new positions map
           this.model.positions = new GradumMap();
           this.model.positions.set(e.pointerId, new Point(e.clientX, e.clientY));
+          //A claimed press goes to its owner alone
+          const claim = this.model.pressClaim;
+          if (claim) {
+              if (this.model.activePointers.has(e.pointerId))
+                  claim.onRelease?.(this.model.positions.get(e.pointerId), e);
+              this.forgetPointer(e.pointerId);
+              return;
+          }
           //If action was drag --> fire drag end
           if (this.model.currentAction === ActionMode.drag && this.element.dragEventsEnabled) {
               this.fireDrag(this.model.positions, GradumEventName.dragEnd);
@@ -26584,6 +26960,12 @@
           this.model.utils.clearTimer(GradumEventName.longPress);
           this.model.positions = new GradumMap();
           this.model.positions.set(e.pointerId, new Point(e.clientX, e.clientY));
+          const claim = this.model.pressClaim;
+          if (claim) {
+              claim.onCancel?.(e);
+              this.forgetPointer(e.pointerId);
+              return;
+          }
           if (this.model.currentAction === ActionMode.drag && this.element.dragEventsEnabled)
               this.fireDrag(this.model.positions, GradumEventName.dragEnd);
           if (this.element.clickEventsEnabled)
@@ -26890,6 +27272,40 @@
        * @description Whether {@link GradumHandler.initialize} has run.
        */
       initialized = false;
+      /**
+       * @function create
+       * @static
+       * @description Build a handler with the given values, attached to nothing yet. It does nothing until it is
+       * added to an element or a model, which gives it its model, and initializes it as a handler listed by class
+       * would be. The values are assigned after the handler's own field initializers, so they win over them.
+       * @template {{prototype: object}} This - The class `create` is called on.
+       * @param {GradumPieceProperties} [properties={}] - The values to assign, by field name.
+       * @returns {object} The handler, typed as the class this was called on.
+       * @example
+       * ```ts
+       * Notes.create({handlers: NotesHandler.create({limit: 20})});
+       * ```
+       */
+      static create(properties = {}) {
+          return createPiece(this, properties);
+      }
+      /**
+       * @function curry
+       * @static
+       * @description The class with some of its values set in advance: a subclass, used wherever the class is, whose
+       * instances each start with those values. Suits a class position, such as `defaultProperties`, where each
+       * element needs its own instance. It keeps the class's name, so its instances are given the same key.
+       * @template {{prototype: object}} This - The class `curry` is called on.
+       * @param {GradumPieceProperties} [properties={}] - The values each instance starts with, by field name.
+       * @returns {This} The subclass.
+       * @example
+       * ```ts
+       * static defaultProperties = {handlers: NotesHandler.curry({limit: 20})};
+       * ```
+       */
+      static curry(properties = {}) {
+          return curryPiece(this, properties);
+      }
       /**
        * @constructor
        * @description Create a handler. Handlers are normally constructed without arguments — the MVC wiring
@@ -27796,6 +28212,9 @@
       let _longPressDuration_decorators;
       let _longPressDuration_initializers = [];
       let _longPressDuration_extraInitializers = [];
+      let _longPressTolerance_decorators;
+      let _longPressTolerance_initializers = [];
+      let _longPressTolerance_extraInitializers = [];
       let _set_keyEventsEnabled_decorators;
       let _set_wheelEventsEnabled_decorators;
       let _set_moveEventsEnabled_decorators;
@@ -27819,6 +28238,7 @@
               _scaleEventPosition_decorators = [expose("model")];
               _moveThreshold_decorators = [expose("model")];
               _longPressDuration_decorators = [expose("model")];
+              _longPressTolerance_decorators = [expose("model")];
               _set_keyEventsEnabled_decorators = [auto()];
               _set_wheelEventsEnabled_decorators = [auto()];
               _set_moveEventsEnabled_decorators = [auto()];
@@ -27846,6 +28266,7 @@
               __esDecorate$2(null, null, _scaleEventPosition_decorators, { kind: "field", name: "scaleEventPosition", static: false, private: false, access: { has: obj => "scaleEventPosition" in obj, get: obj => obj.scaleEventPosition, set: (obj, value) => { obj.scaleEventPosition = value; } }, metadata: _metadata }, _scaleEventPosition_initializers, _scaleEventPosition_extraInitializers);
               __esDecorate$2(null, null, _moveThreshold_decorators, { kind: "field", name: "moveThreshold", static: false, private: false, access: { has: obj => "moveThreshold" in obj, get: obj => obj.moveThreshold, set: (obj, value) => { obj.moveThreshold = value; } }, metadata: _metadata }, _moveThreshold_initializers, _moveThreshold_extraInitializers);
               __esDecorate$2(null, null, _longPressDuration_decorators, { kind: "field", name: "longPressDuration", static: false, private: false, access: { has: obj => "longPressDuration" in obj, get: obj => obj.longPressDuration, set: (obj, value) => { obj.longPressDuration = value; } }, metadata: _metadata }, _longPressDuration_initializers, _longPressDuration_extraInitializers);
+              __esDecorate$2(null, null, _longPressTolerance_decorators, { kind: "field", name: "longPressTolerance", static: false, private: false, access: { has: obj => "longPressTolerance" in obj, get: obj => obj.longPressTolerance, set: (obj, value) => { obj.longPressTolerance = value; } }, metadata: _metadata }, _longPressTolerance_initializers, _longPressTolerance_extraInitializers);
               if (_metadata) Object.defineProperty(this, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
           }
           /**
@@ -27954,7 +28375,15 @@
            * Defaults to `500`.
            */
           longPressDuration = (__runInitializers$2(this, _moveThreshold_extraInitializers), __runInitializers$2(this, _longPressDuration_initializers, void 0));
-          _contextManager = __runInitializers$2(this, _longPressDuration_extraInitializers);
+          /**
+           * @description How far, in pixels, a pointer can stray from where it was pressed and still make a long press.
+           * Separate from {@link moveThreshold}: a finger always moves a little, so a press can stop being a click
+           * and still be a hold. A long press that comes after the press has turned into a drag fires all the same, and
+           * the drag goes on. Give one number for every device, or a value per device, such as `{touch: 24}`. A device
+           * left out uses {@link moveThreshold}. Defaults to `{touch: 16}`.
+           */
+          longPressTolerance = (__runInitializers$2(this, _longPressDuration_extraInitializers), __runInitializers$2(this, _longPressTolerance_initializers, void 0));
+          _contextManager = __runInitializers$2(this, _longPressTolerance_extraInitializers);
           /**
            * @description The context manager holding the objects in focus for this event manager. Each event manager
            * creates its own. Assign another one to replace it, or to share one between event managers.
@@ -28102,6 +28531,38 @@
            */
           unlock() {
               this.model.lockState = { lockOrigin: document.body };
+          }
+          /**
+           * @function claimPress
+           * @description Make the press in progress an owner's, for the rest of it, such as a marking menu following the
+           * press that opened it. From then on, the manager fires no click, long press or drag for it, nor moves: the rest
+           * of the page neither moves the object under the pointer nor clicks it when the pointer is lifted. A drag or a
+           * press the page had already seen begin gets its `dragEnd` and `clickEnd` first, so that tools finish what
+           * they started. The owner follows the press through the handlers given. Further presses are the page's again.
+           * @param {object} owner - What claims the press. See {@link pressOwner}.
+           * @param {PressClaimHandlers} [handlers] - What the owner hears of the press from now on.
+           * @returns {boolean} Whether there was a press to claim.
+           *
+           * @example
+           * ```ts
+           * gradum(card).on(DefaultEventName.longPress, () => {
+           *     GradumEventManager.instance.claimPress(menu, {
+           *         onMove: position => menu.selectEntryInDirection(position),
+           *         onRelease: () => menu.show(false)
+           *     });
+           * });
+           * ```
+           */
+          claimPress(owner, handlers) {
+              return this.pointerOperator.claim(owner, handlers);
+          }
+          /**
+           * @readonly
+           * @description What claimed the press in progress with {@link claimPress}, or `undefined` when the press is
+           * the page's, or there is none.
+           */
+          get pressOwner() {
+              return this.model.pressClaim?.owner;
           }
           /**
            * @description Whether the manager is processing input. Reading combines the manager's own setting
@@ -28884,7 +29345,8 @@
    */
   class GradumInteractor extends GradumOperator {
       /**
-       * @description The node the interactor's `@listener` methods are bound to. Defaults to the element itself.
+       * @description The node the interactor's `@listener` methods are bound to. Defaults to the element it is
+       * attached to, or the node behind it: attached to another element, it listens there.
        *
        * It can be changed at any point: assigning after the interactor has initialized takes the listeners off
        * the old node and binds them to the new one, so an interactor can follow a target that is only known
@@ -28892,7 +29354,10 @@
        * simply decides where they will first be bound.
        */
       get target() {
-          return this._target;
+          if (this._target)
+              return this._target;
+          const host = this.element;
+          return host instanceof Node ? host : host?.element instanceof Node ? host.element : undefined;
       }
       set target(value) {
           if (this._target === value)
@@ -28920,24 +29385,23 @@
       options;
       /**
        * @constructor
-       * @description Create an interactor bound to an element. Anything omitted from `properties` falls back to
-       * the value already declared on the instance, then to a default — the event manager to
-       * {@link GradumEventManager.instance}, and the listener options to an empty object.
-       * @param {GradumInteractorProperties} properties - The element to attach to, plus the tool name, target,
-       * event manager, and listener options.
+       * @description Create an interactor, bound to an element when it is attached to one. Anything omitted from
+       * `properties` falls back to the value already declared on the instance, then to a default — the event
+       * manager to {@link GradumEventManager.instance}, and the listener options to an empty object.
+       * @param {GradumInteractorProperties} [properties={}] - The tool name, target, event manager, and listener
+       * options.
        */
-      constructor(properties) {
+      constructor(properties = {}) {
           super(properties);
           this.manager = properties.manager ?? this.manager ?? GradumEventManager.instance;
           this.toolName = properties.toolName ?? this.toolName ?? undefined;
           this.options = properties.listenerOptions ?? {};
-          const host = this.element;
-          try {
-              this.target = properties.target ?? this.target ?? (host instanceof Node ? host
-                  : host?.element instanceof Node ? host.element
-                      : undefined);
-          }
-          catch { }
+          //Read-only in a subclass that fixes its own target.
+          if (properties.target)
+              try {
+                  this.target = properties.target;
+              }
+              catch { }
       }
   }
   addRegistryCategory(GradumInteractor);
@@ -29025,14 +29489,14 @@
       activeClassesTarget;
       /**
        * @constructor
-       * @description Create a tool bound to an element. Anything omitted from `properties` falls back to the
-       * value already declared on the instance, then to a default — the event manager to
-       * {@link GradumEventManager.instance}, the activation event to the default click name, and the click mode
-       * to `ClickMode.left`.
-       * @param {GradumToolProperties} properties - The element to attach to, plus the tool name, embedded
-       * target, activation event, click mode, mapped key, and the activation and engagement callbacks.
+       * @description Create a tool, carried by an element once it is attached to one. Anything omitted from
+       * `properties` falls back to the value already declared on the instance, then to a default — the event
+       * manager to {@link GradumEventManager.instance}, the activation event to the default click name, and the
+       * click mode to `ClickMode.left`.
+       * @param {GradumToolProperties} [properties={}] - The tool name, embedded target, activation event, click
+       * mode, mapped key, and the activation and engagement callbacks.
        */
-      constructor(properties) {
+      constructor(properties = {}) {
           super(properties);
           holdToolSignals(this);
           this.toolName = properties.toolName ?? this.toolName ?? undefined;
@@ -29062,16 +29526,47 @@
           this.setup();
       }
       /**
+       * @function create
+       * @static
+       * @override
+       * @description Build a tool with the given values, carried by nothing yet: the tool of the element it is
+       * attached to, configured for that element. Settings such as `anchor` or `axis` belong to each carrier, so this
+       * is the way to give one carrier its own. For a tool with an identity of its own, its own `toolName` and its
+       * own {@link toolSignal} values, use {@link GradumTool.curry}.
+       *
+       * *Note: a {@link toolSignal} given here warns. Those values are shared by every element carrying the tool's
+       * name, and the first one to initialize sets them, so the value would be lost on all but the first.*
+       * @template {{prototype: object}} This - The class `create` is called on.
+       * @param {GradumPieceProperties} [properties={}] - The values to assign, by field name.
+       * @returns {object} The tool, typed as the class this was called on.
+       * @example
+       * ```ts
+       * SelectionBoxHandle.create({tools: ResizeTool.create({anchor: Anchor.TopLeft, axis: Axis.horizontal})});
+       * ```
+       */
+      static create(properties = {}) {
+          const tool = createPiece(this, properties);
+          const shared = Object.keys(tool.toolSignals).filter(key => key in properties);
+          if (shared.length) {
+              const name = this.name?.replace(/^_+/, "") || "GradumTool";
+              console.warn(`Gradum: ${name}.create was given ${shared.map(key => `"${key}"`).join(", ")}, `
+                  + `${shared.length > 1 ? "tool signals" : "a tool signal"} shared by every element carrying the `
+                  + `"${tool.toolName}" tool: the value is kept only if no other carrier set it first. Use `
+                  + `${name}.curry(...) for a tool with values of its own.`);
+          }
+          return tool;
+      }
+      /**
        * @static
        * @function curry
-       * @template {new (...args: any[]) => GradumTool} Type - The tool class this is called on.
+       * @template {{prototype: object}} This - The tool class this is called on.
        * @description Create a variation of this tool with some of its properties set in advance. The variation is a
        * tool class of its own, with its own name, so it can be used next to the original and curried again.
-       * @param {CurryToolProperties<InstanceType<Type>>} [properties={}] - The values to assign to each new instance, over the
+       * @param {CurryToolProperties} [properties={}] - The values to assign to each new instance, over the
        * tool's own defaults. A `toolName` is generated from the original's when not given, and `keyName` defaults to
        * the `toolName`. Set `inheritIgnore` to `false` for elements that ignore the original tool to still accept the
        * variation.
-       * @returns {Type} The new tool class.
+       * @returns {This} The new tool class.
        * @example
        * ```ts
        * const GreenPaintTool = BucketTool.curry({toolName: "greenPaint", color: Color.from("#2e9e4f")});
@@ -29081,7 +29576,8 @@
       static curry(properties = {}) {
           const { inheritIgnore = true, ...values } = properties;
           const id = ++curriedCount;
-          return class extends this {
+          const Tool = this;
+          return class extends Tool {
               constructor(...args) {
                   super(...args);
                   const toolName = values.toolName ?? `${this.toolName}-${id}`;
@@ -29171,7 +29667,8 @@
    */
   class GradumView {
       /**
-       * @description The main component this view is attached to.
+       * @description The main component this view is attached to. Set when the view is attached to an element, and
+       * cleared when it is taken off.
        */
       element;
       /**
@@ -29183,11 +29680,46 @@
        */
       emitter;
       /**
-       * @constructor
-       * @param {GradumViewProperties<ElementType, ModelType, EmitterType>} properties - Properties to initialize the view with.
+       * @function create
+       * @static
+       * @description Build a view with the given values, attached to nothing yet. It does nothing until it is
+       * attached to an element, which gives it its element, view, model and emitter, and initializes it as a view
+       * listed by class would be. The values are assigned after the view's own field initializers, so they win
+       * over them.
+       * @template {{prototype: object}} This - The class `create` is called on.
+       * @param {GradumPieceProperties} [properties={}] - The values to assign, by field name.
+       * @returns {object} The view, typed as the class this was called on.
+       * @example
+       * ```ts
+       * Timeline.create({operators: SelectionBoxOperator.create({boxProperties: {placement: "inside"}})});
+       * ```
        */
-      constructor(properties) {
-          this.element = properties.element;
+      static create(properties = {}) {
+          return createPiece(this, properties);
+      }
+      /**
+       * @function curry
+       * @static
+       * @description The class with some of its values set in advance: a subclass, used wherever the class is, whose
+       * instances each start with those values. Suits a class position, such as `defaultProperties`, where each
+       * element needs its own instance. It keeps the class's name, so its instances are given the same key.
+       * @template {{prototype: object}} This - The class `curry` is called on.
+       * @param {GradumPieceProperties} [properties={}] - The values each instance starts with, by field name.
+       * @returns {This} The subclass.
+       * @example
+       * ```ts
+       * static defaultProperties = {operators: SelectionBoxOperator.curry({boxProperties: {placement: "inside"}})};
+       * ```
+       */
+      static curry(properties = {}) {
+          return curryPiece(this, properties);
+      }
+      /**
+       * @constructor
+       * @param {GradumViewProperties<ModelType, EmitterType>} [properties={}] - Properties to initialize the
+       * view with. Its element is not one of them: the view is given it when it is attached.
+       */
+      constructor(properties = {}) {
           if (properties.model)
               this.model = properties.model;
           if (properties.emitter)
@@ -29335,6 +29867,7 @@
       setupUIListeners() {
       }
   }
+  GradumView.prototype[pieceSymbol] = true;
   addRegistryCategory(GradumView);
   define(GradumView);
 
@@ -30055,6 +30588,60 @@
   styleInject$1(css_248z$4$1);
 
   /**
+   * @function lightDismiss
+   * @group Components
+   * @category Containers
+   *
+   * @description Close something shown over the page, such as a popup or a menu, when the user presses outside it
+   * or hits Escape. Starts listening a frame late, so that the press that showed it does not close it again.
+   *
+   * It listens to the native events, capturing on the document: a click assembled by the event manager starts from
+   * the native press, so this sees the press before anything on the page can stop it. The press still goes on to
+   * whatever it was on.
+   * @param {Element} element - What is shown. A press on it, or inside it, does not close it.
+   * @param {LightDismissOptions} options - What to do on dismissal, and what counts as inside.
+   * @returns {() => void} A function that stops listening. Call it once the element is closed in any other way.
+   *
+   * @example
+   * ```ts
+   * const stop = lightDismiss(panel, {onDismiss: () => gradum(panel).show(false)});
+   * ```
+   */
+  function lightDismiss(element, options) {
+      const { onDismiss, escape = true } = options;
+      //Read from the press's path rather than `contains`, so that a node removed by the press itself, or inside a
+      //shadow root, is still where the press began.
+      const isInside = options.isInside ?? ((e) => e.composedPath().includes(element));
+      const dismiss = (reason, e) => {
+          stop();
+          onDismiss(reason, e);
+      };
+      const onPress = (e) => {
+          if (!isInside(e))
+              dismiss("press", e);
+      };
+      const onKey = (e) => {
+          if (escape && e.key === "Escape")
+              dismiss("escape", e);
+      };
+      let listening = false;
+      const frame = requestAnimationFrame(() => {
+          listening = true;
+          document.addEventListener("pointerdown", onPress, { capture: true });
+          document.addEventListener("keydown", onKey, { capture: true });
+      });
+      function stop() {
+          cancelAnimationFrame(frame);
+          if (!listening)
+              return;
+          listening = false;
+          document.removeEventListener("pointerdown", onPress, { capture: true });
+          document.removeEventListener("keydown", onKey, { capture: true });
+      }
+      return stop;
+  }
+
+  /**
    * @group Components
    * @category Containers
    */
@@ -30163,6 +30750,32 @@
            */
           set fallbackModes(value) { }
           get fallbackModes() { return; }
+          /**
+           * @description Whether a press outside the popup, or the Escape key, hides it. Defaults to `true`. See
+           * {@link isInside} for what counts as outside.
+           */
+          dismissible = (__runInitializers$1(this, _anchor_extraInitializers), true);
+          /**
+           * @description Whether the Escape key hides the popup, when it is {@link dismissible}. Defaults to `true`.
+           */
+          dismissOnEscape = true;
+          /**
+           * @protected
+           * @description Stops listening for dismissal, while the popup is shown.
+           */
+          stopDismissal;
+          /**
+           * @protected
+           * @description Whether a press is on the popup, which leaves it shown when it is {@link dismissible}. A press on
+           * the popup or on its {@link anchor}, which usually toggles it, is. Override it to count more as inside, such as
+           * a toolbar the popup works with.
+           * @param {Event} e - The press.
+           * @returns {boolean} Whether the press is inside.
+           */
+          isInside(e) {
+              const path = e.composedPath();
+              return path.includes(this) || path.includes(this.anchor);
+          }
           get rect() {
               return this.getBoundingClientRect();
           }
@@ -30189,6 +30802,8 @@
           initialize() {
               super.initialize();
               this.show(false);
+              //Taken off the page, it can't be pressed outside of.
+              this.onDetach.add(() => this.stopDismissal?.());
               if (!this.parentElement)
                   gradum(this).addToParent(GradumPopup.parentElement);
           }
@@ -30200,16 +30815,6 @@
               document.addEventListener(DefaultEventName.scroll, () => this.show(false), { capture: true, passive: true });
               window.addEventListener(DefaultEventName.resize, () => { if (gradum(this).isShown)
                   this.recomputePosition(); }, { passive: true });
-              gradum(document.body).on(DefaultEventName.click, e => {
-                  if (!gradum(this).isShown)
-                      return;
-                  const t = e.target;
-                  if (this.contains(t))
-                      return;
-                  if (this.anchor instanceof Node && this.anchor.contains(t))
-                      return;
-                  this.show(false);
-              }, { capture: true });
           }
           /**
            * @function recomputePosition
@@ -30272,7 +30877,8 @@
           /**
            * @function show
            * @description Show or hide the popup. Showing it repositions it against its anchor first, while it is
-           * still invisible, so it never appears at a stale position.
+           * still invisible, so it never appears at a stale position. A {@link dismissible} popup hides itself from then
+           * on when the user presses outside it.
            * @param {boolean} b - Whether to show the popup.
            * @returns {this} Itself, allowing for method chaining.
            */
@@ -30283,15 +30889,19 @@
                   this.recomputePosition();
                   this.style.visibility = "";
                   gradum(this).show(true);
+                  this.stopDismissal?.();
+                  if (this.dismissible)
+                      this.stopDismissal = lightDismiss(this, {
+                          escape: this.dismissOnEscape,
+                          isInside: e => this.isInside(e),
+                          onDismiss: () => this.show(false)
+                      });
               }
               else {
+                  this.stopDismissal?.();
                   gradum(this).setStyles({ maxHeight: "", maxWidth: "" }, true).show(false);
               }
               return this;
-          }
-          constructor() {
-              super(...arguments);
-              __runInitializers$1(this, _anchor_extraInitializers);
           }
           static {
               __runInitializers$1(this, _static_parentElement_extraInitializers);
@@ -31789,6 +32399,10 @@
            */
           get panelContainer() { return this._panelContainer; }
           dragging = false;
+          //The frame booked by `refresh` to measure the panel again, once pending style changes are laid out.
+          remeasureFrame;
+          //Whether the observer acts on resizes yet: not before the drawer has been laid out and shown.
+          observing = false;
           /**
            * @protected
            * @description Watches the panel while the drawer is open, so the drawer follows its content when
@@ -31938,9 +32552,15 @@
               //itself out collapsed and stay that way. The observer is no help there — it is held off until the
               //drawer's first transition.
               this.onAttach.add(() => this.refresh(true));
+              this.onDetach.add(() => {
+                  if (this.remeasureFrame !== undefined)
+                      cancelAnimationFrame(this.remeasureFrame);
+                  this.remeasureFrame = undefined;
+              });
               requestAnimationFrame(() => {
                   gradum(this).show(true);
                   this.enableTransition(true);
+                  this.observing = true;
               });
           }
           /**
@@ -32068,7 +32688,9 @@
            * Call it after changing the panel's contents outside the drawer's own observers.
            *
            * Settles within the call, so it is safe to call at interactive rates: a drawer whose panel resizes
-           * continuously can be refreshed on every change without the calls treading on each other.
+           * continuously can be refreshed on every change without the calls treading on each other. An open drawer
+           * also measures again on the next frame, once style changes still waiting for it have been laid out, so
+           * a call made in the same turn as the change that resized the panel still ends at the new size.
            * @param {boolean} [instant=false] - Whether the position is written straight away rather than on the
            * next animation frame. Used to lay the drawer out as it is built, where there is nothing to animate
            * from and no frame to wait for.
@@ -32081,6 +32703,22 @@
               this.translation = translation;
               if (instant)
                   this.applyTranslation(translation, true);
+              this.bookRemeasure();
+          }
+          //Measures the open panel again on the next frame, once, however many refreshes asked for it.
+          bookRemeasure() {
+              if (this.remeasureFrame !== undefined || !this.open)
+                  return;
+              this.remeasureFrame = requestAnimationFrame(() => {
+                  this.remeasureFrame = undefined;
+                  if (!this.open || !this.isConnected)
+                      return;
+                  const translation = this.offset.open + this.measurePanel();
+                  if (translation === this.translation)
+                      return;
+                  this.translation = translation;
+                  this.applyTranslation(translation, true);
+              });
           }
           /**
            * @function applyTranslation
@@ -32145,22 +32783,29 @@
            * @function setupResizeObserver
            * @protected
            * @description Start following the panel's size while the drawer is open, so the drawer grows and
-           * shrinks with its content. Resizes are ignored mid-transition and mid-drag, where the size is already
-           * being driven deliberately.
+           * shrinks with its content. Resizes are ignored mid-drag, and while the drawer itself is moving, where
+           * the size is already being driven deliberately; the drawer measures again once the move ends.
            */
           setupResizeObserver() {
-              let mutex = 0;
-              let initializationLock = true;
-              gradum(this).on("transitionstart", () => mutex++)
-                  .on("transitionend", () => { mutex--; initializationLock = false; });
-              gradum(this.panelContainer).on("transitionstart", () => mutex++)
-                  .on("transitionend", () => mutex--);
-              this.resizeObserver = new ResizeObserver(entries => {
-                  if (!this.open || this.dragging || mutex > 0 || initializationLock)
+              //Only the drawer's own moves count: transitions inside the panel bubble up here too, and one that is
+              //cancelled never ends.
+              let moving = 0;
+              const own = (e) => e.target === this || e.target === this.panelContainer;
+              const ended = (e) => {
+                  if (!own(e))
                       return;
-                  const entry = Array.isArray(entries[0].borderBoxSize) ? entries[0].borderBoxSize[0] : entries[0].borderBoxSize;
-                  const size = entry[this.isVertical ? "blockSize" : "inlineSize"];
-                  this.translation = (this.open ? this.offset.open : this.offset.closed) + size;
+                  moving = Math.max(0, moving - 1);
+                  if (moving === 0 && this.open && !this.dragging)
+                      this.refresh();
+              };
+              gradum(this).on("transitionstart", (e) => { if (own(e))
+                  moving++; })
+                  .on("transitionend", ended)
+                  .on("transitioncancel", ended);
+              this.resizeObserver = new ResizeObserver(() => {
+                  if (!this.observing || !this.open || this.dragging || moving > 0)
+                      return;
+                  this.refresh();
               });
           }
           constructor() {
@@ -32435,7 +33080,7 @@
            * rather than the component itself.
            */
           get target() {
-              return this.element.element;
+              return this.element?.element;
           }
           /**
            * @inheritDoc
@@ -33090,6 +33735,31 @@
   define(GradumNumericalInput);
 
   /**
+   * @internal
+   * @function fitAxis
+   * @description How a marking menu keeps its entries within the viewport along one axis: whether to mirror its arc
+   * on that axis, and how far to shift it.
+   * @param {MarkingMenuExtent} extent - Where the entries reach, as laid out and mirrored.
+   * @param {number} viewportSize - The viewport's size on that axis.
+   * @param {number} margin - The gap to keep from the viewport's edges.
+   * @param {PopupFallbackMode} mode - `invert` mirrors the arc, then shifts it if that is not enough. `offset` only
+   * shifts it. `none` leaves it.
+   * @returns {{mirror: boolean, shift: number}} Whether to mirror, and by how much to move it.
+   */
+  function fitAxis(extent, viewportSize, margin, mode) {
+      const low = margin, high = viewportSize - margin;
+      const overflow = ([min, max]) => Math.max(0, low - min) + Math.max(0, max - high);
+      //Moved back in from the side it went out on, the start first when it is too large for both.
+      const shiftOf = ([min, max]) => min < low ? low - min : max > high ? high - max : 0;
+      if (mode === PopupFallbackMode.none || !overflow(extent.base))
+          return { mirror: false, shift: 0 };
+      if (mode === PopupFallbackMode.offset)
+          return { mirror: false, shift: shiftOf(extent.base) };
+      const mirror = overflow(extent.mirrored) < overflow(extent.base);
+      return { mirror, shift: shiftOf(mirror ? extent.mirrored : extent.base) };
+  }
+
+  /**
    * @class GradumMarkingMenu
    * @group Components
    * @category Menus
@@ -33103,10 +33773,22 @@
    * @template {GradumModel<DataType>} ModelType - The element's model type, if initializing MVC.
    * @description A radial menu. Its entries sit on a ring around the point it is shown at, and can be picked by
    * the direction the pointer moved in from there. It starts hidden, with nothing selected.
+   *
+   * {@link open} shows it, {@link followPress} lets the press that opened it go on into choosing, and
+   * {@link choose} picks an entry. A {@link GradumMarkingMenuInteractor} opens it when an element is held. Only
+   * one marking menu is open at a time, it closes when the user presses elsewhere or hits Escape, and it keeps
+   * its entries within the window. Each of these is a setting.
    */
   let GradumMarkingMenu = (() => {
       let _classSuper = GradumSelectElement;
       let _instanceExtraInitializers = [];
+      let _openedOn_decorators;
+      let _openedOn_initializers = [];
+      let _openedOn_extraInitializers = [];
+      let _set_fallbackModes_decorators;
+      let _mirrored_decorators;
+      let _mirrored_initializers = [];
+      let _mirrored_extraInitializers = [];
       let _position_decorators;
       let _position_initializers = [];
       let _position_extraInitializers = [];
@@ -33132,6 +33814,12 @@
       return class GradumMarkingMenu extends _classSuper {
           static {
               const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
+              _openedOn_decorators = [signal];
+              _set_fallbackModes_decorators = [auto({
+                      initialValue: PopupFallbackMode.invert,
+                      preprocessValue: (value) => typeof value !== "object" ? { x: value, y: value } : value
+                  })];
+              _mirrored_decorators = [signal];
               _position_decorators = [signal];
               _set_anchor_decorators = [signal, auto({
                       initialValue: Anchor.Center,
@@ -33155,10 +33843,13 @@
                   })];
               _updatePosition_decorators = [effect];
               _layoutEntries_decorators = [effect];
+              __esDecorate$1(this, null, _set_fallbackModes_decorators, { kind: "setter", name: "fallbackModes", static: false, private: false, access: { has: obj => "fallbackModes" in obj, set: (obj, value) => { obj.fallbackModes = value; } }, metadata: _metadata }, null, _instanceExtraInitializers);
               __esDecorate$1(this, null, _set_anchor_decorators, { kind: "setter", name: "anchor", static: false, private: false, access: { has: obj => "anchor" in obj, set: (obj, value) => { obj.anchor = value; } }, metadata: _metadata }, null, _instanceExtraInitializers);
               __esDecorate$1(this, null, _set_transition_decorators, { kind: "setter", name: "transition", static: false, private: false, access: { has: obj => "transition" in obj, set: (obj, value) => { obj.transition = value; } }, metadata: _metadata }, null, _instanceExtraInitializers);
               __esDecorate$1(this, null, _updatePosition_decorators, { kind: "method", name: "updatePosition", static: false, private: false, access: { has: obj => "updatePosition" in obj, get: obj => obj.updatePosition }, metadata: _metadata }, null, _instanceExtraInitializers);
               __esDecorate$1(this, null, _layoutEntries_decorators, { kind: "method", name: "layoutEntries", static: false, private: false, access: { has: obj => "layoutEntries" in obj, get: obj => obj.layoutEntries }, metadata: _metadata }, null, _instanceExtraInitializers);
+              __esDecorate$1(null, null, _openedOn_decorators, { kind: "field", name: "openedOn", static: false, private: false, access: { has: obj => "openedOn" in obj, get: obj => obj.openedOn, set: (obj, value) => { obj.openedOn = value; } }, metadata: _metadata }, _openedOn_initializers, _openedOn_extraInitializers);
+              __esDecorate$1(null, null, _mirrored_decorators, { kind: "field", name: "mirrored", static: false, private: false, access: { has: obj => "mirrored" in obj, get: obj => obj.mirrored, set: (obj, value) => { obj.mirrored = value; } }, metadata: _metadata }, _mirrored_initializers, _mirrored_extraInitializers);
               __esDecorate$1(null, null, _position_decorators, { kind: "field", name: "position", static: false, private: false, access: { has: obj => "position" in obj, get: obj => obj.position, set: (obj, value) => { obj.position = value; } }, metadata: _metadata }, _position_initializers, _position_extraInitializers);
               __esDecorate$1(null, null, _semiMajor_decorators, { kind: "field", name: "semiMajor", static: false, private: false, access: { has: obj => "semiMajor" in obj, get: obj => obj.semiMajor, set: (obj, value) => { obj.semiMajor = value; } }, metadata: _metadata }, _semiMajor_initializers, _semiMajor_extraInitializers);
               __esDecorate$1(null, null, _semiMinor_decorators, { kind: "field", name: "semiMinor", static: false, private: false, access: { has: obj => "semiMinor" in obj, get: obj => obj.semiMinor, set: (obj, value) => { obj.semiMinor = value; } }, metadata: _metadata }, _semiMinor_initializers, _semiMinor_extraInitializers);
@@ -33167,10 +33858,109 @@
               __esDecorate$1(null, null, _angleSkew_decorators, { kind: "field", name: "angleSkew", static: false, private: false, access: { has: obj => "angleSkew" in obj, get: obj => obj.angleSkew, set: (obj, value) => { obj.angleSkew = value; } }, metadata: _metadata }, _angleSkew_initializers, _angleSkew_extraInitializers);
               if (_metadata) Object.defineProperty(this, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
           }
+          static openMenu;
+          /**
+           * @static
+           * @readonly
+           * @description The marking menu open, if any. Opening another closes it.
+           */
+          static get current() {
+              return this.openMenu;
+          }
+          /**
+           * @static
+           * @description Of two elements that would open a menu for the same press, whether the one asking may take over
+           * from the one whose menu is open. By default, the innermost wins: an element stands down when it contains
+           * the one whose menu is open, so a hold on a clip inside a card opens the clip's menu whichever hears the hold
+           * first. Assign another function to change the rule, such as letting the card's menu win anywhere on it.
+           * @param {Node} candidate - The element asking to open its menu.
+           * @param {Node} current - The element whose menu is open.
+           * @returns {boolean} Whether the candidate's menu replaces the open one.
+           */
+          static takesOver(candidate, current) {
+              return !candidate.contains(current);
+          }
+          /**
+           * @description The element the menu was opened from, such as the one held. Set by {@link open}.
+           */
+          opener = __runInitializers$1(this, _instanceExtraInitializers);
+          /**
+           * @description What the menu was opened on: the {@link opener}, or something it stands for, such as the card a
+           * handle belongs to. Set by {@link open}. Reactive, so that entries can follow it.
+           */
+          openedOn = __runInitializers$1(this, _openedOn_initializers, void 0);
+          /**
+           * @description Fired when an entry is chosen with {@link choose}: released over, flicked toward, or clicked.
+           */
+          onChoose = (__runInitializers$1(this, _openedOn_extraInitializers), new Delegate());
+          /**
+           * @description Whether choosing an entry closes the menu. Defaults to `true`.
+           */
+          closeOnChoose = true;
+          /**
+           * @description Whether a press outside the menu, or the Escape key, closes it. Defaults to `true`.
+           */
+          dismissible = true;
+          /**
+           * @description Whether the Escape key closes the menu, when it is {@link dismissible}. Defaults to `true`.
+           */
+          dismissOnEscape = true;
+          /**
+           * @description Whether releasing a press the menu follows (see {@link followPress}) chooses the entry it was
+           * released toward. Leave it `false` to only highlight while the press lasts, and choose with a click. Defaults
+           * to `true`.
+           */
+          releaseChooses = true;
+          /**
+           * @description Whether clicking an entry chooses it, as a menu left open to be clicked needs: one opened on
+           * release, or whose press was released without choosing (see {@link releaseOutside}). Leave it `false` for a
+           * click to mean something else, through `onEntryClicked`. Defaults to `true`.
+           */
+          clickChooses = true;
+          /**
+           * @description What a press the menu follows highlights as it moves: `"direction"`, the entry in the direction
+           * of the pointer, as {@link getEntryInDirection} gives it; `"hover"`, only the entry under the pointer;
+           * `"none"`, nothing. Defaults to `"direction"`.
+           */
+          highlight = "direction";
+          /**
+           * @description Whether a press the menu follows is taken from the rest of the page, which then neither drags
+           * nor clicks anything with it (see `GradumEventManager.claimPress`). Leave it `false` to share the press, with
+           * the page carrying on as if the menu were not there. Defaults to `true`.
+           */
+          exclusive = true;
+          /**
+           * @description What releasing a press the menu follows does when it chooses no entry, such as when the pointer
+           * comes back up where it went down: `"keep"` leaves the menu open, to be clicked; `"close"` closes it. Defaults
+           * to `"keep"`.
+           */
+          releaseOutside = "keep";
+          /**
+           * @description How the menu keeps its entries within the window, per axis: `invert` mirrors its arc on that
+           * axis, so that entries fanning to the right fan to the left near the right edge, and shifts it if that is not
+           * enough; `offset` only shifts it; `none` leaves it where it is put. Assign a single mode for both axes.
+           * Defaults to `invert`.
+           */
+          set fallbackModes(value) { }
+          get fallbackModes() { return; }
+          /**
+           * @description The gap, in pixels, kept between the entries and the window's edges. Defaults to `8`.
+           */
+          viewportMargin = 8;
+          /**
+           * @description Whether the arc is mirrored, horizontally and vertically, to keep the entries within the
+           * window. Set when the menu opens (see {@link fallbackModes}).
+           */
+          mirrored = __runInitializers$1(this, _mirrored_initializers, { x: false, y: false });
+          /**
+           * @protected
+           * @description Stops what the menu listens to while it is open: dismissal, and the press it follows.
+           */
+          stopWhileOpen = (__runInitializers$1(this, _mirrored_extraInitializers), []);
           /**
            * @description Where the menu's {@link anchor} is, in viewport coordinates. Assigning it moves the menu.
            */
-          position = (__runInitializers$1(this, _instanceExtraInitializers), __runInitializers$1(this, _position_initializers, new Point()));
+          position = __runInitializers$1(this, _position_initializers, new Point());
           /**
            * @description The point of the ellipse's bounding box that sits at {@link position}. Defaults to
            * `Anchor.Center`. With `Anchor.TopLeft`, for instance, the ellipse extends down and to the right from there.
@@ -33265,10 +34055,15 @@
               this.onEntryAdded.add(refresh);
               this.onEntryRemoved.add(refresh);
               this.onEnabled.add(refresh);
+              this.onEntryClicked.add(entry => {
+                  if (this.clickChooses)
+                      this.choose(entry);
+              });
               super.initialize();
           }
           /**
-           * @description Show or hide the menu.
+           * @description Show or hide the menu. Showing it closes any other marking menu open, and keeps its entries
+           * within the window (see {@link fallbackModes}). {@link open} also says what it is opened from.
            * @param {boolean} [b] - Whether to show it. Toggles it when omitted.
            * @param {Point} [position] - Where to put its {@link anchor}, in viewport coordinates. Stays in place when omitted.
            * @returns {this} Itself, allowing for method chaining.
@@ -33276,8 +34071,184 @@
           show(b = !gradum(this).isShown, position) {
               if (position)
                   this.position = position;
-              gradum(this).show(b);
+              if (!b)
+                  return this.hide();
+              const open = GradumMarkingMenu.openMenu;
+              if (open && open !== this)
+                  open.close();
+              GradumMarkingMenu.openMenu = this;
+              this.keepOnScreen();
+              gradum(this).show(true);
+              if (this.dismissible && !this.stopWhileOpen.length)
+                  this.stopWhileOpen.push(lightDismiss(this, {
+                      escape: this.dismissOnEscape,
+                      onDismiss: () => this.close()
+                  }));
               return this;
+          }
+          hide() {
+              for (const stop of this.stopWhileOpen.splice(0))
+                  stop();
+              if (GradumMarkingMenu.openMenu === this)
+                  GradumMarkingMenu.openMenu = undefined;
+              gradum(this).show(false);
+              return this;
+          }
+          /**
+           * @description Open the menu at a point, from an element, with nothing highlighted.
+           * @param {Point} position - Where to put its {@link anchor}, in viewport coordinates.
+           * @param {{opener?: Node, openedOn?: object}} [from] - The element it is opened from, and what it is opened on
+           * if that is something else. See {@link opener} and {@link openedOn}.
+           * @returns {this} Itself, allowing for method chaining.
+           */
+          open(position, from = {}) {
+              this.opener = from.opener;
+              this.openedOn = from.openedOn ?? from.opener;
+              this.select.deselectAll();
+              return this.show(true, position);
+          }
+          /**
+           * @description Close the menu, and stop following the press that opened it.
+           * @returns {this} Itself, allowing for method chaining.
+           */
+          close() {
+              return this.show(false);
+          }
+          /**
+           * @description Choose an entry: select it, fire {@link onChoose}, and close the menu if {@link closeOnChoose}.
+           * @param {EntryType} entry - The entry chosen.
+           */
+          choose(entry) {
+              if (!entry)
+                  return;
+              this.select.deselectAll();
+              this.select.select(entry);
+              this.onChoose.fire(entry, this.getValue?.(entry));
+              if (this.closeOnChoose)
+                  this.close();
+          }
+          /**
+           * @description Follow the press in progress, as the menu's own: highlight as it moves (see {@link highlight}),
+           * and choose on release (see {@link releaseChooses} and {@link releaseOutside}). The press is taken from the
+           * rest of the page if the menu is {@link exclusive}. Call it from whatever opened the menu, while the press is
+           * still down: a hold, flick and release then chooses without the ring having to be seen.
+           * @param {GradumEventManager} [manager=GradumEventManager.instance] - The event manager the press belongs to.
+           * @returns {boolean} Whether there was a press to follow.
+           */
+          followPress(manager = GradumEventManager.instance) {
+              const shown = () => gradum(this).isShown;
+              const onMove = (position) => {
+                  if (shown())
+                      this.highlightAt(position);
+              };
+              const onRelease = (position) => {
+                  if (!shown())
+                      return;
+                  const entry = this.releaseChooses ? this.entryAt(position) : null;
+                  if (entry)
+                      this.choose(entry);
+                  else if (this.releaseOutside === "close")
+                      this.close();
+                  else if (this.releaseChooses)
+                      this.select.deselectAll();
+              };
+              const onCancel = () => this.close();
+              if (this.exclusive)
+                  return manager.claimPress(this, { onMove, onRelease, onCancel });
+              if (manager.currentClick === ClickMode.none)
+                  return false;
+              //Shared, the press goes on to the page as well: followed beside it, on the document.
+              const move = (e) => onMove(new Point(e.clientX, e.clientY));
+              const up = (e) => {
+                  stop();
+                  onRelease(new Point(e.clientX, e.clientY));
+              };
+              const cancel = () => {
+                  stop();
+                  onCancel();
+              };
+              const stop = () => {
+                  document.removeEventListener("pointermove", move);
+                  document.removeEventListener("pointerup", up);
+                  document.removeEventListener("pointercancel", cancel);
+              };
+              document.addEventListener("pointermove", move);
+              document.addEventListener("pointerup", up);
+              document.addEventListener("pointercancel", cancel);
+              this.stopWhileOpen.push(stop);
+              return true;
+          }
+          /**
+           * @protected
+           * @description Highlight what a press the menu follows is on, as {@link highlight} says.
+           * @param {Point} position - Where the pointer is, in viewport coordinates.
+           */
+          highlightAt(position) {
+              if (this.highlight === "none")
+                  return;
+              const entry = this.highlight === "hover" ? this.entryUnder(position) : this.getEntryInDirection(position);
+              if (entry === this.selectedEntry)
+                  return;
+              this.select.deselectAll();
+              if (entry)
+                  this.select.select(entry);
+          }
+          /**
+           * @protected
+           * @description The entry a press the menu follows is released on: the one under the pointer, or else the one
+           * in its direction.
+           * @param {Point} position - Where the pointer is, in viewport coordinates.
+           * @returns {EntryType | null} The entry, or `null` for none.
+           */
+          entryAt(position) {
+              return this.entryUnder(position) ?? (this.highlight === "hover" ? null : this.getEntryInDirection(position));
+          }
+          /**
+           * @protected
+           * @description The enabled entry under a point, if any.
+           * @param {Point} position - The point, in viewport coordinates.
+           * @returns {EntryType | null} The entry, or `null` for none.
+           */
+          entryUnder(position) {
+              const node = document.elementFromPoint?.(position.x, position.y);
+              return this.enabledEntries.find(entry => entry === node || entry.contains(node)) ?? null;
+          }
+          /**
+           * @protected
+           * @description Mirror and shift the menu so that its entries are within the window, as {@link fallbackModes}
+           * says. Entries are measured by their size, which their placement does not change, so it can run before the
+           * menu shows.
+           */
+          keepOnScreen() {
+              const entries = this.enabledEntries;
+              const modes = this.fallbackModes;
+              if (!entries.length || (modes.x === PopupFallbackMode.none && modes.y === PopupFallbackMode.none)) {
+                  this.mirrored = { x: false, y: false };
+                  return;
+              }
+              const center = this.center;
+              const extent = (axis) => {
+                  const reach = (mirror) => {
+                      let min = Infinity, max = -Infinity;
+                      entries.forEach((entry, index) => {
+                          const angle = this.baseAngle(index, entries.length);
+                          const direction = (axis === "x" ? Math.cos(angle) : Math.sin(angle)) * (mirror ? -1 : 1);
+                          const radius = axis === "x" ? this.semiMajor : this.semiMinor;
+                          const size = axis === "x" ? entry.offsetWidth : entry.offsetHeight;
+                          //Entries touch the ring with the side facing the center (see the transition).
+                          const start = center[axis] + radius * direction - size * (1 - direction) / 2;
+                          min = Math.min(min, start);
+                          max = Math.max(max, start + size);
+                      });
+                      return [min, max];
+                  };
+                  return { base: reach(false), mirrored: reach(true) };
+              };
+              const x = fitAxis(extent("x"), window.innerWidth, this.viewportMargin, modes.x);
+              const y = fitAxis(extent("y"), window.innerHeight, this.viewportMargin, modes.y);
+              this.mirrored = { x: x.mirror, y: y.mirror };
+              if (x.shift || y.shift)
+                  this.position = this.position.add(new Point(x.shift, y.shift));
           }
           /**
            * @description The enabled entry lying in the direction of a point, seen from the {@link center} of the menu.
@@ -33362,6 +34333,19 @@
            * @returns {number} The angle.
            */
           computeAngle(index, totalCount) {
+              const angle = this.baseAngle(index, totalCount);
+              const { x, y } = this.mirrored;
+              //Mirrored horizontally, an entry on the right goes to the left. Vertically, one at the top goes to the bottom.
+              return (x ? Math.PI - angle : angle) * (y ? -1 : 1);
+          }
+          /**
+           * @protected
+           * @description The angle an entry sits at before any mirroring, in radians. See {@link computeAngle}.
+           * @param {number} index - The entry's position among the enabled entries.
+           * @param {number} totalCount - How many entries are enabled.
+           * @returns {number} The angle.
+           */
+          baseAngle(index, totalCount) {
               //A full circle has no last entry to put at its end: that is where the first one is.
               const gaps = this.totalAngle < Math.PI * 2 ? Math.max(totalCount - 1, 1) : totalCount;
               const angle = this.startAngle + this.totalAngle * index / gaps;
@@ -33390,7 +34374,182 @@
           }
       };
   })();
-  define(GradumMarkingMenu);
+  //Named outright rather than derived from the class name: a build that renames the class — vitest's esbuild pass
+  //renames it to `_GradumMarkingMenu`, once it refers to itself — would otherwise derive a tag the browser rejects.
+  define(GradumMarkingMenu, "gradum-marking-menu", "GradumMarkingMenu");
+
+  /**
+   * @class GradumMarkingMenuInteractor
+   * @group Components
+   * @category Menus
+   *
+   * @extends GradumInteractor
+   * @description Opens a {@link GradumMarkingMenu} when the element carrying it is held: give it the {@link menu},
+   * and add it to the element's interactors. The hold is the event manager's long press, so how long it lasts and
+   * how far the pointer may stray are the manager's `longPressDuration` and `longPressTolerance`.
+   *
+   * Each of its policies is a field, to set in `create()` or override in a subclass: which {@link devices} and
+   * {@link clickModes} open the menu, whether it opens on the hold or on the release ({@link openOn}), whether this
+   * press opens it at all ({@link canOpen}), where and on what ({@link positionOf}, {@link targetOf}), and what
+   * becomes of the press ({@link followPress}, {@link consumePress}).
+   *
+   * @example
+   * ```ts
+   * const menu = GradumMarkingMenu.create({parent: document.body, children: [...]});
+   * Card.create({interactors: GradumMarkingMenuInteractor.with({menu, openOn: {touch: "release"}})});
+   * ```
+   */
+  (() => {
+      let _classSuper = GradumInteractor;
+      let _instanceExtraInitializers = [];
+      let _longPress_decorators;
+      let _drag_decorators;
+      let _clickEnd_decorators;
+      return class GradumMarkingMenuInteractor extends _classSuper {
+          static {
+              const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
+              _longPress_decorators = [listener()];
+              _drag_decorators = [listener()];
+              _clickEnd_decorators = [listener()];
+              __esDecorate$1(this, null, _longPress_decorators, { kind: "method", name: "longPress", static: false, private: false, access: { has: obj => "longPress" in obj, get: obj => obj.longPress }, metadata: _metadata }, null, _instanceExtraInitializers);
+              __esDecorate$1(this, null, _drag_decorators, { kind: "method", name: "drag", static: false, private: false, access: { has: obj => "drag" in obj, get: obj => obj.drag }, metadata: _metadata }, null, _instanceExtraInitializers);
+              __esDecorate$1(this, null, _clickEnd_decorators, { kind: "method", name: "clickEnd", static: false, private: false, access: { has: obj => "clickEnd" in obj, get: obj => obj.clickEnd }, metadata: _metadata }, null, _instanceExtraInitializers);
+              if (_metadata) Object.defineProperty(this, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
+          }
+          keyName = (__runInitializers$1(this, _instanceExtraInitializers), "markingMenu");
+          /**
+           * @static
+           * @template {new (...args: any[]) => GradumMarkingMenuInteractor} Type - The interactor class this is called on.
+           * @description This interactor with some of its fields set in advance, such as its {@link menu}: a class to
+           * give an element's `interactors`.
+           * @param {Partial<InstanceType<Type>>} settings - The values to assign to each new instance.
+           * @returns {Type} The new interactor class.
+           */
+          static with(settings) {
+              return class extends this {
+                  constructor(...args) {
+                      super(...args);
+                      Object.assign(this, settings);
+                  }
+              };
+          }
+          /**
+           * @description The menu to open.
+           */
+          menu;
+          /**
+           * @description The input devices a hold opens the menu with. Defaults to all of them.
+           */
+          devices = [InputDevice.unknown, InputDevice.mouse, InputDevice.trackpad, InputDevice.touch];
+          /**
+           * @description The buttons a hold opens the menu with. A single finger counts as `ClickMode.left`. Defaults to
+           * `[ClickMode.left]`.
+           */
+          clickModes = [ClickMode.left];
+          /**
+           * @description When the menu opens, for one device or per device, such as `{touch: "release"}`: `"hold"`, as
+           * soon as the hold is long enough; `"release"`, once the held pointer comes back up without having strayed past
+           * {@link strayTolerance}, which leaves a hold that goes on into a drag to the page. Defaults to `"hold"`.
+           */
+          openOn = "hold";
+          /**
+           * @description How far, in pixels, a hold that opens on release can stray between the hold and the release.
+           * Defaults to `16`.
+           */
+          strayTolerance = 16;
+          /**
+           * @description Whether the menu follows the press that opened it on a hold, so that a flick and a release
+           * choose (see {@link GradumMarkingMenu.followPress}). Defaults to `true`.
+           */
+          followPress = true;
+          /**
+           * @description Whether the press that opens the menu on a hold stops being the page's, which then neither
+           * drags nor clicks anything with it. Only used when the menu does not follow the press: an exclusive menu
+           * following it takes it already. Defaults to `true`.
+           */
+          consumePress = true;
+          /**
+           * @protected
+           * @description The hold waiting for its release, for a menu that opens on release.
+           */
+          heldBy;
+          /**
+           * @description Whether a press opens the menu: one of the {@link devices} and {@link clickModes}, and, when
+           * another marking menu is already open for the same press, one that may take over from it (see
+           * {@link GradumMarkingMenu.takesOver}). Override it to add rules of your own.
+           * @param {GradumEvent} e - The hold.
+           * @returns {boolean} Whether the menu opens.
+           */
+          canOpen(e) {
+              if (!this.menu || !this.devices.includes(e.inputDevice) || !this.clickModes.includes(e.clickMode))
+                  return false;
+              const open = GradumMarkingMenu.current;
+              if (!open || open === this.menu || !open.opener || open.opener === this.element)
+                  return true;
+              return GradumMarkingMenu.takesOver(this.element, open.opener);
+          }
+          /**
+           * @description What the menu is opened on (see {@link GradumMarkingMenu.openedOn}). Defaults to the element
+           * carrying the interactor. Override it for something the element stands for.
+           * @param {GradumEvent} e - The hold.
+           * @returns {object} What the menu is opened on.
+           */
+          targetOf(e) {
+              return this.element;
+          }
+          /**
+           * @description Where the menu opens, in viewport coordinates. Defaults to where the press began.
+           * @param {GradumEvent} e - The hold.
+           * @returns {Point} The point to put the menu's anchor at.
+           */
+          positionOf(e) {
+              return e.position;
+          }
+          /**
+           * @description When the menu opens for a device. See {@link openOn}.
+           * @param {InputDevice} device - The device.
+           * @returns {MarkingMenuOpening} `"hold"` or `"release"`.
+           */
+          openingFor(device) {
+              const openOn = this.openOn;
+              if (typeof openOn === "string")
+                  return openOn;
+              return openOn?.[InputDevice[device]] ?? "hold";
+          }
+          /**
+           * @description Open the menu for a hold, from the element carrying the interactor.
+           * @param {GradumEvent} e - The hold.
+           */
+          open(e) {
+              this.menu.open(this.positionOf(e), { opener: this.element, openedOn: this.targetOf(e) });
+          }
+          longPress(e) {
+              this.heldBy = undefined;
+              if (!this.canOpen(e))
+                  return;
+              if (this.openingFor(e.inputDevice) === "release") {
+                  this.heldBy = e;
+                  return;
+              }
+              this.open(e);
+              if (this.followPress)
+                  this.menu.followPress(this.manager);
+              else if (this.consumePress)
+                  this.manager.claimPress(this.menu);
+          }
+          drag(e) {
+              if (this.heldBy && Point.dist(e.position, this.heldBy.position) > this.strayTolerance)
+                  this.heldBy = undefined;
+          }
+          clickEnd(e) {
+              const hold = this.heldBy;
+              this.heldBy = undefined;
+              //Asked again: another menu may have opened for this press since.
+              if (hold && this.canOpen(hold))
+                  this.open(hold);
+          }
+      };
+  })();
 
   /**
    * @class GradumSelectWheel
@@ -35246,7 +36405,8 @@
    * @template {GradumModel} [ModelType=GradumModel] - The type of its model.
    * @template {GradumEmitter} [EmitterType=GradumEmitter<any>] - The type of its emitter.
    * @description A grip on a {@link SelectionBox}: placed on one of its corners or edges, it applies the tool it
-   * carries to the box's target.
+   * carries to the box's target. It carries its {@link anchor} as a class, such as `anchor-top-left` or
+   * `anchor-center-right`, so a stylesheet can address one grip.
    */
   let SelectionBoxHandle = (() => {
       let _classSuper = GradumElement;
@@ -35258,18 +36418,21 @@
       let _outside_initializers = [];
       let _outside_extraInitializers = [];
       let _updateAnchor_decorators;
+      let _updateAnchorClass_decorators;
       return class SelectionBoxHandle extends _classSuper {
           static {
               const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
               _anchor_decorators = [signal];
               _outside_decorators = [signal];
               _updateAnchor_decorators = [effect];
+              _updateAnchorClass_decorators = [effect];
               __esDecorate(this, null, _updateAnchor_decorators, { kind: "method", name: "updateAnchor", static: false, private: false, access: { has: obj => "updateAnchor" in obj, get: obj => obj.updateAnchor }, metadata: _metadata }, null, _instanceExtraInitializers);
+              __esDecorate(this, null, _updateAnchorClass_decorators, { kind: "method", name: "updateAnchorClass", static: false, private: false, access: { has: obj => "updateAnchorClass" in obj, get: obj => obj.updateAnchorClass }, metadata: _metadata }, null, _instanceExtraInitializers);
               __esDecorate(null, null, _anchor_decorators, { kind: "field", name: "anchor", static: false, private: false, access: { has: obj => "anchor" in obj, get: obj => obj.anchor, set: (obj, value) => { obj.anchor = value; } }, metadata: _metadata }, _anchor_initializers, _anchor_extraInitializers);
               __esDecorate(null, null, _outside_decorators, { kind: "field", name: "outside", static: false, private: false, access: { has: obj => "outside" in obj, get: obj => obj.outside, set: (obj, value) => { obj.outside = value; } }, metadata: _metadata }, _outside_initializers, _outside_extraInitializers);
               if (_metadata) Object.defineProperty(this, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
           }
-          /** @description Where on the box the handle sits. */
+          /** @description Where on the box the handle sits. Also given to the handle as an `anchor-*` class. */
           anchor = (__runInitializers(this, _instanceExtraInitializers), __runInitializers(this, _anchor_initializers, void 0));
           /** @description Whether the handle sits next to its corner, outside the box, rather than centered on it. */
           outside = (__runInitializers(this, _anchor_extraInitializers), __runInitializers(this, _outside_initializers, false));
@@ -35282,12 +36445,20 @@
                   transform: `translate(${shift(corner.x)}%, ${shift(corner.y)}%)`
               });
           }
+          //The class naming the anchor, swapped when the anchor changes.
+          anchorClass = __runInitializers(this, _outside_extraInitializers);
+          updateAnchorClass() {
+              const next = this.anchor ? `anchor-${camelToKebabCase(this.anchor)}` : undefined;
+              if (next === this.anchorClass)
+                  return;
+              if (this.anchorClass)
+                  gradum(this).removeClass(this.anchorClass);
+              if (next)
+                  gradum(this).addClass(next);
+              this.anchorClass = next;
+          }
           retarget(target) {
               gradum(this).embedTool(target);
-          }
-          constructor() {
-              super(...arguments);
-              __runInitializers(this, _outside_extraInitializers);
           }
       };
   })();
@@ -35740,13 +36911,9 @@
               gradum(this).addChild([...this.rotateHandles, ...this.resizeHandles, ...this.edgeHandles]);
           }
           createResizeGrip(anchor, classes, axis = Axis.both) {
-              const handle = SelectionBoxHandle.create({ anchor, classes, tools: ResizeTool });
-              for (const tool of gradum(handle).tools)
-                  if (tool instanceof ResizeTool) {
-                      tool.anchor = AnchorPoint.pointToEnum(AnchorPoint.enumToPoint(anchor).mul(-1));
-                      tool.axis = axis;
-                  }
-              return handle;
+              //Resized about the opposite corner or edge, so the grip follows the pointer.
+              const opposite = AnchorPoint.pointToEnum(AnchorPoint.enumToPoint(anchor).mul(-1));
+              return SelectionBoxHandle.create({ anchor, classes, tools: ResizeTool.create({ anchor: opposite, axis }) });
           }
           /**
            * @description Frame another object, or none. The box moves to where {@link placement} puts it for that
@@ -35868,7 +37035,7 @@
       keyName = "selectionBox";
       /**
        * @description The class of box to show, such as a subclass of {@link SelectionBox}. Read when the box is
-       * first needed.
+       * first needed. Any subclass is accepted, whatever its type parameters.
        */
       boxType = SelectionBox;
       /**
@@ -36190,15 +37357,28 @@
       /** @description How the carried copy is cloned: without the object's tools, so it activates nothing, and
        * with the nodes its fields hold, such as a button's icon, so it looks the same. */
       cloneOptions = { exclude: ["tools"], deepCloneNodes: true };
+      //A group assigned before the operator was attached, written onto the container once it is.
+      heldGroup;
       /**
        * @description Containers in the same group exchange objects. Without a group, a container only takes back
        * its own objects. Kept on the container as `dragGroup`, so a component can declare it as one of its fields.
+       * Assigned before the operator is attached, it is kept, and written onto the container when it initializes.
        */
       get group() {
-          return this.element.dragGroup;
+          return this.element?.dragGroup ?? this.heldGroup;
       }
       set group(value) {
-          this.element.dragGroup = value;
+          if (this.element)
+              this.element.dragGroup = value;
+          else
+              this.heldGroup = value;
+      }
+      initialize() {
+          if (this.heldGroup !== undefined) {
+              this.element.dragGroup = this.heldGroup;
+              this.heldGroup = undefined;
+          }
+          super.initialize();
       }
       /** @description The node its objects are in, and are dropped into. The element's child handler. */
       get container() {
@@ -36723,7 +37903,7 @@
                   gradum(this).removeTool(this.tool);
               //Clicking a slot doesn't pick its tool up: it is used by acting through it.
               if (Tool)
-                  gradum(this).addTool(new Tool({ element: this, toolName, customActivation: () => { } }));
+                  gradum(this).addTool(new Tool({ toolName, customActivation: () => { } }));
               gradum(this).toggleClass("filled", !!Tool);
           }
           createIcon(toolName) {

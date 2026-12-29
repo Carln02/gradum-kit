@@ -93,8 +93,8 @@ describe("@toolSignal", () => {
     it("is separate for each event manager", () => {
         const manager = GradumEventManager.create();
         const [elementA, elementB] = [div(), div()];
-        const a = new PaintTool({element: elementA, manager} as any);
-        const b = new PaintTool({element: elementB, manager: GradumEventManager.create()} as any);
+        const a = Object.assign(new PaintTool({manager} as any), {element: elementA});
+        const b = Object.assign(new PaintTool({manager: GradumEventManager.create()} as any), {element: elementB});
         a.initialize();
         b.initialize();
         a.color = "red";
@@ -105,7 +105,7 @@ describe("@toolSignal", () => {
         const Tool = PaintTool.curry({toolName: "early"});
         const a = make(Tool);
         a.tool.color = "red";
-        const early = new Tool({element: div()} as any);
+        const early = Object.assign(new Tool({} as any), {element: div()});
         const seen: string[] = [];
         const stop = effect(() => {seen.push(early.color)});
         early.initialize();

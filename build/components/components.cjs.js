@@ -258,6 +258,54 @@
  * @property {number} [max] - Highest accepted value. The value is clamped to it.
  */
 
+/**
+ * @typedef {Object} LightDismissReason
+ * @group Components
+ * @category Containers
+ *
+ * @description Why something was dismissed by {@link lightDismiss}: a press outside it, or the Escape key.
+ */
+
+/**
+ * @typedef {Object} LightDismissOptions
+ * @group Components
+ * @category Containers
+ *
+ * @description How {@link lightDismiss} closes something.
+ * @property {(reason: LightDismissReason, e: Event) => void} onDismiss - Closes it. Called once, after which
+ * nothing is listened to anymore.
+ * @property {boolean} [escape=true] - Whether the Escape key closes it.
+ * @property {(e: Event) => boolean} [isInside] - Whether a press is inside it, which leaves it open. Defaults to the
+ * press's path going through the element. Give it to count more as inside, such as the button that opens it.
+ */
+
+/**
+ * @typedef {Object} MarkingMenuHighlight
+ * @group Components
+ * @category Menus
+ *
+ * @description What a marking menu highlights while it follows a press: the entry in the pointer's direction,
+ * only the entry under the pointer, or nothing. See {@link GradumMarkingMenu.highlight}.
+ */
+
+/**
+ * @typedef {Object} MarkingMenuReleaseOutside
+ * @group Components
+ * @category Menus
+ *
+ * @description What releasing a press a marking menu follows does when it chooses no entry: leave the menu open,
+ * or close it. See {@link GradumMarkingMenu.releaseOutside}.
+ */
+
+/**
+ * @typedef {Object} MarkingMenuOpening
+ * @group Components
+ * @category Menus
+ *
+ * @description When a {@link GradumMarkingMenuInteractor} opens its menu: as soon as the hold is long enough, or
+ * once the held pointer is released.
+ */
+
 'use strict';
 
 var core = require('@gradum-kit/core');
@@ -850,6 +898,60 @@ var css_248z$4 = "#gradum-popup-parent-element{display:block;left:0;position:fix
 styleInject(css_248z$4);
 
 /**
+ * @function lightDismiss
+ * @group Components
+ * @category Containers
+ *
+ * @description Close something shown over the page, such as a popup or a menu, when the user presses outside it
+ * or hits Escape. Starts listening a frame late, so that the press that showed it does not close it again.
+ *
+ * It listens to the native events, capturing on the document: a click assembled by the event manager starts from
+ * the native press, so this sees the press before anything on the page can stop it. The press still goes on to
+ * whatever it was on.
+ * @param {Element} element - What is shown. A press on it, or inside it, does not close it.
+ * @param {LightDismissOptions} options - What to do on dismissal, and what counts as inside.
+ * @returns {() => void} A function that stops listening. Call it once the element is closed in any other way.
+ *
+ * @example
+ * ```ts
+ * const stop = lightDismiss(panel, {onDismiss: () => gradum(panel).show(false)});
+ * ```
+ */
+function lightDismiss(element, options) {
+    const { onDismiss, escape = true } = options;
+    //Read from the press's path rather than `contains`, so that a node removed by the press itself, or inside a
+    //shadow root, is still where the press began.
+    const isInside = options.isInside ?? ((e) => e.composedPath().includes(element));
+    const dismiss = (reason, e) => {
+        stop();
+        onDismiss(reason, e);
+    };
+    const onPress = (e) => {
+        if (!isInside(e))
+            dismiss("press", e);
+    };
+    const onKey = (e) => {
+        if (escape && e.key === "Escape")
+            dismiss("escape", e);
+    };
+    let listening = false;
+    const frame = requestAnimationFrame(() => {
+        listening = true;
+        document.addEventListener("pointerdown", onPress, { capture: true });
+        document.addEventListener("keydown", onKey, { capture: true });
+    });
+    function stop() {
+        cancelAnimationFrame(frame);
+        if (!listening)
+            return;
+        listening = false;
+        document.removeEventListener("pointerdown", onPress, { capture: true });
+        document.removeEventListener("keydown", onKey, { capture: true });
+    }
+    return stop;
+}
+
+/**
  * @group Components
  * @category Containers
  */
@@ -958,6 +1060,32 @@ let GradumPopup = (() => {
          */
         set fallbackModes(value) { }
         get fallbackModes() { return; }
+        /**
+         * @description Whether a press outside the popup, or the Escape key, hides it. Defaults to `true`. See
+         * {@link isInside} for what counts as outside.
+         */
+        dismissible = (__runInitializers(this, _anchor_extraInitializers), true);
+        /**
+         * @description Whether the Escape key hides the popup, when it is {@link dismissible}. Defaults to `true`.
+         */
+        dismissOnEscape = true;
+        /**
+         * @protected
+         * @description Stops listening for dismissal, while the popup is shown.
+         */
+        stopDismissal;
+        /**
+         * @protected
+         * @description Whether a press is on the popup, which leaves it shown when it is {@link dismissible}. A press on
+         * the popup or on its {@link anchor}, which usually toggles it, is. Override it to count more as inside, such as
+         * a toolbar the popup works with.
+         * @param {Event} e - The press.
+         * @returns {boolean} Whether the press is inside.
+         */
+        isInside(e) {
+            const path = e.composedPath();
+            return path.includes(this) || path.includes(this.anchor);
+        }
         get rect() {
             return this.getBoundingClientRect();
         }
@@ -984,6 +1112,8 @@ let GradumPopup = (() => {
         initialize() {
             super.initialize();
             this.show(false);
+            //Taken off the page, it can't be pressed outside of.
+            this.onDetach.add(() => this.stopDismissal?.());
             if (!this.parentElement)
                 core.gradum(this).addToParent(GradumPopup.parentElement);
         }
@@ -995,16 +1125,6 @@ let GradumPopup = (() => {
             document.addEventListener(core.DefaultEventName.scroll, () => this.show(false), { capture: true, passive: true });
             window.addEventListener(core.DefaultEventName.resize, () => { if (core.gradum(this).isShown)
                 this.recomputePosition(); }, { passive: true });
-            core.gradum(document.body).on(core.DefaultEventName.click, e => {
-                if (!core.gradum(this).isShown)
-                    return;
-                const t = e.target;
-                if (this.contains(t))
-                    return;
-                if (this.anchor instanceof Node && this.anchor.contains(t))
-                    return;
-                this.show(false);
-            }, { capture: true });
         }
         /**
          * @function recomputePosition
@@ -1067,7 +1187,8 @@ let GradumPopup = (() => {
         /**
          * @function show
          * @description Show or hide the popup. Showing it repositions it against its anchor first, while it is
-         * still invisible, so it never appears at a stale position.
+         * still invisible, so it never appears at a stale position. A {@link dismissible} popup hides itself from then
+         * on when the user presses outside it.
          * @param {boolean} b - Whether to show the popup.
          * @returns {this} Itself, allowing for method chaining.
          */
@@ -1078,15 +1199,19 @@ let GradumPopup = (() => {
                 this.recomputePosition();
                 this.style.visibility = "";
                 core.gradum(this).show(true);
+                this.stopDismissal?.();
+                if (this.dismissible)
+                    this.stopDismissal = lightDismiss(this, {
+                        escape: this.dismissOnEscape,
+                        isInside: e => this.isInside(e),
+                        onDismiss: () => this.show(false)
+                    });
             }
             else {
+                this.stopDismissal?.();
                 core.gradum(this).setStyles({ maxHeight: "", maxWidth: "" }, true).show(false);
             }
             return this;
-        }
-        constructor() {
-            super(...arguments);
-            __runInitializers(this, _anchor_extraInitializers);
         }
         static {
             __runInitializers(this, _static_parentElement_extraInitializers);
@@ -2584,6 +2709,10 @@ let GradumDrawer = (() => {
          */
         get panelContainer() { return this._panelContainer; }
         dragging = false;
+        //The frame booked by `refresh` to measure the panel again, once pending style changes are laid out.
+        remeasureFrame;
+        //Whether the observer acts on resizes yet: not before the drawer has been laid out and shown.
+        observing = false;
         /**
          * @protected
          * @description Watches the panel while the drawer is open, so the drawer follows its content when
@@ -2733,9 +2862,15 @@ let GradumDrawer = (() => {
             //itself out collapsed and stay that way. The observer is no help there — it is held off until the
             //drawer's first transition.
             this.onAttach.add(() => this.refresh(true));
+            this.onDetach.add(() => {
+                if (this.remeasureFrame !== undefined)
+                    cancelAnimationFrame(this.remeasureFrame);
+                this.remeasureFrame = undefined;
+            });
             requestAnimationFrame(() => {
                 core.gradum(this).show(true);
                 this.enableTransition(true);
+                this.observing = true;
             });
         }
         /**
@@ -2863,7 +2998,9 @@ let GradumDrawer = (() => {
          * Call it after changing the panel's contents outside the drawer's own observers.
          *
          * Settles within the call, so it is safe to call at interactive rates: a drawer whose panel resizes
-         * continuously can be refreshed on every change without the calls treading on each other.
+         * continuously can be refreshed on every change without the calls treading on each other. An open drawer
+         * also measures again on the next frame, once style changes still waiting for it have been laid out, so
+         * a call made in the same turn as the change that resized the panel still ends at the new size.
          * @param {boolean} [instant=false] - Whether the position is written straight away rather than on the
          * next animation frame. Used to lay the drawer out as it is built, where there is nothing to animate
          * from and no frame to wait for.
@@ -2876,6 +3013,22 @@ let GradumDrawer = (() => {
             this.translation = translation;
             if (instant)
                 this.applyTranslation(translation, true);
+            this.bookRemeasure();
+        }
+        //Measures the open panel again on the next frame, once, however many refreshes asked for it.
+        bookRemeasure() {
+            if (this.remeasureFrame !== undefined || !this.open)
+                return;
+            this.remeasureFrame = requestAnimationFrame(() => {
+                this.remeasureFrame = undefined;
+                if (!this.open || !this.isConnected)
+                    return;
+                const translation = this.offset.open + this.measurePanel();
+                if (translation === this.translation)
+                    return;
+                this.translation = translation;
+                this.applyTranslation(translation, true);
+            });
         }
         /**
          * @function applyTranslation
@@ -2940,22 +3093,29 @@ let GradumDrawer = (() => {
          * @function setupResizeObserver
          * @protected
          * @description Start following the panel's size while the drawer is open, so the drawer grows and
-         * shrinks with its content. Resizes are ignored mid-transition and mid-drag, where the size is already
-         * being driven deliberately.
+         * shrinks with its content. Resizes are ignored mid-drag, and while the drawer itself is moving, where
+         * the size is already being driven deliberately; the drawer measures again once the move ends.
          */
         setupResizeObserver() {
-            let mutex = 0;
-            let initializationLock = true;
-            core.gradum(this).on("transitionstart", () => mutex++)
-                .on("transitionend", () => { mutex--; initializationLock = false; });
-            core.gradum(this.panelContainer).on("transitionstart", () => mutex++)
-                .on("transitionend", () => mutex--);
-            this.resizeObserver = new ResizeObserver(entries => {
-                if (!this.open || this.dragging || mutex > 0 || initializationLock)
+            //Only the drawer's own moves count: transitions inside the panel bubble up here too, and one that is
+            //cancelled never ends.
+            let moving = 0;
+            const own = (e) => e.target === this || e.target === this.panelContainer;
+            const ended = (e) => {
+                if (!own(e))
                     return;
-                const entry = Array.isArray(entries[0].borderBoxSize) ? entries[0].borderBoxSize[0] : entries[0].borderBoxSize;
-                const size = entry[this.isVertical ? "blockSize" : "inlineSize"];
-                this.translation = (this.open ? this.offset.open : this.offset.closed) + size;
+                moving = Math.max(0, moving - 1);
+                if (moving === 0 && this.open && !this.dragging)
+                    this.refresh();
+            };
+            core.gradum(this).on("transitionstart", (e) => { if (own(e))
+                moving++; })
+                .on("transitionend", ended)
+                .on("transitioncancel", ended);
+            this.resizeObserver = new ResizeObserver(() => {
+                if (!this.observing || !this.open || this.dragging || moving > 0)
+                    return;
+                this.refresh();
             });
         }
         constructor() {
@@ -3247,7 +3407,7 @@ let GradumInputInputInteractor = (() => {
          * rather than the component itself.
          */
         get target() {
-            return this.element.element;
+            return this.element?.element;
         }
         /**
          * @inheritDoc
@@ -3902,6 +4062,31 @@ class GradumNumericalInput extends GradumInput {
 core.define(GradumNumericalInput);
 
 /**
+ * @internal
+ * @function fitAxis
+ * @description How a marking menu keeps its entries within the viewport along one axis: whether to mirror its arc
+ * on that axis, and how far to shift it.
+ * @param {MarkingMenuExtent} extent - Where the entries reach, as laid out and mirrored.
+ * @param {number} viewportSize - The viewport's size on that axis.
+ * @param {number} margin - The gap to keep from the viewport's edges.
+ * @param {PopupFallbackMode} mode - `invert` mirrors the arc, then shifts it if that is not enough. `offset` only
+ * shifts it. `none` leaves it.
+ * @returns {{mirror: boolean, shift: number}} Whether to mirror, and by how much to move it.
+ */
+function fitAxis(extent, viewportSize, margin, mode) {
+    const low = margin, high = viewportSize - margin;
+    const overflow = ([min, max]) => Math.max(0, low - min) + Math.max(0, max - high);
+    //Moved back in from the side it went out on, the start first when it is too large for both.
+    const shiftOf = ([min, max]) => min < low ? low - min : max > high ? high - max : 0;
+    if (mode === exports.PopupFallbackMode.none || !overflow(extent.base))
+        return { mirror: false, shift: 0 };
+    if (mode === exports.PopupFallbackMode.offset)
+        return { mirror: false, shift: shiftOf(extent.base) };
+    const mirror = overflow(extent.mirrored) < overflow(extent.base);
+    return { mirror, shift: shiftOf(mirror ? extent.mirrored : extent.base) };
+}
+
+/**
  * @class GradumMarkingMenu
  * @group Components
  * @category Menus
@@ -3915,10 +4100,22 @@ core.define(GradumNumericalInput);
  * @template {GradumModel<DataType>} ModelType - The element's model type, if initializing MVC.
  * @description A radial menu. Its entries sit on a ring around the point it is shown at, and can be picked by
  * the direction the pointer moved in from there. It starts hidden, with nothing selected.
+ *
+ * {@link open} shows it, {@link followPress} lets the press that opened it go on into choosing, and
+ * {@link choose} picks an entry. A {@link GradumMarkingMenuInteractor} opens it when an element is held. Only
+ * one marking menu is open at a time, it closes when the user presses elsewhere or hits Escape, and it keeps
+ * its entries within the window. Each of these is a setting.
  */
 let GradumMarkingMenu = (() => {
     let _classSuper = GradumSelectElement;
     let _instanceExtraInitializers = [];
+    let _openedOn_decorators;
+    let _openedOn_initializers = [];
+    let _openedOn_extraInitializers = [];
+    let _set_fallbackModes_decorators;
+    let _mirrored_decorators;
+    let _mirrored_initializers = [];
+    let _mirrored_extraInitializers = [];
     let _position_decorators;
     let _position_initializers = [];
     let _position_extraInitializers = [];
@@ -3944,6 +4141,12 @@ let GradumMarkingMenu = (() => {
     return class GradumMarkingMenu extends _classSuper {
         static {
             const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
+            _openedOn_decorators = [core.signal];
+            _set_fallbackModes_decorators = [core.auto({
+                    initialValue: exports.PopupFallbackMode.invert,
+                    preprocessValue: (value) => typeof value !== "object" ? { x: value, y: value } : value
+                })];
+            _mirrored_decorators = [core.signal];
             _position_decorators = [core.signal];
             _set_anchor_decorators = [core.signal, core.auto({
                     initialValue: core.Anchor.Center,
@@ -3967,10 +4170,13 @@ let GradumMarkingMenu = (() => {
                 })];
             _updatePosition_decorators = [core.effect];
             _layoutEntries_decorators = [core.effect];
+            __esDecorate(this, null, _set_fallbackModes_decorators, { kind: "setter", name: "fallbackModes", static: false, private: false, access: { has: obj => "fallbackModes" in obj, set: (obj, value) => { obj.fallbackModes = value; } }, metadata: _metadata }, null, _instanceExtraInitializers);
             __esDecorate(this, null, _set_anchor_decorators, { kind: "setter", name: "anchor", static: false, private: false, access: { has: obj => "anchor" in obj, set: (obj, value) => { obj.anchor = value; } }, metadata: _metadata }, null, _instanceExtraInitializers);
             __esDecorate(this, null, _set_transition_decorators, { kind: "setter", name: "transition", static: false, private: false, access: { has: obj => "transition" in obj, set: (obj, value) => { obj.transition = value; } }, metadata: _metadata }, null, _instanceExtraInitializers);
             __esDecorate(this, null, _updatePosition_decorators, { kind: "method", name: "updatePosition", static: false, private: false, access: { has: obj => "updatePosition" in obj, get: obj => obj.updatePosition }, metadata: _metadata }, null, _instanceExtraInitializers);
             __esDecorate(this, null, _layoutEntries_decorators, { kind: "method", name: "layoutEntries", static: false, private: false, access: { has: obj => "layoutEntries" in obj, get: obj => obj.layoutEntries }, metadata: _metadata }, null, _instanceExtraInitializers);
+            __esDecorate(null, null, _openedOn_decorators, { kind: "field", name: "openedOn", static: false, private: false, access: { has: obj => "openedOn" in obj, get: obj => obj.openedOn, set: (obj, value) => { obj.openedOn = value; } }, metadata: _metadata }, _openedOn_initializers, _openedOn_extraInitializers);
+            __esDecorate(null, null, _mirrored_decorators, { kind: "field", name: "mirrored", static: false, private: false, access: { has: obj => "mirrored" in obj, get: obj => obj.mirrored, set: (obj, value) => { obj.mirrored = value; } }, metadata: _metadata }, _mirrored_initializers, _mirrored_extraInitializers);
             __esDecorate(null, null, _position_decorators, { kind: "field", name: "position", static: false, private: false, access: { has: obj => "position" in obj, get: obj => obj.position, set: (obj, value) => { obj.position = value; } }, metadata: _metadata }, _position_initializers, _position_extraInitializers);
             __esDecorate(null, null, _semiMajor_decorators, { kind: "field", name: "semiMajor", static: false, private: false, access: { has: obj => "semiMajor" in obj, get: obj => obj.semiMajor, set: (obj, value) => { obj.semiMajor = value; } }, metadata: _metadata }, _semiMajor_initializers, _semiMajor_extraInitializers);
             __esDecorate(null, null, _semiMinor_decorators, { kind: "field", name: "semiMinor", static: false, private: false, access: { has: obj => "semiMinor" in obj, get: obj => obj.semiMinor, set: (obj, value) => { obj.semiMinor = value; } }, metadata: _metadata }, _semiMinor_initializers, _semiMinor_extraInitializers);
@@ -3979,10 +4185,109 @@ let GradumMarkingMenu = (() => {
             __esDecorate(null, null, _angleSkew_decorators, { kind: "field", name: "angleSkew", static: false, private: false, access: { has: obj => "angleSkew" in obj, get: obj => obj.angleSkew, set: (obj, value) => { obj.angleSkew = value; } }, metadata: _metadata }, _angleSkew_initializers, _angleSkew_extraInitializers);
             if (_metadata) Object.defineProperty(this, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
         }
+        static openMenu;
+        /**
+         * @static
+         * @readonly
+         * @description The marking menu open, if any. Opening another closes it.
+         */
+        static get current() {
+            return this.openMenu;
+        }
+        /**
+         * @static
+         * @description Of two elements that would open a menu for the same press, whether the one asking may take over
+         * from the one whose menu is open. By default, the innermost wins: an element stands down when it contains
+         * the one whose menu is open, so a hold on a clip inside a card opens the clip's menu whichever hears the hold
+         * first. Assign another function to change the rule, such as letting the card's menu win anywhere on it.
+         * @param {Node} candidate - The element asking to open its menu.
+         * @param {Node} current - The element whose menu is open.
+         * @returns {boolean} Whether the candidate's menu replaces the open one.
+         */
+        static takesOver(candidate, current) {
+            return !candidate.contains(current);
+        }
+        /**
+         * @description The element the menu was opened from, such as the one held. Set by {@link open}.
+         */
+        opener = __runInitializers(this, _instanceExtraInitializers);
+        /**
+         * @description What the menu was opened on: the {@link opener}, or something it stands for, such as the card a
+         * handle belongs to. Set by {@link open}. Reactive, so that entries can follow it.
+         */
+        openedOn = __runInitializers(this, _openedOn_initializers, void 0);
+        /**
+         * @description Fired when an entry is chosen with {@link choose}: released over, flicked toward, or clicked.
+         */
+        onChoose = (__runInitializers(this, _openedOn_extraInitializers), new core.Delegate());
+        /**
+         * @description Whether choosing an entry closes the menu. Defaults to `true`.
+         */
+        closeOnChoose = true;
+        /**
+         * @description Whether a press outside the menu, or the Escape key, closes it. Defaults to `true`.
+         */
+        dismissible = true;
+        /**
+         * @description Whether the Escape key closes the menu, when it is {@link dismissible}. Defaults to `true`.
+         */
+        dismissOnEscape = true;
+        /**
+         * @description Whether releasing a press the menu follows (see {@link followPress}) chooses the entry it was
+         * released toward. Leave it `false` to only highlight while the press lasts, and choose with a click. Defaults
+         * to `true`.
+         */
+        releaseChooses = true;
+        /**
+         * @description Whether clicking an entry chooses it, as a menu left open to be clicked needs: one opened on
+         * release, or whose press was released without choosing (see {@link releaseOutside}). Leave it `false` for a
+         * click to mean something else, through `onEntryClicked`. Defaults to `true`.
+         */
+        clickChooses = true;
+        /**
+         * @description What a press the menu follows highlights as it moves: `"direction"`, the entry in the direction
+         * of the pointer, as {@link getEntryInDirection} gives it; `"hover"`, only the entry under the pointer;
+         * `"none"`, nothing. Defaults to `"direction"`.
+         */
+        highlight = "direction";
+        /**
+         * @description Whether a press the menu follows is taken from the rest of the page, which then neither drags
+         * nor clicks anything with it (see `GradumEventManager.claimPress`). Leave it `false` to share the press, with
+         * the page carrying on as if the menu were not there. Defaults to `true`.
+         */
+        exclusive = true;
+        /**
+         * @description What releasing a press the menu follows does when it chooses no entry, such as when the pointer
+         * comes back up where it went down: `"keep"` leaves the menu open, to be clicked; `"close"` closes it. Defaults
+         * to `"keep"`.
+         */
+        releaseOutside = "keep";
+        /**
+         * @description How the menu keeps its entries within the window, per axis: `invert` mirrors its arc on that
+         * axis, so that entries fanning to the right fan to the left near the right edge, and shifts it if that is not
+         * enough; `offset` only shifts it; `none` leaves it where it is put. Assign a single mode for both axes.
+         * Defaults to `invert`.
+         */
+        set fallbackModes(value) { }
+        get fallbackModes() { return; }
+        /**
+         * @description The gap, in pixels, kept between the entries and the window's edges. Defaults to `8`.
+         */
+        viewportMargin = 8;
+        /**
+         * @description Whether the arc is mirrored, horizontally and vertically, to keep the entries within the
+         * window. Set when the menu opens (see {@link fallbackModes}).
+         */
+        mirrored = __runInitializers(this, _mirrored_initializers, { x: false, y: false });
+        /**
+         * @protected
+         * @description Stops what the menu listens to while it is open: dismissal, and the press it follows.
+         */
+        stopWhileOpen = (__runInitializers(this, _mirrored_extraInitializers), []);
         /**
          * @description Where the menu's {@link anchor} is, in viewport coordinates. Assigning it moves the menu.
          */
-        position = (__runInitializers(this, _instanceExtraInitializers), __runInitializers(this, _position_initializers, new core.Point()));
+        position = __runInitializers(this, _position_initializers, new core.Point());
         /**
          * @description The point of the ellipse's bounding box that sits at {@link position}. Defaults to
          * `Anchor.Center`. With `Anchor.TopLeft`, for instance, the ellipse extends down and to the right from there.
@@ -4077,10 +4382,15 @@ let GradumMarkingMenu = (() => {
             this.onEntryAdded.add(refresh);
             this.onEntryRemoved.add(refresh);
             this.onEnabled.add(refresh);
+            this.onEntryClicked.add(entry => {
+                if (this.clickChooses)
+                    this.choose(entry);
+            });
             super.initialize();
         }
         /**
-         * @description Show or hide the menu.
+         * @description Show or hide the menu. Showing it closes any other marking menu open, and keeps its entries
+         * within the window (see {@link fallbackModes}). {@link open} also says what it is opened from.
          * @param {boolean} [b] - Whether to show it. Toggles it when omitted.
          * @param {Point} [position] - Where to put its {@link anchor}, in viewport coordinates. Stays in place when omitted.
          * @returns {this} Itself, allowing for method chaining.
@@ -4088,8 +4398,184 @@ let GradumMarkingMenu = (() => {
         show(b = !core.gradum(this).isShown, position) {
             if (position)
                 this.position = position;
-            core.gradum(this).show(b);
+            if (!b)
+                return this.hide();
+            const open = GradumMarkingMenu.openMenu;
+            if (open && open !== this)
+                open.close();
+            GradumMarkingMenu.openMenu = this;
+            this.keepOnScreen();
+            core.gradum(this).show(true);
+            if (this.dismissible && !this.stopWhileOpen.length)
+                this.stopWhileOpen.push(lightDismiss(this, {
+                    escape: this.dismissOnEscape,
+                    onDismiss: () => this.close()
+                }));
             return this;
+        }
+        hide() {
+            for (const stop of this.stopWhileOpen.splice(0))
+                stop();
+            if (GradumMarkingMenu.openMenu === this)
+                GradumMarkingMenu.openMenu = undefined;
+            core.gradum(this).show(false);
+            return this;
+        }
+        /**
+         * @description Open the menu at a point, from an element, with nothing highlighted.
+         * @param {Point} position - Where to put its {@link anchor}, in viewport coordinates.
+         * @param {{opener?: Node, openedOn?: object}} [from] - The element it is opened from, and what it is opened on
+         * if that is something else. See {@link opener} and {@link openedOn}.
+         * @returns {this} Itself, allowing for method chaining.
+         */
+        open(position, from = {}) {
+            this.opener = from.opener;
+            this.openedOn = from.openedOn ?? from.opener;
+            this.select.deselectAll();
+            return this.show(true, position);
+        }
+        /**
+         * @description Close the menu, and stop following the press that opened it.
+         * @returns {this} Itself, allowing for method chaining.
+         */
+        close() {
+            return this.show(false);
+        }
+        /**
+         * @description Choose an entry: select it, fire {@link onChoose}, and close the menu if {@link closeOnChoose}.
+         * @param {EntryType} entry - The entry chosen.
+         */
+        choose(entry) {
+            if (!entry)
+                return;
+            this.select.deselectAll();
+            this.select.select(entry);
+            this.onChoose.fire(entry, this.getValue?.(entry));
+            if (this.closeOnChoose)
+                this.close();
+        }
+        /**
+         * @description Follow the press in progress, as the menu's own: highlight as it moves (see {@link highlight}),
+         * and choose on release (see {@link releaseChooses} and {@link releaseOutside}). The press is taken from the
+         * rest of the page if the menu is {@link exclusive}. Call it from whatever opened the menu, while the press is
+         * still down: a hold, flick and release then chooses without the ring having to be seen.
+         * @param {GradumEventManager} [manager=GradumEventManager.instance] - The event manager the press belongs to.
+         * @returns {boolean} Whether there was a press to follow.
+         */
+        followPress(manager = core.GradumEventManager.instance) {
+            const shown = () => core.gradum(this).isShown;
+            const onMove = (position) => {
+                if (shown())
+                    this.highlightAt(position);
+            };
+            const onRelease = (position) => {
+                if (!shown())
+                    return;
+                const entry = this.releaseChooses ? this.entryAt(position) : null;
+                if (entry)
+                    this.choose(entry);
+                else if (this.releaseOutside === "close")
+                    this.close();
+                else if (this.releaseChooses)
+                    this.select.deselectAll();
+            };
+            const onCancel = () => this.close();
+            if (this.exclusive)
+                return manager.claimPress(this, { onMove, onRelease, onCancel });
+            if (manager.currentClick === core.ClickMode.none)
+                return false;
+            //Shared, the press goes on to the page as well: followed beside it, on the document.
+            const move = (e) => onMove(new core.Point(e.clientX, e.clientY));
+            const up = (e) => {
+                stop();
+                onRelease(new core.Point(e.clientX, e.clientY));
+            };
+            const cancel = () => {
+                stop();
+                onCancel();
+            };
+            const stop = () => {
+                document.removeEventListener("pointermove", move);
+                document.removeEventListener("pointerup", up);
+                document.removeEventListener("pointercancel", cancel);
+            };
+            document.addEventListener("pointermove", move);
+            document.addEventListener("pointerup", up);
+            document.addEventListener("pointercancel", cancel);
+            this.stopWhileOpen.push(stop);
+            return true;
+        }
+        /**
+         * @protected
+         * @description Highlight what a press the menu follows is on, as {@link highlight} says.
+         * @param {Point} position - Where the pointer is, in viewport coordinates.
+         */
+        highlightAt(position) {
+            if (this.highlight === "none")
+                return;
+            const entry = this.highlight === "hover" ? this.entryUnder(position) : this.getEntryInDirection(position);
+            if (entry === this.selectedEntry)
+                return;
+            this.select.deselectAll();
+            if (entry)
+                this.select.select(entry);
+        }
+        /**
+         * @protected
+         * @description The entry a press the menu follows is released on: the one under the pointer, or else the one
+         * in its direction.
+         * @param {Point} position - Where the pointer is, in viewport coordinates.
+         * @returns {EntryType | null} The entry, or `null` for none.
+         */
+        entryAt(position) {
+            return this.entryUnder(position) ?? (this.highlight === "hover" ? null : this.getEntryInDirection(position));
+        }
+        /**
+         * @protected
+         * @description The enabled entry under a point, if any.
+         * @param {Point} position - The point, in viewport coordinates.
+         * @returns {EntryType | null} The entry, or `null` for none.
+         */
+        entryUnder(position) {
+            const node = document.elementFromPoint?.(position.x, position.y);
+            return this.enabledEntries.find(entry => entry === node || entry.contains(node)) ?? null;
+        }
+        /**
+         * @protected
+         * @description Mirror and shift the menu so that its entries are within the window, as {@link fallbackModes}
+         * says. Entries are measured by their size, which their placement does not change, so it can run before the
+         * menu shows.
+         */
+        keepOnScreen() {
+            const entries = this.enabledEntries;
+            const modes = this.fallbackModes;
+            if (!entries.length || (modes.x === exports.PopupFallbackMode.none && modes.y === exports.PopupFallbackMode.none)) {
+                this.mirrored = { x: false, y: false };
+                return;
+            }
+            const center = this.center;
+            const extent = (axis) => {
+                const reach = (mirror) => {
+                    let min = Infinity, max = -Infinity;
+                    entries.forEach((entry, index) => {
+                        const angle = this.baseAngle(index, entries.length);
+                        const direction = (axis === "x" ? Math.cos(angle) : Math.sin(angle)) * (mirror ? -1 : 1);
+                        const radius = axis === "x" ? this.semiMajor : this.semiMinor;
+                        const size = axis === "x" ? entry.offsetWidth : entry.offsetHeight;
+                        //Entries touch the ring with the side facing the center (see the transition).
+                        const start = center[axis] + radius * direction - size * (1 - direction) / 2;
+                        min = Math.min(min, start);
+                        max = Math.max(max, start + size);
+                    });
+                    return [min, max];
+                };
+                return { base: reach(false), mirrored: reach(true) };
+            };
+            const x = fitAxis(extent("x"), window.innerWidth, this.viewportMargin, modes.x);
+            const y = fitAxis(extent("y"), window.innerHeight, this.viewportMargin, modes.y);
+            this.mirrored = { x: x.mirror, y: y.mirror };
+            if (x.shift || y.shift)
+                this.position = this.position.add(new core.Point(x.shift, y.shift));
         }
         /**
          * @description The enabled entry lying in the direction of a point, seen from the {@link center} of the menu.
@@ -4174,6 +4660,19 @@ let GradumMarkingMenu = (() => {
          * @returns {number} The angle.
          */
         computeAngle(index, totalCount) {
+            const angle = this.baseAngle(index, totalCount);
+            const { x, y } = this.mirrored;
+            //Mirrored horizontally, an entry on the right goes to the left. Vertically, one at the top goes to the bottom.
+            return (x ? Math.PI - angle : angle) * (y ? -1 : 1);
+        }
+        /**
+         * @protected
+         * @description The angle an entry sits at before any mirroring, in radians. See {@link computeAngle}.
+         * @param {number} index - The entry's position among the enabled entries.
+         * @param {number} totalCount - How many entries are enabled.
+         * @returns {number} The angle.
+         */
+        baseAngle(index, totalCount) {
             //A full circle has no last entry to put at its end: that is where the first one is.
             const gaps = this.totalAngle < Math.PI * 2 ? Math.max(totalCount - 1, 1) : totalCount;
             const angle = this.startAngle + this.totalAngle * index / gaps;
@@ -4202,7 +4701,182 @@ let GradumMarkingMenu = (() => {
         }
     };
 })();
-core.define(GradumMarkingMenu);
+//Named outright rather than derived from the class name: a build that renames the class — vitest's esbuild pass
+//renames it to `_GradumMarkingMenu`, once it refers to itself — would otherwise derive a tag the browser rejects.
+core.define(GradumMarkingMenu, "gradum-marking-menu", "GradumMarkingMenu");
+
+/**
+ * @class GradumMarkingMenuInteractor
+ * @group Components
+ * @category Menus
+ *
+ * @extends GradumInteractor
+ * @description Opens a {@link GradumMarkingMenu} when the element carrying it is held: give it the {@link menu},
+ * and add it to the element's interactors. The hold is the event manager's long press, so how long it lasts and
+ * how far the pointer may stray are the manager's `longPressDuration` and `longPressTolerance`.
+ *
+ * Each of its policies is a field, to set in `create()` or override in a subclass: which {@link devices} and
+ * {@link clickModes} open the menu, whether it opens on the hold or on the release ({@link openOn}), whether this
+ * press opens it at all ({@link canOpen}), where and on what ({@link positionOf}, {@link targetOf}), and what
+ * becomes of the press ({@link followPress}, {@link consumePress}).
+ *
+ * @example
+ * ```ts
+ * const menu = GradumMarkingMenu.create({parent: document.body, children: [...]});
+ * Card.create({interactors: GradumMarkingMenuInteractor.with({menu, openOn: {touch: "release"}})});
+ * ```
+ */
+let GradumMarkingMenuInteractor = (() => {
+    let _classSuper = core.GradumInteractor;
+    let _instanceExtraInitializers = [];
+    let _longPress_decorators;
+    let _drag_decorators;
+    let _clickEnd_decorators;
+    return class GradumMarkingMenuInteractor extends _classSuper {
+        static {
+            const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(_classSuper[Symbol.metadata] ?? null) : void 0;
+            _longPress_decorators = [core.listener()];
+            _drag_decorators = [core.listener()];
+            _clickEnd_decorators = [core.listener()];
+            __esDecorate(this, null, _longPress_decorators, { kind: "method", name: "longPress", static: false, private: false, access: { has: obj => "longPress" in obj, get: obj => obj.longPress }, metadata: _metadata }, null, _instanceExtraInitializers);
+            __esDecorate(this, null, _drag_decorators, { kind: "method", name: "drag", static: false, private: false, access: { has: obj => "drag" in obj, get: obj => obj.drag }, metadata: _metadata }, null, _instanceExtraInitializers);
+            __esDecorate(this, null, _clickEnd_decorators, { kind: "method", name: "clickEnd", static: false, private: false, access: { has: obj => "clickEnd" in obj, get: obj => obj.clickEnd }, metadata: _metadata }, null, _instanceExtraInitializers);
+            if (_metadata) Object.defineProperty(this, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
+        }
+        keyName = (__runInitializers(this, _instanceExtraInitializers), "markingMenu");
+        /**
+         * @static
+         * @template {new (...args: any[]) => GradumMarkingMenuInteractor} Type - The interactor class this is called on.
+         * @description This interactor with some of its fields set in advance, such as its {@link menu}: a class to
+         * give an element's `interactors`.
+         * @param {Partial<InstanceType<Type>>} settings - The values to assign to each new instance.
+         * @returns {Type} The new interactor class.
+         */
+        static with(settings) {
+            return class extends this {
+                constructor(...args) {
+                    super(...args);
+                    Object.assign(this, settings);
+                }
+            };
+        }
+        /**
+         * @description The menu to open.
+         */
+        menu;
+        /**
+         * @description The input devices a hold opens the menu with. Defaults to all of them.
+         */
+        devices = [core.InputDevice.unknown, core.InputDevice.mouse, core.InputDevice.trackpad, core.InputDevice.touch];
+        /**
+         * @description The buttons a hold opens the menu with. A single finger counts as `ClickMode.left`. Defaults to
+         * `[ClickMode.left]`.
+         */
+        clickModes = [core.ClickMode.left];
+        /**
+         * @description When the menu opens, for one device or per device, such as `{touch: "release"}`: `"hold"`, as
+         * soon as the hold is long enough; `"release"`, once the held pointer comes back up without having strayed past
+         * {@link strayTolerance}, which leaves a hold that goes on into a drag to the page. Defaults to `"hold"`.
+         */
+        openOn = "hold";
+        /**
+         * @description How far, in pixels, a hold that opens on release can stray between the hold and the release.
+         * Defaults to `16`.
+         */
+        strayTolerance = 16;
+        /**
+         * @description Whether the menu follows the press that opened it on a hold, so that a flick and a release
+         * choose (see {@link GradumMarkingMenu.followPress}). Defaults to `true`.
+         */
+        followPress = true;
+        /**
+         * @description Whether the press that opens the menu on a hold stops being the page's, which then neither
+         * drags nor clicks anything with it. Only used when the menu does not follow the press: an exclusive menu
+         * following it takes it already. Defaults to `true`.
+         */
+        consumePress = true;
+        /**
+         * @protected
+         * @description The hold waiting for its release, for a menu that opens on release.
+         */
+        heldBy;
+        /**
+         * @description Whether a press opens the menu: one of the {@link devices} and {@link clickModes}, and, when
+         * another marking menu is already open for the same press, one that may take over from it (see
+         * {@link GradumMarkingMenu.takesOver}). Override it to add rules of your own.
+         * @param {GradumEvent} e - The hold.
+         * @returns {boolean} Whether the menu opens.
+         */
+        canOpen(e) {
+            if (!this.menu || !this.devices.includes(e.inputDevice) || !this.clickModes.includes(e.clickMode))
+                return false;
+            const open = GradumMarkingMenu.current;
+            if (!open || open === this.menu || !open.opener || open.opener === this.element)
+                return true;
+            return GradumMarkingMenu.takesOver(this.element, open.opener);
+        }
+        /**
+         * @description What the menu is opened on (see {@link GradumMarkingMenu.openedOn}). Defaults to the element
+         * carrying the interactor. Override it for something the element stands for.
+         * @param {GradumEvent} e - The hold.
+         * @returns {object} What the menu is opened on.
+         */
+        targetOf(e) {
+            return this.element;
+        }
+        /**
+         * @description Where the menu opens, in viewport coordinates. Defaults to where the press began.
+         * @param {GradumEvent} e - The hold.
+         * @returns {Point} The point to put the menu's anchor at.
+         */
+        positionOf(e) {
+            return e.position;
+        }
+        /**
+         * @description When the menu opens for a device. See {@link openOn}.
+         * @param {InputDevice} device - The device.
+         * @returns {MarkingMenuOpening} `"hold"` or `"release"`.
+         */
+        openingFor(device) {
+            const openOn = this.openOn;
+            if (typeof openOn === "string")
+                return openOn;
+            return openOn?.[core.InputDevice[device]] ?? "hold";
+        }
+        /**
+         * @description Open the menu for a hold, from the element carrying the interactor.
+         * @param {GradumEvent} e - The hold.
+         */
+        open(e) {
+            this.menu.open(this.positionOf(e), { opener: this.element, openedOn: this.targetOf(e) });
+        }
+        longPress(e) {
+            this.heldBy = undefined;
+            if (!this.canOpen(e))
+                return;
+            if (this.openingFor(e.inputDevice) === "release") {
+                this.heldBy = e;
+                return;
+            }
+            this.open(e);
+            if (this.followPress)
+                this.menu.followPress(this.manager);
+            else if (this.consumePress)
+                this.manager.claimPress(this.menu);
+        }
+        drag(e) {
+            if (this.heldBy && core.Point.dist(e.position, this.heldBy.position) > this.strayTolerance)
+                this.heldBy = undefined;
+        }
+        clickEnd(e) {
+            const hold = this.heldBy;
+            this.heldBy = undefined;
+            //Asked again: another menu may have opened for this press since.
+            if (hold && this.canOpen(hold))
+                this.open(hold);
+        }
+    };
+})();
 
 /**
  * @class GradumSelectWheel
@@ -4748,6 +5422,7 @@ exports.GradumIconToggle = GradumIconToggle;
 exports.GradumInput = GradumInput;
 exports.GradumLabelElement = GradumLabelElement;
 exports.GradumMarkingMenu = GradumMarkingMenu;
+exports.GradumMarkingMenuInteractor = GradumMarkingMenuInteractor;
 exports.GradumNumericalInput = GradumNumericalInput;
 exports.GradumPopup = GradumPopup;
 exports.GradumRichElement = GradumRichElement;
@@ -4756,3 +5431,4 @@ exports.GradumSelectElement = GradumSelectElement;
 exports.GradumSelectInputEvent = GradumSelectInputEvent;
 exports.GradumSelectWheel = GradumSelectWheel;
 exports.drawer = drawer;
+exports.lightDismiss = lightDismiss;

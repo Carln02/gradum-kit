@@ -1,7 +1,15 @@
 import {describe, expect, it} from "vitest";
-import {div, gradum, MetadataKey} from "@gradum-kit/core";
+import {define, div, gradum, MetadataKey} from "@gradum-kit/core";
 import {SelectionBoxOperator} from "../selectionBox/selectionBox.operator";
+import {SelectionBox} from "../selectionBox/selectionBox";
 import "../basicTools.types";
+
+//A plain subclass, given to `boxType` without widening its type parameters (TDB-63).
+class FramingBox extends SelectionBox {}
+define(FramingBox, "framing-box");
+class FramingBoxOperator extends SelectionBoxOperator {
+    public boxType = FramingBox;
+}
 
 const framed = () => {
     const element = div({parent: document.body});
@@ -25,6 +33,16 @@ describe("the selection box operator", () => {
         gradum(element).selected = true;
         expect(gradum(element).selected).toBe(true);
         expect(operator.box?.isConnected ?? false).toBe(false);
+        element.remove();
+    });
+
+    it("builds the box from a subclass given to boxType", () => {
+        const element = div({parent: document.body});
+        gradum(element).addOperator(FramingBoxOperator);
+        const operator = gradum(element).getOperator("selectionBox") as FramingBoxOperator;
+        gradum(element).selected = true;
+        expect(operator.box).toBeInstanceOf(FramingBox);
+        gradum(element).selected = false;
         element.remove();
     });
 });

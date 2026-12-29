@@ -88,3 +88,17 @@ describe("drag and drop", () => {
         expect(heard).toEqual(["over", "leave", "over", "drop"]);
     });
 });
+
+describe("a drag-and-drop operator given a group before it is attached", () => {
+    it("keeps the group, and writes it onto its container once attached", () => {
+        const operator = new DragAndDropOperator();
+        operator.group = "cards";
+        expect(operator.group).toBe("cards");
+
+        const container = div({parent: document.body});
+        gradum(container).addOperator(operator);
+        expect((container as any).dragGroup).toBe("cards");
+        expect(operator.group).toBe("cards");
+        container.remove();
+    });
+});

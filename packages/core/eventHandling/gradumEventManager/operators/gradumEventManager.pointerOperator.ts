@@ -1,7 +1,7 @@
 import {GradumOperator} from "../../../mvc/operator/operator";
 import {GradumEventManager} from "../gradumEventManager";
 import {GradumEventManagerModel} from "../gradumEventManager.model";
-import {ActionMode, ClickMode, InputDevice} from "../gradumEventManager.types";
+import {ActionMode, ClickMode, InputDevice, PressClaimHandlers} from "../gradumEventManager.types";
 import {Point} from "../../../datatypes/point/point";
 import {GradumMap} from "../../../datatypes/map/map";
 import {GradumEvent} from "../../events/gradumEvent";
@@ -102,19 +102,68 @@ export class GradumEventManagerPointerOperator extends GradumOperator<GradumEven
         this.model.activePointers.add(id);
         this.model.utils.setClickMode(isTouch ? this.model.activePointers.size : e.button, isTouch);
 
-        //Return if click events are disabled
-        if (!this.element.clickEventsEnabled) return;
+        //Return if click events are disabled, or if the press is already someone's
+        if (!this.element.clickEventsEnabled || this.model.pressClaim) return;
 
         // Fire click start
         this.fireClick(this.model.origins.first, GradumEventName.clickStart);
         this.model.currentAction = ActionMode.click;
 
-        // Long-press timer
+        // Long-press timer. A press that has become a drag, without straying past the tolerance, is still held.
         this.model.utils.setTimer(GradumEventName.longPress, () => {
-            if (this.model.currentAction !== ActionMode.click) return;
-            this.model.currentAction = ActionMode.longPress;
+            if (this.model.currentAction === ActionMode.click) this.model.currentAction = ActionMode.longPress;
+            else if (this.model.currentAction !== ActionMode.drag) return;
             this.fireClick(this.model.origins.first, GradumEventName.longPress);
         }, this.model.longPressDuration);
+    }
+
+    /**
+     * @description Give the press in progress to an owner, for the rest of it: see
+     * {@link GradumEventManager.claimPress}.
+     * @param {object} owner - What claims it.
+     * @param {PressClaimHandlers} [handlers] - What the owner hears of the press from now on.
+     * @returns {boolean} Whether there was a press to claim.
+     */
+    public claim(owner: object, handlers: PressClaimHandlers = {}): boolean {
+        if (!this.model.activePointers.size) return false;
+        this.model.utils.clearTimer(GradumEventName.longPress);
+        //What the rest of the page started, it sees end.
+        if (!this.model.pressClaim) {
+            const positions = this.model.positions ?? this.model.previousPositions;
+            if (this.model.currentAction === ActionMode.drag && this.element.dragEventsEnabled)
+                this.fireDrag(positions, GradumEventName.dragEnd);
+            if (this.model.currentAction !== ActionMode.none && this.element.clickEventsEnabled)
+                this.fireClick(this.model.origins.first, GradumEventName.clickEnd);
+        }
+        this.model.currentAction = ActionMode.none;
+        this.model.pressClaim = {...handlers, owner};
+        return true;
+    }
+
+    /**
+     * @protected
+     * @description Forget a lifted or cancelled pointer, and the press once its last pointer is gone.
+     * @param {number} id - The pointer's id.
+     */
+    protected forgetPointer(id: number) {
+        this.model.origins.delete(id);
+        this.model.previousPositions.delete(id);
+        this.model.activePointers.delete(id);
+        if (this.model.activePointers.size) return;
+        this.model.currentAction = ActionMode.none;
+        this.model.currentClick = ClickMode.none;
+        this.model.pressClaim = undefined;
+    }
+
+    /**
+     * @protected
+     * @description How far the pointer can stray and still make a long press, for the current input device.
+     * @returns {number} The distance, in pixels.
+     */
+    protected get longPressTolerance(): number {
+        const tolerance = this.model.longPressTolerance;
+        if (typeof tolerance === "number") return tolerance;
+        return tolerance?.[InputDevice[this.model.inputDevice]] ?? this.model.moveThreshold;
     }
 
     protected pointerMoveFn(e: PointerEvent) {
@@ -134,6 +183,19 @@ export class GradumEventManagerPointerOperator extends GradumOperator<GradumEven
 
         // Only update the current pointer's position (others remain tracked from prior moves)
         this.model.positions.set(e.pointerId, new Point(e.clientX, e.clientY));
+
+        //Strayed too far to be held
+        const origin = this.model.origins.get(e.pointerId);
+        if (origin && Point.dist(this.model.positions.get(e.pointerId), origin) > this.longPressTolerance)
+            this.model.utils.clearTimer(GradumEventName.longPress);
+
+        //A claimed press goes to its owner alone
+        const claim = this.model.pressClaim;
+        if (claim && this.model.activePointers.has(e.pointerId)) {
+            claim.onMove?.(this.model.positions.get(e.pointerId), e);
+            this.model.previousPositions.set(e.pointerId, this.model.positions.get(e.pointerId)!);
+            return;
+        }
 
         // Clear cached target origin, and the hit targets grabbed with it, if not dragging
         if (this.model.currentAction !== ActionMode.drag) {
@@ -210,6 +272,14 @@ export class GradumEventManagerPointerOperator extends GradumOperator<GradumEven
         this.model.positions = new GradumMap<number, Point>();
         this.model.positions.set(e.pointerId, new Point(e.clientX, e.clientY));
 
+        //A claimed press goes to its owner alone
+        const claim = this.model.pressClaim;
+        if (claim) {
+            if (this.model.activePointers.has(e.pointerId)) claim.onRelease?.(this.model.positions.get(e.pointerId), e);
+            this.forgetPointer(e.pointerId);
+            return;
+        }
+
         //If action was drag --> fire drag end
         if (this.model.currentAction === ActionMode.drag && this.element.dragEventsEnabled) {
             this.fireDrag(this.model.positions, GradumEventName.dragEnd);
@@ -244,6 +314,13 @@ export class GradumEventManagerPointerOperator extends GradumOperator<GradumEven
 
         this.model.positions = new GradumMap<number, Point>();
         this.model.positions.set(e.pointerId, new Point(e.clientX, e.clientY));
+
+        const claim = this.model.pressClaim;
+        if (claim) {
+            claim.onCancel?.(e);
+            this.forgetPointer(e.pointerId);
+            return;
+        }
 
         if (this.model.currentAction === ActionMode.drag && this.element.dragEventsEnabled)
             this.fireDrag(this.model.positions, GradumEventName.dragEnd);

@@ -9,6 +9,7 @@ import {GradumEmitter} from "../../mvc/emitter/emitter";
 import {GradumModel} from "../../mvc/model/model";
 import {GradumView} from "../../mvc/view/view";
 import {gradum} from "../gradumFunctions";
+import {provideElementModels} from "../../decorators/reactivity/reactivity";
 import {MvcGenerationProperties, MvcInstanceOrConstructor, MvcProperties} from "./mvc.types";
 
 /**
@@ -18,6 +19,12 @@ import {MvcGenerationProperties, MvcInstanceOrConstructor, MvcProperties} from "
  */
 export const MvcFields = ["metadata", "model", "view", "emitter", "operators", "handlers", "interactors", "tools", "constrainers"];
 const utils = new MvcFunctionsUtils();
+
+//A model made for a data signal goes on the element, where its pieces share it.
+provideElementModels({
+    get: element => utils.peek(element)?.model,
+    set: (element, model) => {gradum(element).model = model;}
+});
 
 //The pieces initialized as they were added to a plain element, which the element's initialization pass skips.
 const initializedPieces = new WeakSet<object>();
@@ -117,8 +124,17 @@ export function setupMvcFunctions() {
             if (!this.element) return;
             const mvc = utils.data(this.element);
             const previous = mvc.view;
-            const next: GradumView = value ? utils.generateInstance(value, this.element) : undefined;
+            const next: GradumView = value ? utils.generateInstance(value) : undefined;
             if (previous === next) return;
+            //A view is in one place at a time: one that is another element's view is taken off it first.
+            const elsewhere = next?.element;
+            if (elsewhere && elsewhere !== utils.host(this.element)) {
+                const name = (next.constructor?.name ?? "").replace(/^_+/, "") || "A view";
+                console.warn(`Gradum: ${name}, already the view of another element, is being made the view of a new `
+                    + `one. It is moved: taken off the first, then attached here.`);
+                const owner = utils.peek(elsewhere) ? elsewhere : (elsewhere as any).element;
+                if (utils.peek(owner)?.view === next) gradum(owner).view = undefined;
+            }
 
             //Operators and interactors may have put their UI inside the previous view's elements, or read them in
             //effects, so they are rebuilt along with the new view.
@@ -156,7 +172,11 @@ export function setupMvcFunctions() {
         set(this: GradumSelector, value) {
             if (!this.element) return;
             const mvc = utils.data(this.element);
-            if (!mvc.model) return;
+            //An element with no model is given a plain one to hold its data, only once it has data to hold.
+            if (!mvc.model) {
+                if (value !== undefined) this.model = GradumModel.create({data: value});
+                return;
+            }
             mvc.model.data = value;
         },
         configurable: true, enumerable: true,
@@ -284,7 +304,9 @@ export function setupMvcFunctions() {
             try {this[key] = value;} catch {}
         }
         if (!mvc.emitter) mvc.emitter = new GradumEmitter();
-        if (properties.data && mvc.model) mvc.model.setDataWithoutInitializing(properties.data);
+        //An element with no model is given a plain one to hold its data, only once it has data to hold.
+        if (properties.data && !mvc.model) this.model = GradumModel.create({data: properties.data});
+        else if (properties.data) mvc.model.setDataWithoutInitializing(properties.data);
         if (properties.initialize === undefined || properties.initialize) this.initializeMvc();
         return this;
     };
@@ -298,16 +320,22 @@ export function setupMvcFunctions() {
         //Each UI phase runs across the view and every operator before the next starts, so an operator's
         //layout can use the elements the view (or another operator) created.
         //Pieces already initialized — added to a plain element, which initializes them on the spot — are skipped.
-        const pending = (piece: object) => piece && !initializedPieces.has(piece);
-        const uiPieces = [mvc.view, ...mvc.operators.values(), ...mvc.interactors.values(),
+        //Read again until none is left: a piece can add others as it initializes, such as a view adding an
+        //interactor from its `setupUIListeners`, and those belong to this pass too, phases and all.
+        const done = new Set<object>();
+        const pending = (piece: object) => piece && !initializedPieces.has(piece) && !done.has(piece);
+        const pendingUiPieces = () => [mvc.view, ...mvc.operators.values(), ...mvc.interactors.values(),
             ...mvc.tools.values(), ...mvc.constrainers.values()].filter(pending);
-        uiPieces.forEach(piece => piece.initializeUIElements?.());
-        uiPieces.forEach(piece => piece.initializeUILayout?.());
-        uiPieces.forEach(piece => piece.initialize());
         //Before the model's own initialize, so that anything it does can rely on its handlers being live.
-        mvc.model?.handlers.forEach(handler => {
-            if (pending(handler)) handler.initialize?.();
-        });
+        const pendingHandlers = () => [...(mvc.model?.handlers.values() ?? [])].filter(pending);
+        for (let uiPieces = pendingUiPieces(), handlers = pendingHandlers(); uiPieces.length || handlers.length;
+             uiPieces = pendingUiPieces(), handlers = pendingHandlers()) {
+            [...uiPieces, ...handlers].forEach(piece => done.add(piece));
+            uiPieces.forEach(piece => piece.initializeUIElements?.());
+            uiPieces.forEach(piece => piece.initializeUILayout?.());
+            uiPieces.forEach(piece => piece.initialize());
+            handlers.forEach(handler => handler.initialize?.());
+        }
         mvc.model?.initialize();
         mvc.initialized = true;
         return this;
@@ -371,6 +399,38 @@ export function setupMvcFunctions() {
      * which detaches it and puts the new piece in its place.
      * @returns {boolean} Whether the element now has the piece, or one of its class or a subclass, at that key.
      */
+    /**
+     * @internal
+     * @function movePiece
+     * @description Take a piece off the element or model it is attached to, when it is being attached somewhere else,
+     * with a warning: a piece belongs to one component at a time. Nothing is done for a piece attached nowhere, or
+     * already where it is going.
+     * @param {object} element - The element the piece is being attached to.
+     * @param {string} kind - The piece's role ("operator", "handler", ...).
+     * @param {any} piece - The piece.
+     */
+    function movePiece(element: object, kind: string, piece: any) {
+        const name = (piece.constructor?.name ?? "").replace(/^_+/, "") || "A piece";
+        const warn = () => console.warn(`Gradum: ${name}, already attached to another component, is being attached `
+            + `to a new one. It is moved: taken off the first, then attached here. To give each its own, create one `
+            + `for each, or use ${name}.curry(...) where a class is expected.`);
+        if (kind === "handler") {
+            const model = utils.data(element).model;
+            const previous = piece.model;
+            if (!previous || previous === model || previous.handlers?.get(piece.keyName) !== piece) return;
+            warn();
+            piece.detach?.();
+            previous.handlers.delete(piece.keyName);
+            piece.model = undefined;
+            return;
+        }
+        const previous = piece.element;
+        if (!previous || previous === utils.host(element)) return;
+        warn();
+        //Recorded under the raw node for a proxied element, whose wrapper is what the piece was given.
+        utils.removeInstance(utils.peek(previous) ? previous : (previous as any).element, kind, piece);
+    }
+
     function attachPiece(element: object, kind: string, piece: any, replace: boolean): boolean {
         if (!element || !piece) return false;
         const data = utils.data(element);
@@ -387,7 +447,7 @@ export function setupMvcFunctions() {
             if (key !== undefined && mapOf().get(key) instanceof piece) return true;
         }
 
-        const instance = utils.generateInstance<any>(piece, kind === "handler" ? undefined : element);
+        const instance = utils.generateInstance<any>(piece);
         if (!instance) return false;
         if (!instance.keyName) instance.keyName = utils.extractClassEssenceName(element, instance.constructor, suffix);
 
@@ -404,6 +464,9 @@ export function setupMvcFunctions() {
                 return false;
             }
         }
+
+        //A piece is in one place at a time: one attached elsewhere is taken off there first.
+        movePiece(element, kind, instance);
 
         mapOf().set(instance.keyName, instance);
         utils["update" + suffix](element, instance);

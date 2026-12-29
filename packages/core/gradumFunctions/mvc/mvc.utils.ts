@@ -9,7 +9,7 @@ import {GradumConstrainer} from "../../mvc/constrainer/constrainer";
 import {KeyType} from "../../types/basic.types";
 import {GradumHandler} from "../../mvc/handler/handler";
 import {MvcManyInstancesOrConstructors} from "./mvc.types";
-import {disposeEffect, initializeEffects} from "../../decorators/reactivity/reactivity";
+import {disposeEffect, initializeEffects, applyHeldData} from "../../decorators/reactivity/reactivity";
 
 /**
  * @internal
@@ -110,8 +110,10 @@ export class MvcFunctionsUtils {
         if (!view || !element) return;
         const mvc = this.peek(element);
         if (!mvc) return;
+        view.element = attach ? this.host(element) : undefined;
         view.emitter = attach ? mvc.emitter : undefined;
         view.model = attach ? mvc.model : undefined;
+        if (attach) applyHeldData(view);
     }
 
     public updateEmitter(element: object, emitter: GradumEmitter, attach: boolean = true) {
@@ -125,9 +127,11 @@ export class MvcFunctionsUtils {
         if (!operator || !element) return;
         const mvc = this.peek(element);
         if (!mvc) return;
+        operator.element = attach ? this.host(element) : undefined;
         operator.emitter = attach ? mvc.emitter : undefined;
         operator.model = attach ? mvc.model : undefined;
         operator.view = attach ? mvc.view : undefined;
+        if (attach) applyHeldData(operator);
     }
 
     public updateHandler(element: object, handler: GradumHandler, attach: boolean = true) {
@@ -141,27 +145,33 @@ export class MvcFunctionsUtils {
         if (!element || !interactor) return;
         const mvc = this.peek(element);
         if (!mvc) return;
+        interactor.element = attach ? this.host(element) : undefined;
         interactor.model = attach ? mvc.model : undefined;
         interactor.view = attach ? mvc.view : undefined;
         interactor.emitter = attach ? mvc.emitter : undefined;
+        if (attach) applyHeldData(interactor);
     }
 
     public updateTool(element: object, tool: GradumTool, attach: boolean = true) {
         if (!element || !tool) return;
         const mvc = this.peek(element);
         if (!mvc) return;
+        tool.element = attach ? this.host(element) : undefined;
         tool.model = attach ? mvc.model : undefined;
         tool.view = attach ? mvc.view : undefined;
         tool.emitter = attach ? mvc.emitter : undefined;
+        if (attach) applyHeldData(tool);
     }
 
     public updateConstrainer(element: object, constrainer: GradumConstrainer, attach: boolean = true) {
         if (!element || !constrainer) return;
         const mvc = this.peek(element);
         if (!mvc) return;
+        constrainer.element = attach ? this.host(element) : undefined;
         constrainer.model = attach ? mvc.model : undefined;
         constrainer.view = attach ? mvc.view : undefined;
         constrainer.emitter = attach ? mvc.emitter : undefined;
+        if (attach) applyHeldData(constrainer);
     }
 
     public linkPieces(element: object) {
@@ -243,14 +253,23 @@ export class MvcFunctionsUtils {
         map.delete(key);
     }
 
-    public generateInstance<Type>(data: MvcManyInstancesOrConstructors<Type>, element?: object): Type {
+    public generateInstance<Type>(data: MvcManyInstancesOrConstructors<Type>): Type {
         if (!data) return undefined;
-        // If element is a raw DOM node backing a GradumProxiedElement, pass the wrapper instead so
-        // that view/operator/etc. constructors receive the public class instance (e.g. FlowEntry)
-        // rather than the internal <g> element.
-        const effectiveElement = element?.[proxyWrapperSymbol] ?? element;
-        if (typeof data === "function") return new (data as any)(effectiveElement ? {element: effectiveElement} : undefined);
+        if (typeof data === "function") return new (data as any)();
         return data as Type;
+    }
+
+    /**
+     * @protected
+     * @function host
+     * @description The object a piece of an element is given as its `element`: the element itself, or, for the raw
+     * node behind a {@link GradumProxiedElement}, the wrapper, so pieces see the public class (such as `FlowEntry`)
+     * rather than the internal node.
+     * @param {object} element - The element the piece is attached to.
+     * @returns {object} The object to give the piece.
+     */
+    public host(element: object): object {
+        return element?.[proxyWrapperSymbol] ?? element;
     }
 
     /**
