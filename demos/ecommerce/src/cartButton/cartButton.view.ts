@@ -34,7 +34,9 @@ export class CartButtonView extends GradumView<CartButton> {
      * the button, so the button takes it away itself when it goes — see {@link CartButton.destroy}.
      */
     public popup: GradumPopup;
-    protected popupOpen: boolean = false;
+    protected get popupOpen(): boolean {
+        return gradum(this.popup).isShown;
+    }
 
     protected setupUIElements() {
         super.setupUIElements();
@@ -76,16 +78,10 @@ export class CartButtonView extends GradumView<CartButton> {
         });
         gradum(this.incrementButton).on(DefaultEventName.click, () => this.element.onIncrement.fire());
         gradum(this.decrementButton).on(DefaultEventName.click, () => this.element.onDecrement.fire());
-
-        //Anywhere else closes it, as a dropdown's would.
-        gradum(document.body).on(DefaultEventName.click, event => {
-            const target = event.target as Node;
-            if (this.popupOpen && !this.popup.contains(target) && !this.addFace.contains(target)) this.openPopup(false);
-        }, {capture: true});
     }
 
+    //A press anywhere else closes it through the popup's own dismissal, as a dropdown's would.
     protected openPopup(open: boolean) {
-        this.popupOpen = open;
         this.popup.show(open);
     }
 

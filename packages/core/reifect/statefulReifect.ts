@@ -107,9 +107,13 @@ class StatefulReifect<State extends string | number | symbol = any, ClassType ex
      * - `total: number`: the total number of objects in the applied list.
      * - `object: ClassType`: the object itself.
      */
-    @auto({setIfUndefined: true, preprocessValue: function (value) {return this.normalizePropertyConfig(this.properties, value)}})
-    public set properties(value: PropertyConfig<PartialRecord<keyof ClassType, any>, State, ClassType>) {}
-    public get properties(): PartialRecord<State, ReifectInterpolator<PartialRecord<keyof ClassType, any>, ClassType>> {return}
+    public set properties(value: PropertyConfig<PartialRecord<keyof ClassType, any>, State, ClassType>) {
+        this.configs.properties = this.normalizePropertyConfig(this.config("properties"), value);
+    }
+
+    public get properties(): PartialRecord<State, ReifectInterpolator<PartialRecord<keyof ClassType, any>, ClassType>> {
+        return this.config("properties");
+    }
 
     /**
      * @description The styles to be assigned to the objects (only if they are eligible elements). It could take:
@@ -124,9 +128,13 @@ class StatefulReifect<State extends string | number | symbol = any, ClassType ex
      * - `total: number`: the total number of objects in the applied list.
      * - `object: ClassType`: the object itself.
      */
-    @auto({setIfUndefined: true, preprocessValue: function (value) {return this.normalizePropertyConfig(this.styles, value)}})
-    public set styles(value: PropertyConfig<StylesType, State, ClassType>) {}
-    public get styles(): PartialRecord<State, ReifectInterpolator<StylesType, ClassType>> {return}
+    public set styles(value: PropertyConfig<StylesType, State, ClassType>) {
+        this.configs.styles = this.normalizePropertyConfig(this.config("styles"), value);
+    }
+
+    public get styles(): PartialRecord<State, ReifectInterpolator<StylesType, ClassType>> {
+        return this.config("styles");
+    }
 
     /**
      * @description The classes to be assigned to the objects (only if they are eligible elements). It could take:
@@ -143,9 +151,13 @@ class StatefulReifect<State extends string | number | symbol = any, ClassType ex
      * - `total: number`: the total number of objects in the applied list.
      * - `object: ClassType`: the object itself.
      */
-    @auto({setIfUndefined: true, preprocessValue: function (value) {return this.normalizePropertyConfig(this.classes, value)}})
-    public set classes(value: PropertyConfig<string | string[], State, ClassType>) {}
-    public get classes(): PartialRecord<State, ReifectInterpolator<string | string[], ClassType>> {return}
+    public set classes(value: PropertyConfig<string | string[], State, ClassType>) {
+        this.configs.classes = this.normalizePropertyConfig(this.config("classes"), value);
+    }
+
+    public get classes(): PartialRecord<State, ReifectInterpolator<string | string[], ClassType>> {
+        return this.config("classes");
+    }
 
     /**
      * @description The object that should replace (in the DOM as well if eligible) the attached objects. It could take:
@@ -160,9 +172,31 @@ class StatefulReifect<State extends string | number | symbol = any, ClassType ex
      * - `total: number`: the total number of objects in the applied list.
      * - `object: ClassType`: the object itself.
      */
-    @auto({setIfUndefined: true, preprocessValue: function (value) {return this.normalizePropertyConfig(this.replaceWith, value)}})
-    public set replaceWith(value: PropertyConfig<ClassType, State, ClassType>) {}
-    public get replaceWith(): PartialRecord<State, ReifectInterpolator<ClassType, ClassType>> {return}
+    public set replaceWith(value: PropertyConfig<ClassType, State, ClassType>) {
+        this.configs.replaceWith = this.normalizePropertyConfig(this.config("replaceWith"), value);
+    }
+
+    public get replaceWith(): PartialRecord<State, ReifectInterpolator<ClassType, ClassType>> {
+        return this.config("replaceWith");
+    }
+
+    /**
+     * @protected
+     * @description The per-state configuration of each field, as set through {@link properties}, {@link styles},
+     * {@link classes} and {@link replaceWith}.
+     */
+    protected configs: {[Field in typeof StatefulReifect.fields[number]]?: PartialRecord<State, ReifectInterpolator<any, ClassType>>} = {};
+
+    /**
+     * @protected
+     * @description The per-state configuration of a field, read here rather than through its public accessor,
+     * which a subclass may present differently, as {@link Reifect} does without states.
+     * @param {"properties" | "classes" | "styles" | "replaceWith"} field - The field.
+     * @returns {PartialRecord<State, ReifectInterpolator<any, ClassType>>} An interpolator per state.
+     */
+    protected config(field: typeof StatefulReifect.fields[number]): PartialRecord<State, ReifectInterpolator<any, ClassType>> {
+        return this.configs[field] ??= {};
+    }
 
     /**
      * @description Creates an instance of StatefulReifier.
@@ -779,7 +813,7 @@ class StatefulReifect<State extends string | number | symbol = any, ClassType ex
             const total = data.total ?? 1;
 
             for (const field of StatefulReifect.fields) {
-                const rawValue = this.normalizePropertyConfig(this[field], override?.[field]);
+                const rawValue = this.normalizePropertyConfig(this.config(field), override?.[field]);
                 if (!data.resolvedValues[field]) data.resolvedValues[field] = {};
                 for (const state of this.states) {
                     const resolved = rawValue[state]?.(index, total, object);
@@ -826,10 +860,10 @@ class StatefulReifect<State extends string | number | symbol = any, ClassType ex
     public clone(): StatefulReifect<State, ClassType> {
         return new StatefulReifect<State, ClassType>({
             states: this.states,
-            properties: this.properties,
-            classes: this.classes,
-            styles: this.styles,
-            replaceWith: this.replaceWith,
+            properties: this.config("properties"),
+            classes: this.config("classes"),
+            styles: this.config("styles"),
+            replaceWith: this.config("replaceWith"),
         });
     }
 

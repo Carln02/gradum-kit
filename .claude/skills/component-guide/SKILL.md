@@ -1363,7 +1363,9 @@ innermost answers a press or Escape, so one press closes one layer, and the inne
 one also closes the ones below it, stopping at the first the press is inside. Escape always closes one layer.
 `GradumPopup` uses it (`dismissible`, `dismissOnEscape`, `nested`, `dismissOpeners`, off by default, and an
 overridable `isInside(e)`, which counts its anchor as inside). A `GradumMarkingMenu` nests in what its `opener` is
-inside, with `dismissOpeners` on by default. A popup opened from an entry of
+inside, with `dismissOpeners` on by default. `GradumButtonPopup` and `GradumDropdown` toggle their popup and leave outside presses
+to the popup's dismissal, so they nest inside popups and in each other, and close one at a time. Their
+`popupOpen` reads whether the popup is shown, however it was closed. A popup opened from an entry of
 another popup nests in it through its anchor, although both sit in the shared popup container.
 
 **Marking menus.** `GradumMarkingMenu` lays out its entries on a ring and answers which one is in a direction.

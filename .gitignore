@@ -4,3 +4,4 @@ node_modules/
 testing/
 link.svg
 .DS_Store
+/todo.md

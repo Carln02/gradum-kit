@@ -1,7 +1,11 @@
 import {ReactivityUtils} from "./reactivity.utils";
 import {SignalBox, SignalEntry} from "./reactivity.types";
-import {getDeclaringPrototype, getFirstDescriptorInChain} from "../../utils/dataManipulation/prototype";
+import {getDeclaringPrototype, getFirstDescriptorInChain, markStandIn} from "../../utils/dataManipulation/prototype";
 import {isUndefined} from "../../utils/dataManipulation/misc";
+
+//Which `@signal` made each signal entry, by its backing key. One instance holds one entry per key, while a getter or
+//setter can be a signal at several levels of a hierarchy, each calling the next through `super`.
+const entryOwners = new WeakMap<object, symbol>();
 
 /**
  * @internal
@@ -71,8 +75,8 @@ export class SignalUtils {
         /**
          * Where the decorated accessor was written, which is not always where its initializer runs: the
          * initializer runs for instances of subclasses too, and those name their own prototype. Looked up
-         * once, on the first instance built — after that the descriptor has been replaced by the wrapper,
-         * and {@link getDeclaringPrototype} has nothing left to recognise it by.
+         * once, on the first instance built. A wrapper another decorator installed over the member, such as
+         * `@auto`'s, still leads {@link getDeclaringPrototype} to it.
          */
         let declaredOn: object;
 
@@ -128,6 +132,7 @@ export class SignalUtils {
 
                 if (kind === "field" && !customGetter && !baseGetter) self[backingKey] = self[key];
                 entry = utils.createSignalEntry<Value>(undefined, self, key, () => read.call(self), (v) => write.call(self, v), {diffOnWrite});
+                entryOwners.set(entry, backingKey);
                 if (kind === "field") delete self[key];
                 return entry;
             };
@@ -192,18 +197,26 @@ export class SignalUtils {
                 if (typeof descriptor.get === "function") customGetter = descriptor.get;
                 if (typeof descriptor.set === "function") customSetter = descriptor.set;
 
+                const get = function (this: any) {
+                    const e = ensureEntry(this, !customGetter && !baseGetter);
+                    utils.track(e);
+                    return read.call(this);
+                };
+                const set = function (this: any, v: Value) {
+                    const e = ensureEntry(this, !customGetter && !baseGetter);
+                    //Reached through `super` from a subclass's signal, which owns the entry and announces the change
+                    //once its own setter is done: this level's setter runs as written, without going round again.
+                    if (entryOwners.get(e) !== backingKey) return write.call(this, v);
+                    e.set(v);
+                };
+                for (const original of [value as Function, descriptor.get, descriptor.set]) {
+                    markStandIn(get, original);
+                    markStandIn(set, original);
+                }
                 Object.defineProperty(declaredOn, key, {
                     configurable: descriptor?.configurable ?? true,
                     enumerable: !!descriptor?.enumerable,
-                    get: function (this: any) {
-                        const e = ensureEntry(this, !customGetter && !baseGetter);
-                        utils.track(e);
-                        return read.call(this);
-                    },
-                    set: function (this: any, v: Value) {
-                        const e = ensureEntry(this, !customGetter && !baseGetter);
-                        e.set(v);
-                    },
+                    get, set,
                 });
             }
 

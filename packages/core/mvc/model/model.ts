@@ -1578,7 +1578,7 @@ class GradumModel<
         const properties: any = lastEntry !== null && typeof lastEntry === "object" ? lastEntry : {};
         const keys = args.slice(0, lastEntry !== null && typeof lastEntry === "object" ? -1 : undefined) as KeyType[];
         if (keys.length === 0) return [this] as GradumModel[];
-        gradum(properties).applyDefaults({bubbleChanges: this.bubbleChanges, enabledCallbacks: this.enabledCallbacks});
+        gradum(properties, true).applyDefaults({bubbleChanges: this.bubbleChanges, enabledCallbacks: this.enabledCallbacks});
         return this.nestRecur(keys, properties);
     }
 

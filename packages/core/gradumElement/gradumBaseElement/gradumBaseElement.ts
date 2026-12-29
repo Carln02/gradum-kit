@@ -47,7 +47,7 @@ class GradumBaseElement {
      */
     protected static customCreate(properties: object): object {
         const prototypeChain = getPrototypeChain(this);
-        for (const prototype of prototypeChain) gradum(properties).applyDefaults(prototype["defaultProperties"] ?? {});
+        for (const prototype of prototypeChain) gradum(properties, true).applyDefaults(prototype["defaultProperties"] ?? {});
         const obj = new this();
         gradum(obj).setProperties(properties);
         return obj;

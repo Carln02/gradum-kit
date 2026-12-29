@@ -81,6 +81,33 @@ function getLastPrototypeInChainWith(object: object, key: PropertyKey): any {
     return result;
 }
 
+//The functions decorators installed in place of a member's own, mapped to the functions each stands in for.
+const standIns = new WeakMap<Function, Function[]>();
+
+/**
+ * @internal
+ * @function markStandIn
+ * @description Record that a function a decorator installs takes the place of a member's own, so that
+ * {@link getDeclaringPrototype} still finds where the member was declared once it is installed. Lets decorators
+ * stacked on one member each find the class it was written on.
+ * @param {Function} standIn - The function installed: a wrapper getter, setter or method.
+ * @param {Function} member - The function it takes the place of.
+ */
+export function markStandIn(standIn: Function, member: Function) {
+    if (typeof standIn !== "function" || typeof member !== "function" || standIn === member) return;
+    const members = standIns.get(standIn) ?? [];
+    if (!members.includes(member)) members.push(member);
+    standIns.set(standIn, members);
+}
+
+//Whether a function is the member, or installed in its place, at any depth.
+const standsFor = (candidate: Function, member: Function, seen = new Set<Function>()): boolean => {
+    if (!candidate || seen.has(candidate)) return false;
+    if (candidate === member) return true;
+    seen.add(candidate);
+    return (standIns.get(candidate) ?? []).some(original => standsFor(original, member, seen));
+};
+
 /**
  * @function getDeclaringPrototype
  * @group Utilities
@@ -97,9 +124,11 @@ function getLastPrototypeInChainWith(object: object, key: PropertyKey): any {
  * The search starts at `object` itself, unlike {@link getFirstPrototypeInChainWith}, and stops before
  * `Object.prototype`.
  *
- * *Note: the answer is only available while the member is still in place. Once something has redefined the
- * property — a decorator installing a wrapper over it, say — the function is nowhere in the chain and the
- * result is `undefined`, so look it up before replacing anything.*
+ * A wrapper a decorator of this kit installed over the member still counts as the member, so decorators
+ * stacked on one member each find it.
+ *
+ * *Note: once something else has redefined the property, the function is nowhere in the chain and the result
+ * is `undefined`, so look it up before replacing anything.*
  * @param {object} object - The object or prototype to search from.
  * @param {PropertyKey} key - The property the function is defined under.
  * @param {Function} member - The function to look for: a getter, a setter, or a method.
@@ -109,8 +138,8 @@ function getDeclaringPrototype(object: object, key: PropertyKey, member: Functio
     let currentObject: any = object;
     while (currentObject && currentObject !== Object.prototype) {
         const descriptor = Object.getOwnPropertyDescriptor(currentObject, key);
-        if (descriptor && (descriptor.get === member || descriptor.set === member
-            || descriptor.value === member)) return currentObject;
+        if (descriptor && (standsFor(descriptor.get, member) || standsFor(descriptor.set, member)
+            || standsFor(descriptor.value, member))) return currentObject;
         currentObject = Object.getPrototypeOf(currentObject);
     }
     return undefined;

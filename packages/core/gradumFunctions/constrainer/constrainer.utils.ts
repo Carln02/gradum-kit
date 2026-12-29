@@ -268,7 +268,7 @@ export class ConstrainerFunctionsUtils {
 
     public setupConstrainerCallbackProperties(element: object, properties: ConstrainerCallbackProperties) {
         if (element instanceof GradumSelector) element = element.element;
-        gradum(properties).applyDefaults({
+        gradum(properties, true).applyDefaults({
             constrainerHost: element,
             constrainer: element ? this.getDefaultConstrainer(element, false) : undefined,
             manager: GradumEventManager.instance,

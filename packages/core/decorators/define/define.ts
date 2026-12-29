@@ -152,7 +152,7 @@ function applyDefine<T extends { new(...args: any[]): HTMLElement }>(
             enumerable: false,
             writable: true,
             value: function (this: any, properties: GradumElementProperties = {}) {
-                gradum(properties).applyDefaults({tag: elementName, ...(this.defaultProperties ?? {})});
+                gradum(properties, true).applyDefaults({tag: elementName, ...(this.defaultProperties ?? {})});
                 return originalCreate.call(this, properties);
             }
         });

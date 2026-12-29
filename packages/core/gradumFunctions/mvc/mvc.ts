@@ -300,7 +300,7 @@ export function setupMvcFunctions() {
 
     GradumSelector.prototype.setMvc = function (this: GradumSelector, properties: MvcGenerationProperties): GradumSelector {
         const mvc = utils.data(this.element);
-        for (const [key, value] of Object.entries(gradum(properties).extract(MvcFields))) {
+        for (const [key, value] of Object.entries(gradum(properties, true).extract(MvcFields))) {
             try {this[key] = value;} catch {}
         }
         if (!mvc.emitter) mvc.emitter = new GradumEmitter();

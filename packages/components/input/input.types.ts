@@ -37,8 +37,20 @@ import {GradumInput} from "./input";
  * @property {ValueType} [value] - Initial value of the field.
  * @property {string} [type] - Value of the input's `type` attribute.
  * @property {string} [placeholder] - Text shown while the field is empty.
+ * @property {string} [name] - The field's name, as submitted with a form. Defaults to a random one.
  * @property {string} [pattern] - Value of the input's `pattern` attribute.
  * @property {string} [size] - Value of the input's `size` attribute.
+ * @property {string} [autocomplete] - What the browser may fill the field with, such as `"email"`, or `"off"`.
+ * @property {string} [inputMode] - Which virtual keyboard to show, such as `"numeric"`.
+ * @property {number} [minLength] - The fewest characters accepted.
+ * @property {number} [maxLength] - The most characters that can be typed.
+ * @property {boolean} [readOnly] - Whether the value can be read and selected but not edited.
+ * @property {boolean} [disabled] - Whether the field is disabled: greyed out, unfocusable and left out of a form.
+ * @property {boolean} [required] - Whether a form needs the field filled in.
+ * @property {boolean} [spellcheck] - Whether the browser checks the field's spelling.
+ * @property {number} [rows] - Visible lines, for a `textarea`.
+ * @property {number} [cols] - Visible width in characters, for a `textarea`.
+ * Each of these is set on the inner field, and stays readable and writable on the input.
  */
 type GradumInputProperties<
     InputTag extends "input" | "textarea" = "input",
@@ -65,8 +77,19 @@ type GradumInputProperties<
     value?: ValueType,
     type?: string,
     placeholder?: string,
+    name?: string,
     pattern?: string,
-    size?: string
+    size?: string,
+    autocomplete?: string,
+    inputMode?: string,
+    minLength?: number,
+    maxLength?: number,
+    readOnly?: boolean,
+    disabled?: boolean,
+    required?: boolean,
+    spellcheck?: boolean,
+    rows?: number,
+    cols?: number,
 };
 
 

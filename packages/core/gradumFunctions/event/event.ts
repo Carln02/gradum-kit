@@ -190,7 +190,7 @@ export function setupEventFunctions() {
         if (!type) return Propagation.propagate;
 
         if (!options) options = {};
-        gradum(options).applyDefaults({checkConstrainers: true, solveConstrainers: true});
+        gradum(options, true).applyDefaults({checkConstrainers: true, solveConstrainers: true});
 
         const activeTool = toolName ?? manager.getCurrentToolName();
         //An interact event accompanies another input event. Checkers are told which, and solving is left to that

@@ -636,7 +636,7 @@ class GradumEventManager<ToolType extends string = string> extends GradumBaseEle
      */
     public setTool(tool: Node, type: ClickMode, options: SetToolOptions = {}) {
         if (!isUndefined(tool) && !$(tool).isTool(this)) return;
-        gradum(options).applyDefaults({select: true, activate: true, setAsNoAction: type == ClickMode.left});
+        gradum(options, true).applyDefaults({select: true, activate: true, setAsNoAction: type == ClickMode.left});
 
         //Get previous tool
         const previousTool = this.model.currentTools.get(type);

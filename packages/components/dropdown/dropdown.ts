@@ -1,3 +1,4 @@
+import {showPopupFrom} from "../popup/popup.showFrom";
 import {GradumButton} from "../button/button";
 import "./dropdown.css";
 import {GradumSelect} from "../select/select";
@@ -50,7 +51,14 @@ class GradumDropdown<
         onEntryClicked: () => this.openPopup(false)
     }) as any;
 
-    private popupOpen: boolean = false;
+    /**
+     * @readonly
+     * @description Whether the popup is shown, however it was shown or hidden: by the selector, by picking an
+     * entry, by a press outside it, by the Escape key, or by code of your own.
+     */
+    public get popupOpen(): boolean {
+        return !!this.popup && gradum(this.popup).isShown;
+    }
 
     /**
      * @description The tag used to build the selector element that shows the current selection.
@@ -112,6 +120,8 @@ class GradumDropdown<
         this.installedPopup = value;
 
         if (value instanceof GradumPopup) value.anchor = this.selector;
+        //Hidden until the selector opens it, as a popup starts out.
+        else if (value) gradum(value).show(false);
         gradum(value).addClass(this.popupClasses);
         //Before the old one is destroyed, so the entries are carried across rather than taken down with it.
         this.select.parent = value;
@@ -129,19 +139,15 @@ class GradumDropdown<
      */
     private installedPopup: HTMLElement;
 
+    //A press outside the popup closes it through the popup's own dismissal, which also lets a popup opened from
+    //inside it stay open, and closes them one at a time.
     public initialize() {
         super.initialize();
         this.selector;
-        gradum(document.body).on(DefaultEventName.click, e => {
-            if (this.popupOpen && !this.contains(e.target as Node)) this.openPopup(false);
-        }, {capture: true});
     }
 
     private openPopup(b: boolean) {
-        if (this.popupOpen == b) return;
-        this.popupOpen = b;
-        if ("show" in this.popup && typeof this.popup.show === "function") this.popup.show(b);
-        else gradum(this.popup).show(b);
+        if (this.popupOpen != b) showPopupFrom(this.popup, this.selector, b);
     }
 
     /**
@@ -150,6 +156,7 @@ class GradumDropdown<
      * removed — it has to be removed itself.
      */
     public remove(): void {
+        showPopupFrom(this.popup, this.selector, false);
         gradum(this.popup).remove();
         super.remove();
     }
@@ -160,6 +167,7 @@ class GradumDropdown<
      * {@link GradumSelector.destroy} calls when a subtree holding a dropdown is destroyed.
      */
     public destroy(): this {
+        showPopupFrom(this.popup, this.selector, false);
         gradum(this.popup).destroy();
         return this;
     }

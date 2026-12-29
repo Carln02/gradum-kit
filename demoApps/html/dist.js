@@ -10536,6 +10536,34 @@
       }
       return undefined;
   }
+  //The functions decorators installed in place of a member's own, mapped to the functions each stands in for.
+  const standIns = new WeakMap();
+  /**
+   * @internal
+   * @function markStandIn
+   * @description Record that a function a decorator installs takes the place of a member's own, so that
+   * {@link getDeclaringPrototype} still finds where the member was declared once it is installed. Lets decorators
+   * stacked on one member each find the class it was written on.
+   * @param {Function} standIn - The function installed: a wrapper getter, setter or method.
+   * @param {Function} member - The function it takes the place of.
+   */
+  function markStandIn(standIn, member) {
+      if (typeof standIn !== "function" || typeof member !== "function" || standIn === member)
+          return;
+      const members = standIns.get(standIn) ?? [];
+      if (!members.includes(member))
+          members.push(member);
+      standIns.set(standIn, members);
+  }
+  //Whether a function is the member, or installed in its place, at any depth.
+  const standsFor = (candidate, member, seen = new Set()) => {
+      if (!candidate || seen.has(candidate))
+          return false;
+      if (candidate === member)
+          return true;
+      seen.add(candidate);
+      return (standIns.get(candidate) ?? []).some(original => standsFor(original, member, seen));
+  };
   /**
    * @function getDeclaringPrototype
    * @group Utilities
@@ -10552,9 +10580,11 @@
    * The search starts at `object` itself, unlike {@link getFirstPrototypeInChainWith}, and stops before
    * `Object.prototype`.
    *
-   * *Note: the answer is only available while the member is still in place. Once something has redefined the
-   * property — a decorator installing a wrapper over it, say — the function is nowhere in the chain and the
-   * result is `undefined`, so look it up before replacing anything.*
+   * A wrapper a decorator of this kit installed over the member still counts as the member, so decorators
+   * stacked on one member each find it.
+   *
+   * *Note: once something else has redefined the property, the function is nowhere in the chain and the result
+   * is `undefined`, so look it up before replacing anything.*
    * @param {object} object - The object or prototype to search from.
    * @param {PropertyKey} key - The property the function is defined under.
    * @param {Function} member - The function to look for: a getter, a setter, or a method.
@@ -10564,8 +10594,8 @@
       let currentObject = object;
       while (currentObject && currentObject !== Object.prototype) {
           const descriptor = Object.getOwnPropertyDescriptor(currentObject, key);
-          if (descriptor && (descriptor.get === member || descriptor.set === member
-              || descriptor.value === member))
+          if (descriptor && (standsFor(descriptor.get, member) || standsFor(descriptor.set, member)
+              || standsFor(descriptor.value, member)))
               return currentObject;
           currentObject = Object.getPrototypeOf(currentObject);
       }
@@ -10661,8 +10691,14 @@
           const { kind, name, static: isStatic } = context;
           const key = name;
           const backing = Symbol(`__auto_${key}`);
+          //Where a getter or setter was written, found on the first instance built, while the function is still in
+          //place. The nearest prototype carrying the name is not it when a subclass overrides the accessor, and
+          //installing there would replace the override, and break whatever decorates it.
+          let declaredOn;
           context.addInitializer(function () {
-              const prototype = isStatic ? this : getFirstPrototypeInChainWith(this, key);
+              if (!isStatic && !declaredOn && (kind === "getter" || kind === "setter"))
+                  declaredOn = getDeclaringPrototype(Object.getPrototypeOf(this), key, value);
+              const prototype = isStatic ? this : declaredOn ?? getFirstPrototypeInChainWith(this, key);
               const superDescriptor = getSuperDescriptor(this, key);
               let customGetter;
               let customSetter;
@@ -10770,12 +10806,13 @@
                       customGetter = descriptor.get;
                   if (typeof descriptor.set === "function")
                       customSetter = descriptor.set;
-                  Object.defineProperty(prototype, key, {
-                      configurable: true,
-                      enumerable: descriptor.enumerable ?? true,
-                      get: function () { return read.call(this); },
-                      set: function (value) { write.call(this, value); },
-                  });
+                  const get = function () { return read.call(this); };
+                  const set = function (value) { write.call(this, value); };
+                  for (const original of [value, descriptor.get, descriptor.set]) {
+                      markStandIn(get, original);
+                      markStandIn(set, original);
+                  }
+                  Object.defineProperty(prototype, key, { configurable: true, enumerable: descriptor.enumerable ?? true, get, set });
               }
           });
       };
@@ -13765,6 +13802,9 @@
       }
   }
 
+  //Which `@signal` made each signal entry, by its backing key. One instance holds one entry per key, while a getter or
+  //setter can be a signal at several levels of a hierarchy, each calling the next through `super`.
+  const entryOwners = new WeakMap();
   /**
    * @internal
    * @class SignalUtils
@@ -13821,8 +13861,8 @@
           /**
            * Where the decorated accessor was written, which is not always where its initializer runs: the
            * initializer runs for instances of subclasses too, and those name their own prototype. Looked up
-           * once, on the first instance built — after that the descriptor has been replaced by the wrapper,
-           * and {@link getDeclaringPrototype} has nothing left to recognise it by.
+           * once, on the first instance built. A wrapper another decorator installed over the member, such as
+           * `@auto`'s, still leads {@link getDeclaringPrototype} to it.
            */
           let declaredOn;
           context.addInitializer(function () {
@@ -13878,6 +13918,7 @@
                   if (kind === "field" && !customGetter && !baseGetter)
                       self[backingKey] = self[key];
                   entry = utils.createSignalEntry(undefined, self, key, () => read.call(self), (v) => write.call(self, v), { diffOnWrite });
+                  entryOwners.set(entry, backingKey);
                   if (kind === "field")
                       delete self[key];
                   return entry;
@@ -13943,18 +13984,27 @@
                       customGetter = descriptor.get;
                   if (typeof descriptor.set === "function")
                       customSetter = descriptor.set;
+                  const get = function () {
+                      const e = ensureEntry(this, !customGetter && !baseGetter);
+                      utils.track(e);
+                      return read.call(this);
+                  };
+                  const set = function (v) {
+                      const e = ensureEntry(this, !customGetter && !baseGetter);
+                      //Reached through `super` from a subclass's signal, which owns the entry and announces the change
+                      //once its own setter is done: this level's setter runs as written, without going round again.
+                      if (entryOwners.get(e) !== backingKey)
+                          return write.call(this, v);
+                      e.set(v);
+                  };
+                  for (const original of [value, descriptor.get, descriptor.set]) {
+                      markStandIn(get, original);
+                      markStandIn(set, original);
+                  }
                   Object.defineProperty(declaredOn, key, {
                       configurable: descriptor?.configurable ?? true,
                       enumerable: !!descriptor?.enumerable,
-                      get: function () {
-                          const e = ensureEntry(this, !customGetter && !baseGetter);
-                          utils.track(e);
-                          return read.call(this);
-                      },
-                      set: function (v) {
-                          const e = ensureEntry(this, !customGetter && !baseGetter);
-                          e.set(v);
-                      },
+                      get, set,
                   });
               }
               if (callSetterOnInitialize) {
@@ -15302,7 +15352,7 @@
               enumerable: false,
               writable: true,
               value: function (properties = {}) {
-                  gradum(properties).applyDefaults({ tag: elementName, ...(this.defaultProperties ?? {}) });
+                  gradum(properties, true).applyDefaults({ tag: elementName, ...(this.defaultProperties ?? {}) });
                   return originalCreate.call(this, properties);
               }
           });
@@ -17258,7 +17308,7 @@
               const keys = args.slice(0, lastEntry !== null && typeof lastEntry === "object" ? -1 : undefined);
               if (keys.length === 0)
                   return [this];
-              gradum(properties).applyDefaults({ bubbleChanges: this.bubbleChanges, enabledCallbacks: this.enabledCallbacks });
+              gradum(properties, true).applyDefaults({ bubbleChanges: this.bubbleChanges, enabledCallbacks: this.enabledCallbacks });
               return this.nestRecur(keys, properties);
           }
           nestRecur(keys, properties) {
@@ -18596,7 +18646,7 @@
       // -------------------------------------------------------------------------
       GradumSelector.prototype.setMvc = function (properties) {
           const mvc = utils$8.data(this.element);
-          for (const [key, value] of Object.entries(gradum(properties).extract(MvcFields))) {
+          for (const [key, value] of Object.entries(gradum(properties, true).extract(MvcFields))) {
               try {
                   this[key] = value;
               }
@@ -19364,7 +19414,12 @@
        * @returns {GradumElement} The created instance, typed as the class this was called on.
        */
       static create(properties) {
-          const created = this.customCreate(properties ?? {});
+          //Merged here, before any `customCreate` along the chain reads them, so that a subclass's defaults reach
+          //the steps its ancestors take as they build it.
+          properties = properties ?? {};
+          for (const prototype of getPrototypeChain(this))
+              gradum(properties, true).applyDefaults(prototype["defaultProperties"] ?? {});
+          const created = this.customCreate(properties);
           //A subclass that was never defined has no tag of its own, so the nearest defined ancestor's tag builds
           //an instance of that ancestor instead, without the subclass' fields or overrides.
           const Class = this;
@@ -19387,7 +19442,7 @@
       static customCreate(properties) {
           const prototypeChain = getPrototypeChain(this);
           for (const prototype of prototypeChain)
-              gradum(properties).applyDefaults(prototype["defaultProperties"] ?? {});
+              gradum(properties, true).applyDefaults(prototype["defaultProperties"] ?? {});
           return element({ ...properties });
       }
       /**
@@ -19442,7 +19497,7 @@
               const prototypeChain = getPrototypeChain(this);
               const defaults = {};
               for (const proto of prototypeChain)
-                  gradum(defaults).applyDefaults(proto.constructor?.["defaultProperties"]);
+                  gradum(defaults, true).applyDefaults(proto.constructor?.["defaultProperties"]);
               const toApply = {};
               for (const [key, value] of Object.entries(defaults))
                   if (isUndefined(this[key]))
@@ -19521,7 +19576,7 @@
       static customCreate(properties) {
           const prototypeChain = getPrototypeChain(this);
           for (const prototype of prototypeChain)
-              gradum(properties).applyDefaults(prototype["defaultProperties"] ?? {});
+              gradum(properties, true).applyDefaults(prototype["defaultProperties"] ?? {});
           const obj = new this();
           gradum(obj).setProperties(properties);
           return obj;
@@ -19564,7 +19619,7 @@
           const props = properties ?? {};
           const prototypeChain = getPrototypeChain(this);
           for (const prototype of prototypeChain)
-              gradum(props).applyDefaults(prototype["defaultProperties"] ?? {});
+              gradum(props, true).applyDefaults(prototype["defaultProperties"] ?? {});
           return this.customCreate.call(this, props);
       }
       /**
@@ -19694,7 +19749,7 @@
       static customCreate(properties) {
           const prototypeChain = getPrototypeChain(this);
           for (const prototype of prototypeChain)
-              gradum(properties).applyDefaults(prototype["defaultProperties"] ?? {});
+              gradum(properties, true).applyDefaults(prototype["defaultProperties"] ?? {});
           const obj = new this();
           gradum(obj).setProperties(properties);
           return obj;
@@ -22121,7 +22176,7 @@
               return Propagation.propagate;
           if (!options)
               options = {};
-          gradum(options).applyDefaults({ checkConstrainers: true, solveConstrainers: true });
+          gradum(options, true).applyDefaults({ checkConstrainers: true, solveConstrainers: true });
           const activeTool = toolName ?? manager.getCurrentToolName();
           //An interact event accompanies another input event. Checkers are told which, and solving is left to that
           //event, which follows right after: solving for both would apply its effects twice.
@@ -24312,7 +24367,7 @@
       setupConstrainerCallbackProperties(element, properties) {
           if (element instanceof GradumSelector)
               element = element.element;
-          gradum(properties).applyDefaults({
+          gradum(properties, true).applyDefaults({
               constrainerHost: element,
               constrainer: element ? this.getDefaultConstrainer(element, false) : undefined,
               manager: GradumEventManager.instance,
@@ -24771,10 +24826,6 @@
       let _set_stylesEnabled_decorators;
       let _set_replacedWithEnabled_decorators;
       let _set_enabled_decorators;
-      let _set_properties_decorators;
-      let _set_styles_decorators;
-      let _set_classes_decorators;
-      let _set_replaceWith_decorators;
       return class StatefulReifect {
           static {
               const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(null) : void 0;
@@ -24784,20 +24835,12 @@
               _set_stylesEnabled_decorators = [auto({ defaultValue: true })];
               _set_replacedWithEnabled_decorators = [auto({ defaultValue: true })];
               _set_enabled_decorators = [auto({ defaultValue: true })];
-              _set_properties_decorators = [auto({ setIfUndefined: true, preprocessValue: function (value) { return this.normalizePropertyConfig(this.properties, value); } })];
-              _set_styles_decorators = [auto({ setIfUndefined: true, preprocessValue: function (value) { return this.normalizePropertyConfig(this.styles, value); } })];
-              _set_classes_decorators = [auto({ setIfUndefined: true, preprocessValue: function (value) { return this.normalizePropertyConfig(this.classes, value); } })];
-              _set_replaceWith_decorators = [auto({ setIfUndefined: true, preprocessValue: function (value) { return this.normalizePropertyConfig(this.replaceWith, value); } })];
               __esDecorate$2(this, null, _get_states_decorators, { kind: "getter", name: "states", static: false, private: false, access: { has: obj => "states" in obj, get: obj => obj.states }, metadata: _metadata }, null, _instanceExtraInitializers);
               __esDecorate$2(this, null, _set_propertiesEnabled_decorators, { kind: "setter", name: "propertiesEnabled", static: false, private: false, access: { has: obj => "propertiesEnabled" in obj, set: (obj, value) => { obj.propertiesEnabled = value; } }, metadata: _metadata }, null, _instanceExtraInitializers);
               __esDecorate$2(this, null, _set_classesEnabled_decorators, { kind: "setter", name: "classesEnabled", static: false, private: false, access: { has: obj => "classesEnabled" in obj, set: (obj, value) => { obj.classesEnabled = value; } }, metadata: _metadata }, null, _instanceExtraInitializers);
               __esDecorate$2(this, null, _set_stylesEnabled_decorators, { kind: "setter", name: "stylesEnabled", static: false, private: false, access: { has: obj => "stylesEnabled" in obj, set: (obj, value) => { obj.stylesEnabled = value; } }, metadata: _metadata }, null, _instanceExtraInitializers);
               __esDecorate$2(this, null, _set_replacedWithEnabled_decorators, { kind: "setter", name: "replacedWithEnabled", static: false, private: false, access: { has: obj => "replacedWithEnabled" in obj, set: (obj, value) => { obj.replacedWithEnabled = value; } }, metadata: _metadata }, null, _instanceExtraInitializers);
               __esDecorate$2(this, null, _set_enabled_decorators, { kind: "setter", name: "enabled", static: false, private: false, access: { has: obj => "enabled" in obj, set: (obj, value) => { obj.enabled = value; } }, metadata: _metadata }, null, _instanceExtraInitializers);
-              __esDecorate$2(this, null, _set_properties_decorators, { kind: "setter", name: "properties", static: false, private: false, access: { has: obj => "properties" in obj, set: (obj, value) => { obj.properties = value; } }, metadata: _metadata }, null, _instanceExtraInitializers);
-              __esDecorate$2(this, null, _set_styles_decorators, { kind: "setter", name: "styles", static: false, private: false, access: { has: obj => "styles" in obj, set: (obj, value) => { obj.styles = value; } }, metadata: _metadata }, null, _instanceExtraInitializers);
-              __esDecorate$2(this, null, _set_classes_decorators, { kind: "setter", name: "classes", static: false, private: false, access: { has: obj => "classes" in obj, set: (obj, value) => { obj.classes = value; } }, metadata: _metadata }, null, _instanceExtraInitializers);
-              __esDecorate$2(this, null, _set_replaceWith_decorators, { kind: "setter", name: "replaceWith", static: false, private: false, access: { has: obj => "replaceWith" in obj, set: (obj, value) => { obj.replaceWith = value; } }, metadata: _metadata }, null, _instanceExtraInitializers);
               if (_metadata) Object.defineProperty(this, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
           }
           /**
@@ -24867,8 +24910,12 @@
            * - `total: number`: the total number of objects in the applied list.
            * - `object: ClassType`: the object itself.
            */
-          set properties(value) { }
-          get properties() { return; }
+          set properties(value) {
+              this.configs.properties = this.normalizePropertyConfig(this.config("properties"), value);
+          }
+          get properties() {
+              return this.config("properties");
+          }
           /**
            * @description The styles to be assigned to the objects (only if they are eligible elements). It could take:
            * - A record of `{CSS property: value}` pairs.
@@ -24882,8 +24929,12 @@
            * - `total: number`: the total number of objects in the applied list.
            * - `object: ClassType`: the object itself.
            */
-          set styles(value) { }
-          get styles() { return; }
+          set styles(value) {
+              this.configs.styles = this.normalizePropertyConfig(this.config("styles"), value);
+          }
+          get styles() {
+              return this.config("styles");
+          }
           /**
            * @description The classes to be assigned to the objects (only if they are eligible elements). It could take:
            * - A string of space-separated classes.
@@ -24899,8 +24950,12 @@
            * - `total: number`: the total number of objects in the applied list.
            * - `object: ClassType`: the object itself.
            */
-          set classes(value) { }
-          get classes() { return; }
+          set classes(value) {
+              this.configs.classes = this.normalizePropertyConfig(this.config("classes"), value);
+          }
+          get classes() {
+              return this.config("classes");
+          }
           /**
            * @description The object that should replace (in the DOM as well if eligible) the attached objects. It could take:
            * - The object to be replaced with.
@@ -24914,8 +24969,28 @@
            * - `total: number`: the total number of objects in the applied list.
            * - `object: ClassType`: the object itself.
            */
-          set replaceWith(value) { }
-          get replaceWith() { return; }
+          set replaceWith(value) {
+              this.configs.replaceWith = this.normalizePropertyConfig(this.config("replaceWith"), value);
+          }
+          get replaceWith() {
+              return this.config("replaceWith");
+          }
+          /**
+           * @protected
+           * @description The per-state configuration of each field, as set through {@link properties}, {@link styles},
+           * {@link classes} and {@link replaceWith}.
+           */
+          configs = {};
+          /**
+           * @protected
+           * @description The per-state configuration of a field, read here rather than through its public accessor,
+           * which a subclass may present differently, as {@link Reifect} does without states.
+           * @param {"properties" | "classes" | "styles" | "replaceWith"} field - The field.
+           * @returns {PartialRecord<State, ReifectInterpolator<any, ClassType>>} An interpolator per state.
+           */
+          config(field) {
+              return this.configs[field] ??= {};
+          }
           /**
            * @description Creates an instance of StatefulReifier.
            * @param {StatefulReifectProperties<State, ClassType>} properties - The configuration properties.
@@ -25493,7 +25568,7 @@
                   const index = data.index ?? 0;
                   const total = data.total ?? 1;
                   for (const field of StatefulReifect.fields) {
-                      const rawValue = this.normalizePropertyConfig(this[field], override?.[field]);
+                      const rawValue = this.normalizePropertyConfig(this.config(field), override?.[field]);
                       if (!data.resolvedValues[field])
                           data.resolvedValues[field] = {};
                       for (const state of this.states) {
@@ -25538,10 +25613,10 @@
           clone() {
               return new StatefulReifect({
                   states: this.states,
-                  properties: this.properties,
-                  classes: this.classes,
-                  styles: this.styles,
-                  replaceWith: this.replaceWith,
+                  properties: this.config("properties"),
+                  classes: this.config("classes"),
+                  styles: this.config("styles"),
+                  replaceWith: this.config("replaceWith"),
               });
           }
           normalizeStates(states) {
@@ -28797,7 +28872,7 @@
           setTool(tool, type, options = {}) {
               if (!isUndefined(tool) && !$(tool).isTool(this))
                   return;
-              gradum(options).applyDefaults({ select: true, activate: true, setAsNoAction: type == ClickMode.left });
+              gradum(options, true).applyDefaults({ select: true, activate: true, setAsNoAction: type == ClickMode.left });
               //Get previous tool
               const previousTool = this.model.currentTools.get(type);
               if (previousTool) {
@@ -30979,6 +31054,35 @@
   //esbuild pass renames it to `_GradumPopup` — would otherwise derive a tag the browser rejects.
   define(GradumPopup, "gradum-popup", "GradumPopup");
 
+  //Stops the dismissal of each element shown by `showPopupFrom` that is not a popup, which has none of its own.
+  const dismissals = new WeakMap();
+  /**
+   * @internal
+   * @function showPopupFrom
+   * @description Show or hide what a control, such as a button, opens. A {@link GradumPopup} is shown as it is, and
+   * closes itself on a press outside or the Escape key. Any other element is shown and given the same dismissal,
+   * counting a press on the control as inside it. Either way, it nests in a popup the control sits in. Read whether
+   * it is open with `gradum(popup).isShown`, which follows it however it was closed.
+   * @param {HTMLElement} popup - What is opened.
+   * @param {Element} control - What opened it.
+   * @param {boolean} show - Whether to show it.
+   */
+  function showPopupFrom(popup, control, show) {
+      if (!popup)
+          return;
+      if (popup instanceof GradumPopup)
+          return void popup.show(show);
+      dismissals.get(popup)?.();
+      dismissals.delete(popup);
+      gradum(popup).show(show);
+      if (show)
+          dismissals.set(popup, lightDismiss(popup, {
+              isInside: e => e.composedPath().includes(popup) || e.composedPath().includes(control),
+              openedFrom: control,
+              onDismiss: () => showPopupFrom(popup, control, false)
+          }));
+  }
+
   /**
    * @class GradumButtonPopup
    * @group Components
@@ -31012,8 +31116,15 @@
               __esDecorate$1(null, null, _popupClasses_decorators, { kind: "field", name: "popupClasses", static: false, private: false, access: { has: obj => "popupClasses" in obj, get: obj => obj.popupClasses, set: (obj, value) => { obj.popupClasses = value; } }, metadata: _metadata }, _popupClasses_initializers, _popupClasses_extraInitializers);
               if (_metadata) Object.defineProperty(this, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
           }
-          popupOpen = (__runInitializers$1(this, _instanceExtraInitializers), false);
-          popupClasses = __runInitializers$1(this, _popupClasses_initializers, void 0);
+          /**
+           * @readonly
+           * @description Whether the popup is shown, however it was shown or hidden: by this button, by a press outside
+           * it, by the Escape key, or by code of your own.
+           */
+          get popupOpen() {
+              return !!this.popup && gradum(this.popup).isShown;
+          }
+          popupClasses = (__runInitializers$1(this, _instanceExtraInitializers), __runInitializers$1(this, _popupClasses_initializers, void 0));
           /**
            * @description The popup this button toggles. One is built on first use if none is given; supplying
            * your own replaces it, and the one it replaces is destroyed — a popup is parked in the shared popup
@@ -31025,6 +31136,9 @@
               this.installedPopup = value;
               if (value instanceof GradumPopup)
                   value.anchor = this;
+              //Hidden until the button opens it, as a popup starts out.
+              else if (value)
+                  gradum(value).show(false);
               gradum(value).addClass(this.popupClasses);
               if (previous && previous !== value)
                   gradum(previous).destroy();
@@ -31034,25 +31148,18 @@
            * @description The popup currently installed, so the next one can tell what it is replacing.
            */
           installedPopup = __runInitializers$1(this, _popupClasses_extraInitializers);
+          //A press outside the popup closes it through the popup's own dismissal, which also lets a popup opened from
+          //inside it stay open, and closes them one at a time.
           setupUIListeners() {
               super.setupUIListeners();
-              gradum(document.body).on(DefaultEventName.click, e => {
-                  if (this.popupOpen && !this.contains(e.target))
-                      this.openPopup(false);
-              }, { capture: true });
-              gradum(this).on(DefaultEventName.click, (e) => {
+              gradum(this).on(DefaultEventName.click, () => {
                   this.openPopup(!this.popupOpen);
                   return Propagation.stopPropagation;
               });
           }
           openPopup(b) {
-              if (this.popupOpen == b)
-                  return;
-              this.popupOpen = b;
-              if ("show" in this.popup && typeof this.popup.show === "function")
-                  this.popup.show(b);
-              else
-                  gradum(this.popup).show(b);
+              if (this.popupOpen != b)
+                  showPopupFrom(this.popup, this, b);
           }
           /**
            * @description Take the button off the page, and its popup with it. The popup is parked in the shared
@@ -31060,6 +31167,7 @@
            * removed — it has to be removed itself.
            */
           remove() {
+              showPopupFrom(this.popup, this, false);
               gradum(this.popup).remove();
               super.remove();
           }
@@ -31069,6 +31177,7 @@
            * calls when a subtree holding a button is destroyed.
            */
           destroy() {
+              showPopupFrom(this.popup, this, false);
               gradum(this.popup).destroy();
               return this;
           }
@@ -32952,7 +33061,14 @@
           select = (__runInitializers$1(this, _instanceExtraInitializers), GradumSelect.create({
               onEntryClicked: () => this.openPopup(false)
           }));
-          popupOpen = false;
+          /**
+           * @readonly
+           * @description Whether the popup is shown, however it was shown or hidden: by the selector, by picking an
+           * entry, by a press outside it, by the Escape key, or by code of your own.
+           */
+          get popupOpen() {
+              return !!this.popup && gradum(this.popup).isShown;
+          }
           /**
            * @description The tag used to build the selector element that shows the current selection.
            */
@@ -32992,6 +33108,9 @@
               this.installedPopup = value;
               if (value instanceof GradumPopup)
                   value.anchor = this.selector;
+              //Hidden until the selector opens it, as a popup starts out.
+              else if (value)
+                  gradum(value).show(false);
               gradum(value).addClass(this.popupClasses);
               //Before the old one is destroyed, so the entries are carried across rather than taken down with it.
               this.select.parent = value;
@@ -33007,22 +33126,15 @@
            * @description The popup currently installed, so the next one can tell what it is replacing.
            */
           installedPopup = __runInitializers$1(this, _popupClasses_extraInitializers);
+          //A press outside the popup closes it through the popup's own dismissal, which also lets a popup opened from
+          //inside it stay open, and closes them one at a time.
           initialize() {
               super.initialize();
               this.selector;
-              gradum(document.body).on(DefaultEventName.click, e => {
-                  if (this.popupOpen && !this.contains(e.target))
-                      this.openPopup(false);
-              }, { capture: true });
           }
           openPopup(b) {
-              if (this.popupOpen == b)
-                  return;
-              this.popupOpen = b;
-              if ("show" in this.popup && typeof this.popup.show === "function")
-                  this.popup.show(b);
-              else
-                  gradum(this.popup).show(b);
+              if (this.popupOpen != b)
+                  showPopupFrom(this.popup, this.selector, b);
           }
           /**
            * @description Take the dropdown off the page, and its popup with it. The popup is parked in the shared
@@ -33030,6 +33142,7 @@
            * removed — it has to be removed itself.
            */
           remove() {
+              showPopupFrom(this.popup, this.selector, false);
               gradum(this.popup).remove();
               super.remove();
           }
@@ -33039,6 +33152,7 @@
            * {@link GradumSelector.destroy} calls when a subtree holding a dropdown is destroyed.
            */
           destroy() {
+              showPopupFrom(this.popup, this.selector, false);
               gradum(this.popup).destroy();
               return this;
           }
@@ -33343,12 +33457,45 @@
       let _placeholder_decorators;
       let _placeholder_initializers = [];
       let _placeholder_extraInitializers = [];
+      let _name_decorators;
+      let _name_initializers = [];
+      let _name_extraInitializers = [];
       let _pattern_decorators;
       let _pattern_initializers = [];
       let _pattern_extraInitializers = [];
       let _size_decorators;
       let _size_initializers = [];
       let _size_extraInitializers = [];
+      let _autocomplete_decorators;
+      let _autocomplete_initializers = [];
+      let _autocomplete_extraInitializers = [];
+      let _inputMode_decorators;
+      let _inputMode_initializers = [];
+      let _inputMode_extraInitializers = [];
+      let _minLength_decorators;
+      let _minLength_initializers = [];
+      let _minLength_extraInitializers = [];
+      let _maxLength_decorators;
+      let _maxLength_initializers = [];
+      let _maxLength_extraInitializers = [];
+      let _readOnly_decorators;
+      let _readOnly_initializers = [];
+      let _readOnly_extraInitializers = [];
+      let _disabled_decorators;
+      let _disabled_initializers = [];
+      let _disabled_extraInitializers = [];
+      let _required_decorators;
+      let _required_initializers = [];
+      let _required_extraInitializers = [];
+      let _spellcheck_decorators;
+      let _spellcheck_initializers = [];
+      let _spellcheck_extraInitializers = [];
+      let _rows_decorators;
+      let _rows_initializers = [];
+      let _rows_extraInitializers = [];
+      let _cols_decorators;
+      let _cols_initializers = [];
+      let _cols_extraInitializers = [];
       let _applyFitContent_decorators;
       let _applyPlain_decorators;
       let _get_value_decorators;
@@ -33364,8 +33511,19 @@
               _get_element_decorators = [signal];
               _type_decorators = [expose("element")];
               _placeholder_decorators = [expose("element")];
+              _name_decorators = [expose("element")];
               _pattern_decorators = [expose("element")];
               _size_decorators = [expose("element")];
+              _autocomplete_decorators = [expose("element")];
+              _inputMode_decorators = [expose("element")];
+              _minLength_decorators = [expose("element")];
+              _maxLength_decorators = [expose("element")];
+              _readOnly_decorators = [expose("element")];
+              _disabled_decorators = [expose("element")];
+              _required_decorators = [expose("element")];
+              _spellcheck_decorators = [expose("element")];
+              _rows_decorators = [expose("element")];
+              _cols_decorators = [expose("element")];
               _applyFitContent_decorators = [effect];
               _applyPlain_decorators = [effect];
               _get_value_decorators = [signal];
@@ -33373,8 +33531,19 @@
               __esDecorate$1(this, null, _get_element_decorators, { kind: "getter", name: "element", static: false, private: false, access: { has: obj => "element" in obj, get: obj => obj.element }, metadata: _metadata }, null, _instanceExtraInitializers);
               __esDecorate$1(this, null, _type_decorators, { kind: "accessor", name: "type", static: false, private: false, access: { has: obj => "type" in obj, get: obj => obj.type, set: (obj, value) => { obj.type = value; } }, metadata: _metadata }, _type_initializers, _type_extraInitializers);
               __esDecorate$1(this, null, _placeholder_decorators, { kind: "accessor", name: "placeholder", static: false, private: false, access: { has: obj => "placeholder" in obj, get: obj => obj.placeholder, set: (obj, value) => { obj.placeholder = value; } }, metadata: _metadata }, _placeholder_initializers, _placeholder_extraInitializers);
+              __esDecorate$1(this, null, _name_decorators, { kind: "accessor", name: "name", static: false, private: false, access: { has: obj => "name" in obj, get: obj => obj.name, set: (obj, value) => { obj.name = value; } }, metadata: _metadata }, _name_initializers, _name_extraInitializers);
               __esDecorate$1(this, null, _pattern_decorators, { kind: "accessor", name: "pattern", static: false, private: false, access: { has: obj => "pattern" in obj, get: obj => obj.pattern, set: (obj, value) => { obj.pattern = value; } }, metadata: _metadata }, _pattern_initializers, _pattern_extraInitializers);
               __esDecorate$1(this, null, _size_decorators, { kind: "accessor", name: "size", static: false, private: false, access: { has: obj => "size" in obj, get: obj => obj.size, set: (obj, value) => { obj.size = value; } }, metadata: _metadata }, _size_initializers, _size_extraInitializers);
+              __esDecorate$1(this, null, _autocomplete_decorators, { kind: "accessor", name: "autocomplete", static: false, private: false, access: { has: obj => "autocomplete" in obj, get: obj => obj.autocomplete, set: (obj, value) => { obj.autocomplete = value; } }, metadata: _metadata }, _autocomplete_initializers, _autocomplete_extraInitializers);
+              __esDecorate$1(this, null, _inputMode_decorators, { kind: "accessor", name: "inputMode", static: false, private: false, access: { has: obj => "inputMode" in obj, get: obj => obj.inputMode, set: (obj, value) => { obj.inputMode = value; } }, metadata: _metadata }, _inputMode_initializers, _inputMode_extraInitializers);
+              __esDecorate$1(this, null, _minLength_decorators, { kind: "accessor", name: "minLength", static: false, private: false, access: { has: obj => "minLength" in obj, get: obj => obj.minLength, set: (obj, value) => { obj.minLength = value; } }, metadata: _metadata }, _minLength_initializers, _minLength_extraInitializers);
+              __esDecorate$1(this, null, _maxLength_decorators, { kind: "accessor", name: "maxLength", static: false, private: false, access: { has: obj => "maxLength" in obj, get: obj => obj.maxLength, set: (obj, value) => { obj.maxLength = value; } }, metadata: _metadata }, _maxLength_initializers, _maxLength_extraInitializers);
+              __esDecorate$1(this, null, _readOnly_decorators, { kind: "accessor", name: "readOnly", static: false, private: false, access: { has: obj => "readOnly" in obj, get: obj => obj.readOnly, set: (obj, value) => { obj.readOnly = value; } }, metadata: _metadata }, _readOnly_initializers, _readOnly_extraInitializers);
+              __esDecorate$1(this, null, _disabled_decorators, { kind: "accessor", name: "disabled", static: false, private: false, access: { has: obj => "disabled" in obj, get: obj => obj.disabled, set: (obj, value) => { obj.disabled = value; } }, metadata: _metadata }, _disabled_initializers, _disabled_extraInitializers);
+              __esDecorate$1(this, null, _required_decorators, { kind: "accessor", name: "required", static: false, private: false, access: { has: obj => "required" in obj, get: obj => obj.required, set: (obj, value) => { obj.required = value; } }, metadata: _metadata }, _required_initializers, _required_extraInitializers);
+              __esDecorate$1(this, null, _spellcheck_decorators, { kind: "accessor", name: "spellcheck", static: false, private: false, access: { has: obj => "spellcheck" in obj, get: obj => obj.spellcheck, set: (obj, value) => { obj.spellcheck = value; } }, metadata: _metadata }, _spellcheck_initializers, _spellcheck_extraInitializers);
+              __esDecorate$1(this, null, _rows_decorators, { kind: "accessor", name: "rows", static: false, private: false, access: { has: obj => "rows" in obj, get: obj => obj.rows, set: (obj, value) => { obj.rows = value; } }, metadata: _metadata }, _rows_initializers, _rows_extraInitializers);
+              __esDecorate$1(this, null, _cols_decorators, { kind: "accessor", name: "cols", static: false, private: false, access: { has: obj => "cols" in obj, get: obj => obj.cols, set: (obj, value) => { obj.cols = value; } }, metadata: _metadata }, _cols_initializers, _cols_extraInitializers);
               __esDecorate$1(this, null, _applyFitContent_decorators, { kind: "method", name: "applyFitContent", static: false, private: false, access: { has: obj => "applyFitContent" in obj, get: obj => obj.applyFitContent }, metadata: _metadata }, null, _instanceExtraInitializers);
               __esDecorate$1(this, null, _applyPlain_decorators, { kind: "method", name: "applyPlain", static: false, private: false, access: { has: obj => "applyPlain" in obj, get: obj => obj.applyPlain }, metadata: _metadata }, null, _instanceExtraInitializers);
               __esDecorate$1(this, null, _get_value_decorators, { kind: "getter", name: "value", static: false, private: false, access: { has: obj => "value" in obj, get: obj => obj.value }, metadata: _metadata }, null, _instanceExtraInitializers);
@@ -33422,9 +33591,15 @@
            * @returns {object} The created input.
            */
           static customCreate(properties) {
-              const element = properties.input ?? {};
               const elementTag = properties.inputTag ?? "input";
               const value = properties.value;
+              //The field's own attributes go to the field as it is built: set on the input, they would come before it.
+              const field = gradum(properties, true).extract([...GradumInput.fieldProperties]);
+              for (const key of Object.keys(field))
+                  if (field[key] === undefined)
+                      delete field[key];
+              const given = properties.input;
+              const element = given instanceof Element ? Object.assign(given, field) : { ...field, ...(given ?? {}) };
               const input = super.customCreate({ ...properties, elementTag, element,
                   value: undefined, input: undefined, inputTag: undefined });
               if (value !== undefined && value !== null)
@@ -33533,18 +33708,58 @@
               }
               super.element = value;
           }
+          /**
+           * @static
+           * @description The attributes of the inner field that the input carries as its own fields, such as
+           * `placeholder` or `maxLength`. Given to {@link create}, in a subclass's `defaultProperties` too, they are
+           * passed on to the field as it is built, and read and written on it afterwards.
+           */
+          static fieldProperties = ["type", "placeholder", "name", "pattern", "size", "autocomplete", "inputMode", "minLength", "maxLength", "readOnly", "disabled", "required", "spellcheck", "rows", "cols"];
           #type_accessor_storage = __runInitializers$1(this, _type_initializers, void 0);
           get type() { return this.#type_accessor_storage; }
           set type(value) { this.#type_accessor_storage = value; }
           #placeholder_accessor_storage = (__runInitializers$1(this, _type_extraInitializers), __runInitializers$1(this, _placeholder_initializers, void 0));
           get placeholder() { return this.#placeholder_accessor_storage; }
           set placeholder(value) { this.#placeholder_accessor_storage = value; }
-          #pattern_accessor_storage = (__runInitializers$1(this, _placeholder_extraInitializers), __runInitializers$1(this, _pattern_initializers, void 0));
+          #name_accessor_storage = (__runInitializers$1(this, _placeholder_extraInitializers), __runInitializers$1(this, _name_initializers, void 0));
+          get name() { return this.#name_accessor_storage; }
+          set name(value) { this.#name_accessor_storage = value; }
+          #pattern_accessor_storage = (__runInitializers$1(this, _name_extraInitializers), __runInitializers$1(this, _pattern_initializers, void 0));
           get pattern() { return this.#pattern_accessor_storage; }
           set pattern(value) { this.#pattern_accessor_storage = value; }
           #size_accessor_storage = (__runInitializers$1(this, _pattern_extraInitializers), __runInitializers$1(this, _size_initializers, void 0));
           get size() { return this.#size_accessor_storage; }
           set size(value) { this.#size_accessor_storage = value; }
+          #autocomplete_accessor_storage = (__runInitializers$1(this, _size_extraInitializers), __runInitializers$1(this, _autocomplete_initializers, void 0));
+          get autocomplete() { return this.#autocomplete_accessor_storage; }
+          set autocomplete(value) { this.#autocomplete_accessor_storage = value; }
+          #inputMode_accessor_storage = (__runInitializers$1(this, _autocomplete_extraInitializers), __runInitializers$1(this, _inputMode_initializers, void 0));
+          get inputMode() { return this.#inputMode_accessor_storage; }
+          set inputMode(value) { this.#inputMode_accessor_storage = value; }
+          #minLength_accessor_storage = (__runInitializers$1(this, _inputMode_extraInitializers), __runInitializers$1(this, _minLength_initializers, void 0));
+          get minLength() { return this.#minLength_accessor_storage; }
+          set minLength(value) { this.#minLength_accessor_storage = value; }
+          #maxLength_accessor_storage = (__runInitializers$1(this, _minLength_extraInitializers), __runInitializers$1(this, _maxLength_initializers, void 0));
+          get maxLength() { return this.#maxLength_accessor_storage; }
+          set maxLength(value) { this.#maxLength_accessor_storage = value; }
+          #readOnly_accessor_storage = (__runInitializers$1(this, _maxLength_extraInitializers), __runInitializers$1(this, _readOnly_initializers, void 0));
+          get readOnly() { return this.#readOnly_accessor_storage; }
+          set readOnly(value) { this.#readOnly_accessor_storage = value; }
+          #disabled_accessor_storage = (__runInitializers$1(this, _readOnly_extraInitializers), __runInitializers$1(this, _disabled_initializers, void 0));
+          get disabled() { return this.#disabled_accessor_storage; }
+          set disabled(value) { this.#disabled_accessor_storage = value; }
+          #required_accessor_storage = (__runInitializers$1(this, _disabled_extraInitializers), __runInitializers$1(this, _required_initializers, void 0));
+          get required() { return this.#required_accessor_storage; }
+          set required(value) { this.#required_accessor_storage = value; }
+          #spellcheck_accessor_storage = (__runInitializers$1(this, _required_extraInitializers), __runInitializers$1(this, _spellcheck_initializers, void 0));
+          get spellcheck() { return this.#spellcheck_accessor_storage; }
+          set spellcheck(value) { this.#spellcheck_accessor_storage = value; }
+          #rows_accessor_storage = (__runInitializers$1(this, _spellcheck_extraInitializers), __runInitializers$1(this, _rows_initializers, void 0));
+          get rows() { return this.#rows_accessor_storage; }
+          set rows(value) { this.#rows_accessor_storage = value; }
+          #cols_accessor_storage = (__runInitializers$1(this, _rows_extraInitializers), __runInitializers$1(this, _cols_initializers, void 0));
+          get cols() { return this.#cols_accessor_storage; }
+          set cols(value) { this.#cols_accessor_storage = value; }
           /**
            * @inheritDoc
            */
@@ -33737,7 +33952,7 @@
           }
           constructor() {
               super(...arguments);
-              __runInitializers$1(this, _size_extraInitializers);
+              __runInitializers$1(this, _cols_extraInitializers);
           }
       };
   })();

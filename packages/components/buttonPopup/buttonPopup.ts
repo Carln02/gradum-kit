@@ -5,6 +5,7 @@ import {GradumEmitter} from "@gradum-kit/core";
 import {ValidTag} from "@gradum-kit/core";
 import {GradumButton} from "../button/button";
 import {GradumPopup} from "../popup/popup";
+import {showPopupFrom} from "../popup/popup.showFrom";
 import {gradum} from "@gradum-kit/core";
 import {DefaultEventName} from "@gradum-kit/core";
 import {auto} from "@gradum-kit/core";
@@ -33,7 +34,15 @@ class GradumButtonPopup<
     EmitterType extends GradumEmitter = GradumEmitter
 > extends GradumButton<ElementTag, ViewType, DataType, ModelType, EmitterType> {
      public declare readonly properties: GradumButtonPopupProperties;
-    private popupOpen: boolean = false;
+
+    /**
+     * @readonly
+     * @description Whether the popup is shown, however it was shown or hidden: by this button, by a press outside
+     * it, by the Escape key, or by code of your own.
+     */
+    public get popupOpen(): boolean {
+        return !!this.popup && gradum(this.popup).isShown;
+    }
 
     @auto({
         callBefore: function () {gradum(this.popup).removeClass(this.popupClasses)},
@@ -51,6 +60,8 @@ class GradumButtonPopup<
         this.installedPopup = value;
 
         if (value instanceof GradumPopup) value.anchor = this;
+        //Hidden until the button opens it, as a popup starts out.
+        else if (value) gradum(value).show(false);
         gradum(value).addClass(this.popupClasses);
 
         if (previous && previous !== value) gradum(previous).destroy();
@@ -62,23 +73,18 @@ class GradumButtonPopup<
      */
     private installedPopup: HTMLElement;
 
+    //A press outside the popup closes it through the popup's own dismissal, which also lets a popup opened from
+    //inside it stay open, and closes them one at a time.
     protected setupUIListeners() {
         super.setupUIListeners();
-        gradum(document.body).on(DefaultEventName.click, e => {
-            if (this.popupOpen && !this.contains(e.target as Node)) this.openPopup(false);
-        }, {capture: true});
-
-        gradum(this).on(DefaultEventName.click, (e) => {
+        gradum(this).on(DefaultEventName.click, () => {
             this.openPopup(!this.popupOpen);
             return Propagation.stopPropagation;
         });
     }
 
     private openPopup(b: boolean) {
-        if (this.popupOpen == b) return;
-        this.popupOpen = b;
-        if ("show" in this.popup && typeof this.popup.show === "function") this.popup.show(b);
-        else gradum(this.popup).show(b);
+        if (this.popupOpen != b) showPopupFrom(this.popup, this, b);
     }
 
     /**
@@ -87,6 +93,7 @@ class GradumButtonPopup<
      * removed — it has to be removed itself.
      */
     public remove(): void {
+        showPopupFrom(this.popup, this, false);
         gradum(this.popup).remove();
         super.remove();
     }
@@ -97,6 +104,7 @@ class GradumButtonPopup<
      * calls when a subtree holding a button is destroyed.
      */
     public destroy(): this {
+        showPopupFrom(this.popup, this, false);
         gradum(this.popup).destroy();
         return this;
     }

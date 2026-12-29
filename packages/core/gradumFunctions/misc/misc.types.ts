@@ -92,7 +92,9 @@ declare module "../gradumSelector" {
          * @example
          * ```ts
          * const properties = {...};
-         * gradum(properties).applyDefaults({
+         * //`true` targets the object itself: one with an `element` field would otherwise be read as a piece,
+         * //and the defaults would go into its `element`.
+         * gradum(properties, true).applyDefaults({
          *   tag: "my-el",
          *   view: MyElementView,
          *   tools: [selectTool, panTool],

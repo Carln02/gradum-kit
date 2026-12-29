@@ -64,7 +64,7 @@ class GradumProxiedElement<
     ): This["prototype"] & GradumProxiedElement<ElementTag, ViewType, DataType, ModelType, EmitterType> {
         const props = properties ?? {};
         const prototypeChain = getPrototypeChain(this);
-        for (const prototype of prototypeChain) gradum(props).applyDefaults(prototype["defaultProperties"] ?? {});
+        for (const prototype of prototypeChain) gradum(props, true).applyDefaults(prototype["defaultProperties"] ?? {});
         return (this as any).customCreate.call(this, props);
     }
 

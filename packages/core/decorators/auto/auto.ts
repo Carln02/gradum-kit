@@ -2,6 +2,8 @@ import {AutoOptions} from "./auto.types";
 import {AutoUtils} from "./auto.utils";
 import {isUndefined} from "../../utils/dataManipulation/misc";
 import {
+    getDeclaringPrototype,
+    markStandIn,
     getFirstDescriptorInChain,
     getFirstPrototypeInChainWith,
     getSuperDescriptor
@@ -64,9 +66,15 @@ function auto(options?: AutoOptions) {
         const {kind, name, static: isStatic} = context;
         const key = name as string;
         const backing = Symbol(`__auto_${key}`);
+        //Where a getter or setter was written, found on the first instance built, while the function is still in
+        //place. The nearest prototype carrying the name is not it when a subclass overrides the accessor, and
+        //installing there would replace the override, and break whatever decorates it.
+        let declaredOn: object;
 
         context.addInitializer(function (this: any) {
-            const prototype = isStatic ? this : getFirstPrototypeInChainWith(this, key);
+            if (!isStatic && !declaredOn && (kind === "getter" || kind === "setter"))
+                declaredOn = getDeclaringPrototype(Object.getPrototypeOf(this), key, value as Function);
+            const prototype = isStatic ? this : declaredOn ?? getFirstPrototypeInChainWith(this, key);
             const superDescriptor = getSuperDescriptor(this, key);
 
             let customGetter: (this: any) => Value;
@@ -168,12 +176,13 @@ function auto(options?: AutoOptions) {
                 if (typeof descriptor.get === "function") customGetter = descriptor.get;
                 if (typeof descriptor.set === "function") customSetter = descriptor.set;
 
-                Object.defineProperty(prototype, key, {
-                    configurable: true,
-                    enumerable: descriptor.enumerable ?? true,
-                    get: function (this: any) {return read.call(this)},
-                    set: function (this: any, value: Value) {write.call(this, value)},
-                });
+                const get = function (this: any) {return read.call(this)};
+                const set = function (this: any, value: Value) {write.call(this, value)};
+                for (const original of [value as Function, descriptor.get, descriptor.set]) {
+                    markStandIn(get, original);
+                    markStandIn(set, original);
+                }
+                Object.defineProperty(prototype, key, {configurable: true, enumerable: descriptor.enumerable ?? true, get, set});
             }
         });
     }

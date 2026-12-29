@@ -219,8 +219,20 @@
  * @property {ValueType} [value] - Initial value of the field.
  * @property {string} [type] - Value of the input's `type` attribute.
  * @property {string} [placeholder] - Text shown while the field is empty.
+ * @property {string} [name] - The field's name, as submitted with a form. Defaults to a random one.
  * @property {string} [pattern] - Value of the input's `pattern` attribute.
  * @property {string} [size] - Value of the input's `size` attribute.
+ * @property {string} [autocomplete] - What the browser may fill the field with, such as `"email"`, or `"off"`.
+ * @property {string} [inputMode] - Which virtual keyboard to show, such as `"numeric"`.
+ * @property {number} [minLength] - The fewest characters accepted.
+ * @property {number} [maxLength] - The most characters that can be typed.
+ * @property {boolean} [readOnly] - Whether the value can be read and selected but not edited.
+ * @property {boolean} [disabled] - Whether the field is disabled: greyed out, unfocusable and left out of a form.
+ * @property {boolean} [required] - Whether a form needs the field filled in.
+ * @property {boolean} [spellcheck] - Whether the browser checks the field's spelling.
+ * @property {number} [rows] - Visible lines, for a `textarea`.
+ * @property {number} [cols] - Visible width in characters, for a `textarea`.
+ * Each of these is set on the inner field, and stays readable and writable on the input.
  */
 
 /**
@@ -1296,6 +1308,35 @@ var GradumComponents = (function (exports, core) {
     //esbuild pass renames it to `_GradumPopup` — would otherwise derive a tag the browser rejects.
     core.define(GradumPopup, "gradum-popup", "GradumPopup");
 
+    //Stops the dismissal of each element shown by `showPopupFrom` that is not a popup, which has none of its own.
+    const dismissals = new WeakMap();
+    /**
+     * @internal
+     * @function showPopupFrom
+     * @description Show or hide what a control, such as a button, opens. A {@link GradumPopup} is shown as it is, and
+     * closes itself on a press outside or the Escape key. Any other element is shown and given the same dismissal,
+     * counting a press on the control as inside it. Either way, it nests in a popup the control sits in. Read whether
+     * it is open with `gradum(popup).isShown`, which follows it however it was closed.
+     * @param {HTMLElement} popup - What is opened.
+     * @param {Element} control - What opened it.
+     * @param {boolean} show - Whether to show it.
+     */
+    function showPopupFrom(popup, control, show) {
+        if (!popup)
+            return;
+        if (popup instanceof GradumPopup)
+            return void popup.show(show);
+        dismissals.get(popup)?.();
+        dismissals.delete(popup);
+        core.gradum(popup).show(show);
+        if (show)
+            dismissals.set(popup, lightDismiss(popup, {
+                isInside: e => e.composedPath().includes(popup) || e.composedPath().includes(control),
+                openedFrom: control,
+                onDismiss: () => showPopupFrom(popup, control, false)
+            }));
+    }
+
     /**
      * @class GradumButtonPopup
      * @group Components
@@ -1329,8 +1370,15 @@ var GradumComponents = (function (exports, core) {
                 __esDecorate(null, null, _popupClasses_decorators, { kind: "field", name: "popupClasses", static: false, private: false, access: { has: obj => "popupClasses" in obj, get: obj => obj.popupClasses, set: (obj, value) => { obj.popupClasses = value; } }, metadata: _metadata }, _popupClasses_initializers, _popupClasses_extraInitializers);
                 if (_metadata) Object.defineProperty(this, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
             }
-            popupOpen = (__runInitializers(this, _instanceExtraInitializers), false);
-            popupClasses = __runInitializers(this, _popupClasses_initializers, void 0);
+            /**
+             * @readonly
+             * @description Whether the popup is shown, however it was shown or hidden: by this button, by a press outside
+             * it, by the Escape key, or by code of your own.
+             */
+            get popupOpen() {
+                return !!this.popup && core.gradum(this.popup).isShown;
+            }
+            popupClasses = (__runInitializers(this, _instanceExtraInitializers), __runInitializers(this, _popupClasses_initializers, void 0));
             /**
              * @description The popup this button toggles. One is built on first use if none is given; supplying
              * your own replaces it, and the one it replaces is destroyed — a popup is parked in the shared popup
@@ -1342,6 +1390,9 @@ var GradumComponents = (function (exports, core) {
                 this.installedPopup = value;
                 if (value instanceof GradumPopup)
                     value.anchor = this;
+                //Hidden until the button opens it, as a popup starts out.
+                else if (value)
+                    core.gradum(value).show(false);
                 core.gradum(value).addClass(this.popupClasses);
                 if (previous && previous !== value)
                     core.gradum(previous).destroy();
@@ -1351,25 +1402,18 @@ var GradumComponents = (function (exports, core) {
              * @description The popup currently installed, so the next one can tell what it is replacing.
              */
             installedPopup = __runInitializers(this, _popupClasses_extraInitializers);
+            //A press outside the popup closes it through the popup's own dismissal, which also lets a popup opened from
+            //inside it stay open, and closes them one at a time.
             setupUIListeners() {
                 super.setupUIListeners();
-                core.gradum(document.body).on(core.DefaultEventName.click, e => {
-                    if (this.popupOpen && !this.contains(e.target))
-                        this.openPopup(false);
-                }, { capture: true });
-                core.gradum(this).on(core.DefaultEventName.click, (e) => {
+                core.gradum(this).on(core.DefaultEventName.click, () => {
                     this.openPopup(!this.popupOpen);
                     return core.Propagation.stopPropagation;
                 });
             }
             openPopup(b) {
-                if (this.popupOpen == b)
-                    return;
-                this.popupOpen = b;
-                if ("show" in this.popup && typeof this.popup.show === "function")
-                    this.popup.show(b);
-                else
-                    core.gradum(this.popup).show(b);
+                if (this.popupOpen != b)
+                    showPopupFrom(this.popup, this, b);
             }
             /**
              * @description Take the button off the page, and its popup with it. The popup is parked in the shared
@@ -1377,6 +1421,7 @@ var GradumComponents = (function (exports, core) {
              * removed — it has to be removed itself.
              */
             remove() {
+                showPopupFrom(this.popup, this, false);
                 core.gradum(this.popup).remove();
                 super.remove();
             }
@@ -1386,6 +1431,7 @@ var GradumComponents = (function (exports, core) {
              * calls when a subtree holding a button is destroyed.
              */
             destroy() {
+                showPopupFrom(this.popup, this, false);
                 core.gradum(this.popup).destroy();
                 return this;
             }
@@ -3286,7 +3332,14 @@ var GradumComponents = (function (exports, core) {
             select = (__runInitializers(this, _instanceExtraInitializers), GradumSelect.create({
                 onEntryClicked: () => this.openPopup(false)
             }));
-            popupOpen = false;
+            /**
+             * @readonly
+             * @description Whether the popup is shown, however it was shown or hidden: by the selector, by picking an
+             * entry, by a press outside it, by the Escape key, or by code of your own.
+             */
+            get popupOpen() {
+                return !!this.popup && core.gradum(this.popup).isShown;
+            }
             /**
              * @description The tag used to build the selector element that shows the current selection.
              */
@@ -3326,6 +3379,9 @@ var GradumComponents = (function (exports, core) {
                 this.installedPopup = value;
                 if (value instanceof GradumPopup)
                     value.anchor = this.selector;
+                //Hidden until the selector opens it, as a popup starts out.
+                else if (value)
+                    core.gradum(value).show(false);
                 core.gradum(value).addClass(this.popupClasses);
                 //Before the old one is destroyed, so the entries are carried across rather than taken down with it.
                 this.select.parent = value;
@@ -3341,22 +3397,15 @@ var GradumComponents = (function (exports, core) {
              * @description The popup currently installed, so the next one can tell what it is replacing.
              */
             installedPopup = __runInitializers(this, _popupClasses_extraInitializers);
+            //A press outside the popup closes it through the popup's own dismissal, which also lets a popup opened from
+            //inside it stay open, and closes them one at a time.
             initialize() {
                 super.initialize();
                 this.selector;
-                core.gradum(document.body).on(core.DefaultEventName.click, e => {
-                    if (this.popupOpen && !this.contains(e.target))
-                        this.openPopup(false);
-                }, { capture: true });
             }
             openPopup(b) {
-                if (this.popupOpen == b)
-                    return;
-                this.popupOpen = b;
-                if ("show" in this.popup && typeof this.popup.show === "function")
-                    this.popup.show(b);
-                else
-                    core.gradum(this.popup).show(b);
+                if (this.popupOpen != b)
+                    showPopupFrom(this.popup, this.selector, b);
             }
             /**
              * @description Take the dropdown off the page, and its popup with it. The popup is parked in the shared
@@ -3364,6 +3413,7 @@ var GradumComponents = (function (exports, core) {
              * removed — it has to be removed itself.
              */
             remove() {
+                showPopupFrom(this.popup, this.selector, false);
                 core.gradum(this.popup).remove();
                 super.remove();
             }
@@ -3373,6 +3423,7 @@ var GradumComponents = (function (exports, core) {
              * {@link GradumSelector.destroy} calls when a subtree holding a dropdown is destroyed.
              */
             destroy() {
+                showPopupFrom(this.popup, this.selector, false);
                 core.gradum(this.popup).destroy();
                 return this;
             }
@@ -3677,12 +3728,45 @@ var GradumComponents = (function (exports, core) {
         let _placeholder_decorators;
         let _placeholder_initializers = [];
         let _placeholder_extraInitializers = [];
+        let _name_decorators;
+        let _name_initializers = [];
+        let _name_extraInitializers = [];
         let _pattern_decorators;
         let _pattern_initializers = [];
         let _pattern_extraInitializers = [];
         let _size_decorators;
         let _size_initializers = [];
         let _size_extraInitializers = [];
+        let _autocomplete_decorators;
+        let _autocomplete_initializers = [];
+        let _autocomplete_extraInitializers = [];
+        let _inputMode_decorators;
+        let _inputMode_initializers = [];
+        let _inputMode_extraInitializers = [];
+        let _minLength_decorators;
+        let _minLength_initializers = [];
+        let _minLength_extraInitializers = [];
+        let _maxLength_decorators;
+        let _maxLength_initializers = [];
+        let _maxLength_extraInitializers = [];
+        let _readOnly_decorators;
+        let _readOnly_initializers = [];
+        let _readOnly_extraInitializers = [];
+        let _disabled_decorators;
+        let _disabled_initializers = [];
+        let _disabled_extraInitializers = [];
+        let _required_decorators;
+        let _required_initializers = [];
+        let _required_extraInitializers = [];
+        let _spellcheck_decorators;
+        let _spellcheck_initializers = [];
+        let _spellcheck_extraInitializers = [];
+        let _rows_decorators;
+        let _rows_initializers = [];
+        let _rows_extraInitializers = [];
+        let _cols_decorators;
+        let _cols_initializers = [];
+        let _cols_extraInitializers = [];
         let _applyFitContent_decorators;
         let _applyPlain_decorators;
         let _get_value_decorators;
@@ -3698,8 +3782,19 @@ var GradumComponents = (function (exports, core) {
                 _get_element_decorators = [core.signal];
                 _type_decorators = [core.expose("element")];
                 _placeholder_decorators = [core.expose("element")];
+                _name_decorators = [core.expose("element")];
                 _pattern_decorators = [core.expose("element")];
                 _size_decorators = [core.expose("element")];
+                _autocomplete_decorators = [core.expose("element")];
+                _inputMode_decorators = [core.expose("element")];
+                _minLength_decorators = [core.expose("element")];
+                _maxLength_decorators = [core.expose("element")];
+                _readOnly_decorators = [core.expose("element")];
+                _disabled_decorators = [core.expose("element")];
+                _required_decorators = [core.expose("element")];
+                _spellcheck_decorators = [core.expose("element")];
+                _rows_decorators = [core.expose("element")];
+                _cols_decorators = [core.expose("element")];
                 _applyFitContent_decorators = [core.effect];
                 _applyPlain_decorators = [core.effect];
                 _get_value_decorators = [core.signal];
@@ -3707,8 +3802,19 @@ var GradumComponents = (function (exports, core) {
                 __esDecorate(this, null, _get_element_decorators, { kind: "getter", name: "element", static: false, private: false, access: { has: obj => "element" in obj, get: obj => obj.element }, metadata: _metadata }, null, _instanceExtraInitializers);
                 __esDecorate(this, null, _type_decorators, { kind: "accessor", name: "type", static: false, private: false, access: { has: obj => "type" in obj, get: obj => obj.type, set: (obj, value) => { obj.type = value; } }, metadata: _metadata }, _type_initializers, _type_extraInitializers);
                 __esDecorate(this, null, _placeholder_decorators, { kind: "accessor", name: "placeholder", static: false, private: false, access: { has: obj => "placeholder" in obj, get: obj => obj.placeholder, set: (obj, value) => { obj.placeholder = value; } }, metadata: _metadata }, _placeholder_initializers, _placeholder_extraInitializers);
+                __esDecorate(this, null, _name_decorators, { kind: "accessor", name: "name", static: false, private: false, access: { has: obj => "name" in obj, get: obj => obj.name, set: (obj, value) => { obj.name = value; } }, metadata: _metadata }, _name_initializers, _name_extraInitializers);
                 __esDecorate(this, null, _pattern_decorators, { kind: "accessor", name: "pattern", static: false, private: false, access: { has: obj => "pattern" in obj, get: obj => obj.pattern, set: (obj, value) => { obj.pattern = value; } }, metadata: _metadata }, _pattern_initializers, _pattern_extraInitializers);
                 __esDecorate(this, null, _size_decorators, { kind: "accessor", name: "size", static: false, private: false, access: { has: obj => "size" in obj, get: obj => obj.size, set: (obj, value) => { obj.size = value; } }, metadata: _metadata }, _size_initializers, _size_extraInitializers);
+                __esDecorate(this, null, _autocomplete_decorators, { kind: "accessor", name: "autocomplete", static: false, private: false, access: { has: obj => "autocomplete" in obj, get: obj => obj.autocomplete, set: (obj, value) => { obj.autocomplete = value; } }, metadata: _metadata }, _autocomplete_initializers, _autocomplete_extraInitializers);
+                __esDecorate(this, null, _inputMode_decorators, { kind: "accessor", name: "inputMode", static: false, private: false, access: { has: obj => "inputMode" in obj, get: obj => obj.inputMode, set: (obj, value) => { obj.inputMode = value; } }, metadata: _metadata }, _inputMode_initializers, _inputMode_extraInitializers);
+                __esDecorate(this, null, _minLength_decorators, { kind: "accessor", name: "minLength", static: false, private: false, access: { has: obj => "minLength" in obj, get: obj => obj.minLength, set: (obj, value) => { obj.minLength = value; } }, metadata: _metadata }, _minLength_initializers, _minLength_extraInitializers);
+                __esDecorate(this, null, _maxLength_decorators, { kind: "accessor", name: "maxLength", static: false, private: false, access: { has: obj => "maxLength" in obj, get: obj => obj.maxLength, set: (obj, value) => { obj.maxLength = value; } }, metadata: _metadata }, _maxLength_initializers, _maxLength_extraInitializers);
+                __esDecorate(this, null, _readOnly_decorators, { kind: "accessor", name: "readOnly", static: false, private: false, access: { has: obj => "readOnly" in obj, get: obj => obj.readOnly, set: (obj, value) => { obj.readOnly = value; } }, metadata: _metadata }, _readOnly_initializers, _readOnly_extraInitializers);
+                __esDecorate(this, null, _disabled_decorators, { kind: "accessor", name: "disabled", static: false, private: false, access: { has: obj => "disabled" in obj, get: obj => obj.disabled, set: (obj, value) => { obj.disabled = value; } }, metadata: _metadata }, _disabled_initializers, _disabled_extraInitializers);
+                __esDecorate(this, null, _required_decorators, { kind: "accessor", name: "required", static: false, private: false, access: { has: obj => "required" in obj, get: obj => obj.required, set: (obj, value) => { obj.required = value; } }, metadata: _metadata }, _required_initializers, _required_extraInitializers);
+                __esDecorate(this, null, _spellcheck_decorators, { kind: "accessor", name: "spellcheck", static: false, private: false, access: { has: obj => "spellcheck" in obj, get: obj => obj.spellcheck, set: (obj, value) => { obj.spellcheck = value; } }, metadata: _metadata }, _spellcheck_initializers, _spellcheck_extraInitializers);
+                __esDecorate(this, null, _rows_decorators, { kind: "accessor", name: "rows", static: false, private: false, access: { has: obj => "rows" in obj, get: obj => obj.rows, set: (obj, value) => { obj.rows = value; } }, metadata: _metadata }, _rows_initializers, _rows_extraInitializers);
+                __esDecorate(this, null, _cols_decorators, { kind: "accessor", name: "cols", static: false, private: false, access: { has: obj => "cols" in obj, get: obj => obj.cols, set: (obj, value) => { obj.cols = value; } }, metadata: _metadata }, _cols_initializers, _cols_extraInitializers);
                 __esDecorate(this, null, _applyFitContent_decorators, { kind: "method", name: "applyFitContent", static: false, private: false, access: { has: obj => "applyFitContent" in obj, get: obj => obj.applyFitContent }, metadata: _metadata }, null, _instanceExtraInitializers);
                 __esDecorate(this, null, _applyPlain_decorators, { kind: "method", name: "applyPlain", static: false, private: false, access: { has: obj => "applyPlain" in obj, get: obj => obj.applyPlain }, metadata: _metadata }, null, _instanceExtraInitializers);
                 __esDecorate(this, null, _get_value_decorators, { kind: "getter", name: "value", static: false, private: false, access: { has: obj => "value" in obj, get: obj => obj.value }, metadata: _metadata }, null, _instanceExtraInitializers);
@@ -3756,9 +3862,15 @@ var GradumComponents = (function (exports, core) {
              * @returns {object} The created input.
              */
             static customCreate(properties) {
-                const element = properties.input ?? {};
                 const elementTag = properties.inputTag ?? "input";
                 const value = properties.value;
+                //The field's own attributes go to the field as it is built: set on the input, they would come before it.
+                const field = core.gradum(properties, true).extract([...GradumInput.fieldProperties]);
+                for (const key of Object.keys(field))
+                    if (field[key] === undefined)
+                        delete field[key];
+                const given = properties.input;
+                const element = given instanceof Element ? Object.assign(given, field) : { ...field, ...(given ?? {}) };
                 const input = super.customCreate({ ...properties, elementTag, element,
                     value: undefined, input: undefined, inputTag: undefined });
                 if (value !== undefined && value !== null)
@@ -3867,18 +3979,58 @@ var GradumComponents = (function (exports, core) {
                 }
                 super.element = value;
             }
+            /**
+             * @static
+             * @description The attributes of the inner field that the input carries as its own fields, such as
+             * `placeholder` or `maxLength`. Given to {@link create}, in a subclass's `defaultProperties` too, they are
+             * passed on to the field as it is built, and read and written on it afterwards.
+             */
+            static fieldProperties = ["type", "placeholder", "name", "pattern", "size", "autocomplete", "inputMode", "minLength", "maxLength", "readOnly", "disabled", "required", "spellcheck", "rows", "cols"];
             #type_accessor_storage = __runInitializers(this, _type_initializers, void 0);
             get type() { return this.#type_accessor_storage; }
             set type(value) { this.#type_accessor_storage = value; }
             #placeholder_accessor_storage = (__runInitializers(this, _type_extraInitializers), __runInitializers(this, _placeholder_initializers, void 0));
             get placeholder() { return this.#placeholder_accessor_storage; }
             set placeholder(value) { this.#placeholder_accessor_storage = value; }
-            #pattern_accessor_storage = (__runInitializers(this, _placeholder_extraInitializers), __runInitializers(this, _pattern_initializers, void 0));
+            #name_accessor_storage = (__runInitializers(this, _placeholder_extraInitializers), __runInitializers(this, _name_initializers, void 0));
+            get name() { return this.#name_accessor_storage; }
+            set name(value) { this.#name_accessor_storage = value; }
+            #pattern_accessor_storage = (__runInitializers(this, _name_extraInitializers), __runInitializers(this, _pattern_initializers, void 0));
             get pattern() { return this.#pattern_accessor_storage; }
             set pattern(value) { this.#pattern_accessor_storage = value; }
             #size_accessor_storage = (__runInitializers(this, _pattern_extraInitializers), __runInitializers(this, _size_initializers, void 0));
             get size() { return this.#size_accessor_storage; }
             set size(value) { this.#size_accessor_storage = value; }
+            #autocomplete_accessor_storage = (__runInitializers(this, _size_extraInitializers), __runInitializers(this, _autocomplete_initializers, void 0));
+            get autocomplete() { return this.#autocomplete_accessor_storage; }
+            set autocomplete(value) { this.#autocomplete_accessor_storage = value; }
+            #inputMode_accessor_storage = (__runInitializers(this, _autocomplete_extraInitializers), __runInitializers(this, _inputMode_initializers, void 0));
+            get inputMode() { return this.#inputMode_accessor_storage; }
+            set inputMode(value) { this.#inputMode_accessor_storage = value; }
+            #minLength_accessor_storage = (__runInitializers(this, _inputMode_extraInitializers), __runInitializers(this, _minLength_initializers, void 0));
+            get minLength() { return this.#minLength_accessor_storage; }
+            set minLength(value) { this.#minLength_accessor_storage = value; }
+            #maxLength_accessor_storage = (__runInitializers(this, _minLength_extraInitializers), __runInitializers(this, _maxLength_initializers, void 0));
+            get maxLength() { return this.#maxLength_accessor_storage; }
+            set maxLength(value) { this.#maxLength_accessor_storage = value; }
+            #readOnly_accessor_storage = (__runInitializers(this, _maxLength_extraInitializers), __runInitializers(this, _readOnly_initializers, void 0));
+            get readOnly() { return this.#readOnly_accessor_storage; }
+            set readOnly(value) { this.#readOnly_accessor_storage = value; }
+            #disabled_accessor_storage = (__runInitializers(this, _readOnly_extraInitializers), __runInitializers(this, _disabled_initializers, void 0));
+            get disabled() { return this.#disabled_accessor_storage; }
+            set disabled(value) { this.#disabled_accessor_storage = value; }
+            #required_accessor_storage = (__runInitializers(this, _disabled_extraInitializers), __runInitializers(this, _required_initializers, void 0));
+            get required() { return this.#required_accessor_storage; }
+            set required(value) { this.#required_accessor_storage = value; }
+            #spellcheck_accessor_storage = (__runInitializers(this, _required_extraInitializers), __runInitializers(this, _spellcheck_initializers, void 0));
+            get spellcheck() { return this.#spellcheck_accessor_storage; }
+            set spellcheck(value) { this.#spellcheck_accessor_storage = value; }
+            #rows_accessor_storage = (__runInitializers(this, _spellcheck_extraInitializers), __runInitializers(this, _rows_initializers, void 0));
+            get rows() { return this.#rows_accessor_storage; }
+            set rows(value) { this.#rows_accessor_storage = value; }
+            #cols_accessor_storage = (__runInitializers(this, _rows_extraInitializers), __runInitializers(this, _cols_initializers, void 0));
+            get cols() { return this.#cols_accessor_storage; }
+            set cols(value) { this.#cols_accessor_storage = value; }
             /**
              * @inheritDoc
              */
@@ -4071,7 +4223,7 @@ var GradumComponents = (function (exports, core) {
             }
             constructor() {
                 super(...arguments);
-                __runInitializers(this, _size_extraInitializers);
+                __runInitializers(this, _cols_extraInitializers);
             }
         };
     })();

@@ -83,9 +83,13 @@ class GradumInput<
      * @returns {object} The created input.
      */
     protected static customCreate(properties: GradumInputProperties): object {
-        const element: object = properties.input ?? {};
         const elementTag: any = properties.inputTag ?? "input";
         const value = properties.value;
+        //The field's own attributes go to the field as it is built: set on the input, they would come before it.
+        const field = gradum(properties, true).extract([...GradumInput.fieldProperties]);
+        for (const key of Object.keys(field)) if (field[key] === undefined) delete field[key];
+        const given = properties.input;
+        const element: object = given instanceof Element ? Object.assign(given, field) : {...field, ...(given ?? {})};
         const input = super.customCreate({...properties, elementTag, element,
             value: undefined, input: undefined, inputTag: undefined});
         if (value !== undefined && value !== null) (input as any).value = value;
@@ -208,10 +212,29 @@ class GradumInput<
         super.element = value;
     }
 
+    /**
+     * @static
+     * @description The attributes of the inner field that the input carries as its own fields, such as
+     * `placeholder` or `maxLength`. Given to {@link create}, in a subclass's `defaultProperties` too, they are
+     * passed on to the field as it is built, and read and written on it afterwards.
+     */
+    public static readonly fieldProperties = ["type", "placeholder", "name", "pattern", "size", "autocomplete", "inputMode", "minLength", "maxLength", "readOnly", "disabled", "required", "spellcheck", "rows", "cols"] as const;
+
     @expose("element") public accessor type: string;
     @expose("element") public accessor placeholder: string;
+    @expose("element") public accessor name: string;
     @expose("element") public accessor pattern: string;
     @expose("element") public accessor size: string;
+    @expose("element") public accessor autocomplete: string;
+    @expose("element") public accessor inputMode: string;
+    @expose("element") public accessor minLength: number;
+    @expose("element") public accessor maxLength: number;
+    @expose("element") public accessor readOnly: boolean;
+    @expose("element") public accessor disabled: boolean;
+    @expose("element") public accessor required: boolean;
+    @expose("element") public accessor spellcheck: boolean;
+    @expose("element") public accessor rows: number;
+    @expose("element") public accessor cols: number;
 
     /**
      * @inheritDoc

@@ -10805,6 +10805,22 @@ declare class StatefulReifect<State extends string | number | symbol = any, Clas
     set replaceWith(value: PropertyConfig<ClassType, State, ClassType>);
     get replaceWith(): PartialRecord<State, ReifectInterpolator<ClassType, ClassType>>;
     /**
+     * @protected
+     * @description The per-state configuration of each field, as set through {@link properties}, {@link styles},
+     * {@link classes} and {@link replaceWith}.
+     */
+    protected configs: {
+        [Field in typeof StatefulReifect.fields[number]]?: PartialRecord<State, ReifectInterpolator<any, ClassType>>;
+    };
+    /**
+     * @protected
+     * @description The per-state configuration of a field, read here rather than through its public accessor,
+     * which a subclass may present differently, as {@link Reifect} does without states.
+     * @param {"properties" | "classes" | "styles" | "replaceWith"} field - The field.
+     * @returns {PartialRecord<State, ReifectInterpolator<any, ClassType>>} An interpolator per state.
+     */
+    protected config(field: typeof StatefulReifect.fields[number]): PartialRecord<State, ReifectInterpolator<any, ClassType>>;
+    /**
      * @description Creates an instance of StatefulReifier.
      * @param {StatefulReifectProperties<State, ClassType>} properties - The configuration properties.
      */
@@ -11693,9 +11709,11 @@ declare function getFirstPrototypeInChainWith(object: object, key: PropertyKey):
  * The search starts at `object` itself, unlike {@link getFirstPrototypeInChainWith}, and stops before
  * `Object.prototype`.
  *
- * *Note: the answer is only available while the member is still in place. Once something has redefined the
- * property — a decorator installing a wrapper over it, say — the function is nowhere in the chain and the
- * result is `undefined`, so look it up before replacing anything.*
+ * A wrapper a decorator of this kit installed over the member still counts as the member, so decorators
+ * stacked on one member each find it.
+ *
+ * *Note: once something else has redefined the property, the function is nowhere in the chain and the result
+ * is `undefined`, so look it up before replacing anything.*
  * @param {object} object - The object or prototype to search from.
  * @param {PropertyKey} key - The property the function is defined under.
  * @param {Function} member - The function to look for: a getter, a setter, or a method.
@@ -13984,7 +14002,9 @@ interface GradumSelector {
          * @example
          * ```ts
          * const properties = {...};
-         * gradum(properties).applyDefaults({
+         * //`true` targets the object itself: one with an `element` field would otherwise be read as a piece,
+         * //and the defaults would go into its `element`.
+         * gradum(properties, true).applyDefaults({
          *   tag: "my-el",
          *   view: MyElementView,
          *   tools: [selectTool, panTool],

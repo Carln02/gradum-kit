@@ -77,7 +77,11 @@ class GradumElement<
         properties?: This["prototype"]["properties"]
             & GradumElementProperties<ViewType, DataType, ModelType, EmitterType>
     ): This["prototype"] & GradumElement<ViewType, DataType, ModelType, EmitterType> {
-        const created = (this as any).customCreate(properties ?? {});
+        //Merged here, before any `customCreate` along the chain reads them, so that a subclass's defaults reach
+        //the steps its ancestors take as they build it.
+        properties = properties ?? {} as any;
+        for (const prototype of getPrototypeChain(this)) gradum(properties, true).applyDefaults(prototype["defaultProperties"] ?? {});
+        const created = (this as any).customCreate(properties);
         //A subclass that was never defined has no tag of its own, so the nearest defined ancestor's tag builds
         //an instance of that ancestor instead, without the subclass' fields or overrides.
         const Class = this as any;
@@ -100,7 +104,7 @@ class GradumElement<
      */
     protected static customCreate(properties: object): object {
         const prototypeChain = getPrototypeChain(this);
-        for (const prototype of prototypeChain) gradum(properties).applyDefaults(prototype["defaultProperties"] ?? {});
+        for (const prototype of prototypeChain) gradum(properties, true).applyDefaults(prototype["defaultProperties"] ?? {});
         return element({...properties});
     }
 
@@ -164,7 +168,7 @@ class GradumElement<
         if (!this.initialized) {
             const prototypeChain = getPrototypeChain(this);
             const defaults = {};
-            for (const proto of prototypeChain) gradum(defaults).applyDefaults(proto.constructor?.["defaultProperties"]);
+            for (const proto of prototypeChain) gradum(defaults, true).applyDefaults(proto.constructor?.["defaultProperties"]);
             const toApply = {};
             for (const [key, value] of Object.entries(defaults)) if (isUndefined(this[key])) toApply[key] = value;
             gradum(this).setProperties(toApply);

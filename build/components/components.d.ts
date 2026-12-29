@@ -334,7 +334,12 @@ declare module "@gradum-kit/core" {
  */
 declare class GradumButtonPopup<ElementTag extends ValidTag = any, ViewType extends GradumView = GradumView<any, any>, DataType extends object = object, ModelType extends GradumModel<DataType> = GradumModel, EmitterType extends GradumEmitter = GradumEmitter> extends GradumButton<ElementTag, ViewType, DataType, ModelType, EmitterType> {
     readonly properties: GradumButtonPopupProperties;
-    private popupOpen;
+    /**
+     * @readonly
+     * @description Whether the popup is shown, however it was shown or hidden: by this button, by a press outside
+     * it, by the Escape key, or by code of your own.
+     */
+    get popupOpen(): boolean;
     popupClasses: string | string[];
     /**
      * @description The popup this button toggles. One is built on first use if none is given; supplying
@@ -1239,7 +1244,12 @@ declare class GradumDropdown<ValueType = string, SecondaryValueType = string, En
      * @description The selection logic backing this dropdown. Clicking an entry closes the popup.
      */
     readonly select: GradumSelect<ValueType, SecondaryValueType, EntryType>;
-    private popupOpen;
+    /**
+     * @readonly
+     * @description Whether the popup is shown, however it was shown or hidden: by the selector, by picking an
+     * entry, by a press outside it, by the Escape key, or by code of your own.
+     */
+    get popupOpen(): boolean;
     /**
      * @description The tag used to build the selector element that shows the current selection.
      */
@@ -1359,8 +1369,20 @@ declare class GradumIconToggle<ViewType extends GradumView = GradumView<any, any
  * @property {ValueType} [value] - Initial value of the field.
  * @property {string} [type] - Value of the input's `type` attribute.
  * @property {string} [placeholder] - Text shown while the field is empty.
+ * @property {string} [name] - The field's name, as submitted with a form. Defaults to a random one.
  * @property {string} [pattern] - Value of the input's `pattern` attribute.
  * @property {string} [size] - Value of the input's `size` attribute.
+ * @property {string} [autocomplete] - What the browser may fill the field with, such as `"email"`, or `"off"`.
+ * @property {string} [inputMode] - Which virtual keyboard to show, such as `"numeric"`.
+ * @property {number} [minLength] - The fewest characters accepted.
+ * @property {number} [maxLength] - The most characters that can be typed.
+ * @property {boolean} [readOnly] - Whether the value can be read and selected but not edited.
+ * @property {boolean} [disabled] - Whether the field is disabled: greyed out, unfocusable and left out of a form.
+ * @property {boolean} [required] - Whether a form needs the field filled in.
+ * @property {boolean} [spellcheck] - Whether the browser checks the field's spelling.
+ * @property {number} [rows] - Visible lines, for a `textarea`.
+ * @property {number} [cols] - Visible width in characters, for a `textarea`.
+ * Each of these is set on the inner field, and stays readable and writable on the input.
  */
 type GradumInputProperties<InputTag extends "input" | "textarea" = "input", ValueType = string, ViewType extends GradumView = GradumView, DataType extends object = object, ModelType extends GradumModel = GradumModel, EmitterType extends GradumEmitter = GradumEmitter> = Omit<GradumRichElementProperties<InputTag, ViewType, DataType, ModelType, EmitterType>, "element" | "elementTag"> & {
     inputTag?: InputTag;
@@ -1376,8 +1398,19 @@ type GradumInputProperties<InputTag extends "input" | "textarea" = "input", Valu
     value?: ValueType;
     type?: string;
     placeholder?: string;
+    name?: string;
     pattern?: string;
     size?: string;
+    autocomplete?: string;
+    inputMode?: string;
+    minLength?: number;
+    maxLength?: number;
+    readOnly?: boolean;
+    disabled?: boolean;
+    required?: boolean;
+    spellcheck?: boolean;
+    rows?: number;
+    cols?: number;
 };
 declare module "@gradum-kit/core" {
     interface GradumElementTagNameMap {
@@ -1575,10 +1608,28 @@ declare class GradumInput<InputTag extends "input" | "textarea" = "input", Value
     set input(value: GradumProperties<InputTag> | ValidElement<InputTag>);
     get element(): ValidElement<InputTag>;
     set element(value: GradumProperties<InputTag> | ValidElement<InputTag>);
+    /**
+     * @static
+     * @description The attributes of the inner field that the input carries as its own fields, such as
+     * `placeholder` or `maxLength`. Given to {@link create}, in a subclass's `defaultProperties` too, they are
+     * passed on to the field as it is built, and read and written on it afterwards.
+     */
+    static readonly fieldProperties: readonly ["type", "placeholder", "name", "pattern", "size", "autocomplete", "inputMode", "minLength", "maxLength", "readOnly", "disabled", "required", "spellcheck", "rows", "cols"];
     accessor type: string;
     accessor placeholder: string;
+    accessor name: string;
     accessor pattern: string;
     accessor size: string;
+    accessor autocomplete: string;
+    accessor inputMode: string;
+    accessor minLength: number;
+    accessor maxLength: number;
+    accessor readOnly: boolean;
+    accessor disabled: boolean;
+    accessor required: boolean;
+    accessor spellcheck: boolean;
+    accessor rows: number;
+    accessor cols: number;
     /**
      * @inheritDoc
      */

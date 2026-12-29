@@ -2118,6 +2118,34 @@ var GradumCore = (function (exports, yjs) {
         }
         return undefined;
     }
+    //The functions decorators installed in place of a member's own, mapped to the functions each stands in for.
+    const standIns = new WeakMap();
+    /**
+     * @internal
+     * @function markStandIn
+     * @description Record that a function a decorator installs takes the place of a member's own, so that
+     * {@link getDeclaringPrototype} still finds where the member was declared once it is installed. Lets decorators
+     * stacked on one member each find the class it was written on.
+     * @param {Function} standIn - The function installed: a wrapper getter, setter or method.
+     * @param {Function} member - The function it takes the place of.
+     */
+    function markStandIn(standIn, member) {
+        if (typeof standIn !== "function" || typeof member !== "function" || standIn === member)
+            return;
+        const members = standIns.get(standIn) ?? [];
+        if (!members.includes(member))
+            members.push(member);
+        standIns.set(standIn, members);
+    }
+    //Whether a function is the member, or installed in its place, at any depth.
+    const standsFor = (candidate, member, seen = new Set()) => {
+        if (!candidate || seen.has(candidate))
+            return false;
+        if (candidate === member)
+            return true;
+        seen.add(candidate);
+        return (standIns.get(candidate) ?? []).some(original => standsFor(original, member, seen));
+    };
     /**
      * @function getDeclaringPrototype
      * @group Utilities
@@ -2134,9 +2162,11 @@ var GradumCore = (function (exports, yjs) {
      * The search starts at `object` itself, unlike {@link getFirstPrototypeInChainWith}, and stops before
      * `Object.prototype`.
      *
-     * *Note: the answer is only available while the member is still in place. Once something has redefined the
-     * property — a decorator installing a wrapper over it, say — the function is nowhere in the chain and the
-     * result is `undefined`, so look it up before replacing anything.*
+     * A wrapper a decorator of this kit installed over the member still counts as the member, so decorators
+     * stacked on one member each find it.
+     *
+     * *Note: once something else has redefined the property, the function is nowhere in the chain and the result
+     * is `undefined`, so look it up before replacing anything.*
      * @param {object} object - The object or prototype to search from.
      * @param {PropertyKey} key - The property the function is defined under.
      * @param {Function} member - The function to look for: a getter, a setter, or a method.
@@ -2146,8 +2176,8 @@ var GradumCore = (function (exports, yjs) {
         let currentObject = object;
         while (currentObject && currentObject !== Object.prototype) {
             const descriptor = Object.getOwnPropertyDescriptor(currentObject, key);
-            if (descriptor && (descriptor.get === member || descriptor.set === member
-                || descriptor.value === member))
+            if (descriptor && (standsFor(descriptor.get, member) || standsFor(descriptor.set, member)
+                || standsFor(descriptor.value, member)))
                 return currentObject;
             currentObject = Object.getPrototypeOf(currentObject);
         }
@@ -2286,8 +2316,14 @@ var GradumCore = (function (exports, yjs) {
             const { kind, name, static: isStatic } = context;
             const key = name;
             const backing = Symbol(`__auto_${key}`);
+            //Where a getter or setter was written, found on the first instance built, while the function is still in
+            //place. The nearest prototype carrying the name is not it when a subclass overrides the accessor, and
+            //installing there would replace the override, and break whatever decorates it.
+            let declaredOn;
             context.addInitializer(function () {
-                const prototype = isStatic ? this : getFirstPrototypeInChainWith(this, key);
+                if (!isStatic && !declaredOn && (kind === "getter" || kind === "setter"))
+                    declaredOn = getDeclaringPrototype(Object.getPrototypeOf(this), key, value);
+                const prototype = isStatic ? this : declaredOn ?? getFirstPrototypeInChainWith(this, key);
                 const superDescriptor = getSuperDescriptor(this, key);
                 let customGetter;
                 let customSetter;
@@ -2395,12 +2431,13 @@ var GradumCore = (function (exports, yjs) {
                         customGetter = descriptor.get;
                     if (typeof descriptor.set === "function")
                         customSetter = descriptor.set;
-                    Object.defineProperty(prototype, key, {
-                        configurable: true,
-                        enumerable: descriptor.enumerable ?? true,
-                        get: function () { return read.call(this); },
-                        set: function (value) { write.call(this, value); },
-                    });
+                    const get = function () { return read.call(this); };
+                    const set = function (value) { write.call(this, value); };
+                    for (const original of [value, descriptor.get, descriptor.set]) {
+                        markStandIn(get, original);
+                        markStandIn(set, original);
+                    }
+                    Object.defineProperty(prototype, key, { configurable: true, enumerable: descriptor.enumerable ?? true, get, set });
                 }
             });
         };
@@ -5625,6 +5662,9 @@ var GradumCore = (function (exports, yjs) {
         }
     }
 
+    //Which `@signal` made each signal entry, by its backing key. One instance holds one entry per key, while a getter or
+    //setter can be a signal at several levels of a hierarchy, each calling the next through `super`.
+    const entryOwners = new WeakMap();
     /**
      * @internal
      * @class SignalUtils
@@ -5681,8 +5721,8 @@ var GradumCore = (function (exports, yjs) {
             /**
              * Where the decorated accessor was written, which is not always where its initializer runs: the
              * initializer runs for instances of subclasses too, and those name their own prototype. Looked up
-             * once, on the first instance built — after that the descriptor has been replaced by the wrapper,
-             * and {@link getDeclaringPrototype} has nothing left to recognise it by.
+             * once, on the first instance built. A wrapper another decorator installed over the member, such as
+             * `@auto`'s, still leads {@link getDeclaringPrototype} to it.
              */
             let declaredOn;
             context.addInitializer(function () {
@@ -5738,6 +5778,7 @@ var GradumCore = (function (exports, yjs) {
                     if (kind === "field" && !customGetter && !baseGetter)
                         self[backingKey] = self[key];
                     entry = utils.createSignalEntry(undefined, self, key, () => read.call(self), (v) => write.call(self, v), { diffOnWrite });
+                    entryOwners.set(entry, backingKey);
                     if (kind === "field")
                         delete self[key];
                     return entry;
@@ -5803,18 +5844,27 @@ var GradumCore = (function (exports, yjs) {
                         customGetter = descriptor.get;
                     if (typeof descriptor.set === "function")
                         customSetter = descriptor.set;
+                    const get = function () {
+                        const e = ensureEntry(this, !customGetter && !baseGetter);
+                        utils.track(e);
+                        return read.call(this);
+                    };
+                    const set = function (v) {
+                        const e = ensureEntry(this, !customGetter && !baseGetter);
+                        //Reached through `super` from a subclass's signal, which owns the entry and announces the change
+                        //once its own setter is done: this level's setter runs as written, without going round again.
+                        if (entryOwners.get(e) !== backingKey)
+                            return write.call(this, v);
+                        e.set(v);
+                    };
+                    for (const original of [value, descriptor.get, descriptor.set]) {
+                        markStandIn(get, original);
+                        markStandIn(set, original);
+                    }
                     Object.defineProperty(declaredOn, key, {
                         configurable: descriptor?.configurable ?? true,
                         enumerable: !!descriptor?.enumerable,
-                        get: function () {
-                            const e = ensureEntry(this, !customGetter && !baseGetter);
-                            utils.track(e);
-                            return read.call(this);
-                        },
-                        set: function (v) {
-                            const e = ensureEntry(this, !customGetter && !baseGetter);
-                            e.set(v);
-                        },
+                        get, set,
                     });
                 }
                 if (callSetterOnInitialize) {
@@ -7333,7 +7383,7 @@ var GradumCore = (function (exports, yjs) {
                 enumerable: false,
                 writable: true,
                 value: function (properties = {}) {
-                    gradum(properties).applyDefaults({ tag: elementName, ...(this.defaultProperties ?? {}) });
+                    gradum(properties, true).applyDefaults({ tag: elementName, ...(this.defaultProperties ?? {}) });
                     return originalCreate.call(this, properties);
                 }
             });
@@ -9386,7 +9436,7 @@ var GradumCore = (function (exports, yjs) {
                 const keys = args.slice(0, lastEntry !== null && typeof lastEntry === "object" ? -1 : undefined);
                 if (keys.length === 0)
                     return [this];
-                gradum(properties).applyDefaults({ bubbleChanges: this.bubbleChanges, enabledCallbacks: this.enabledCallbacks });
+                gradum(properties, true).applyDefaults({ bubbleChanges: this.bubbleChanges, enabledCallbacks: this.enabledCallbacks });
                 return this.nestRecur(keys, properties);
             }
             nestRecur(keys, properties) {
@@ -10724,7 +10774,7 @@ var GradumCore = (function (exports, yjs) {
         // -------------------------------------------------------------------------
         GradumSelector.prototype.setMvc = function (properties) {
             const mvc = utils$8.data(this.element);
-            for (const [key, value] of Object.entries(gradum(properties).extract(MvcFields))) {
+            for (const [key, value] of Object.entries(gradum(properties, true).extract(MvcFields))) {
                 try {
                     this[key] = value;
                 }
@@ -11492,7 +11542,12 @@ var GradumCore = (function (exports, yjs) {
          * @returns {GradumElement} The created instance, typed as the class this was called on.
          */
         static create(properties) {
-            const created = this.customCreate(properties ?? {});
+            //Merged here, before any `customCreate` along the chain reads them, so that a subclass's defaults reach
+            //the steps its ancestors take as they build it.
+            properties = properties ?? {};
+            for (const prototype of getPrototypeChain(this))
+                gradum(properties, true).applyDefaults(prototype["defaultProperties"] ?? {});
+            const created = this.customCreate(properties);
             //A subclass that was never defined has no tag of its own, so the nearest defined ancestor's tag builds
             //an instance of that ancestor instead, without the subclass' fields or overrides.
             const Class = this;
@@ -11515,7 +11570,7 @@ var GradumCore = (function (exports, yjs) {
         static customCreate(properties) {
             const prototypeChain = getPrototypeChain(this);
             for (const prototype of prototypeChain)
-                gradum(properties).applyDefaults(prototype["defaultProperties"] ?? {});
+                gradum(properties, true).applyDefaults(prototype["defaultProperties"] ?? {});
             return element({ ...properties });
         }
         /**
@@ -11570,7 +11625,7 @@ var GradumCore = (function (exports, yjs) {
                 const prototypeChain = getPrototypeChain(this);
                 const defaults = {};
                 for (const proto of prototypeChain)
-                    gradum(defaults).applyDefaults(proto.constructor?.["defaultProperties"]);
+                    gradum(defaults, true).applyDefaults(proto.constructor?.["defaultProperties"]);
                 const toApply = {};
                 for (const [key, value] of Object.entries(defaults))
                     if (isUndefined(this[key]))
@@ -11649,7 +11704,7 @@ var GradumCore = (function (exports, yjs) {
         static customCreate(properties) {
             const prototypeChain = getPrototypeChain(this);
             for (const prototype of prototypeChain)
-                gradum(properties).applyDefaults(prototype["defaultProperties"] ?? {});
+                gradum(properties, true).applyDefaults(prototype["defaultProperties"] ?? {});
             const obj = new this();
             gradum(obj).setProperties(properties);
             return obj;
@@ -11692,7 +11747,7 @@ var GradumCore = (function (exports, yjs) {
             const props = properties ?? {};
             const prototypeChain = getPrototypeChain(this);
             for (const prototype of prototypeChain)
-                gradum(props).applyDefaults(prototype["defaultProperties"] ?? {});
+                gradum(props, true).applyDefaults(prototype["defaultProperties"] ?? {});
             return this.customCreate.call(this, props);
         }
         /**
@@ -11822,7 +11877,7 @@ var GradumCore = (function (exports, yjs) {
         static customCreate(properties) {
             const prototypeChain = getPrototypeChain(this);
             for (const prototype of prototypeChain)
-                gradum(properties).applyDefaults(prototype["defaultProperties"] ?? {});
+                gradum(properties, true).applyDefaults(prototype["defaultProperties"] ?? {});
             const obj = new this();
             gradum(obj).setProperties(properties);
             return obj;
@@ -14294,7 +14349,7 @@ var GradumCore = (function (exports, yjs) {
                 return exports.Propagation.propagate;
             if (!options)
                 options = {};
-            gradum(options).applyDefaults({ checkConstrainers: true, solveConstrainers: true });
+            gradum(options, true).applyDefaults({ checkConstrainers: true, solveConstrainers: true });
             const activeTool = toolName ?? manager.getCurrentToolName();
             //An interact event accompanies another input event. Checkers are told which, and solving is left to that
             //event, which follows right after: solving for both would apply its effects twice.
@@ -16485,7 +16540,7 @@ var GradumCore = (function (exports, yjs) {
         setupConstrainerCallbackProperties(element, properties) {
             if (element instanceof GradumSelector)
                 element = element.element;
-            gradum(properties).applyDefaults({
+            gradum(properties, true).applyDefaults({
                 constrainerHost: element,
                 constrainer: element ? this.getDefaultConstrainer(element, false) : undefined,
                 manager: GradumEventManager.instance,
@@ -16974,10 +17029,6 @@ var GradumCore = (function (exports, yjs) {
         let _set_stylesEnabled_decorators;
         let _set_replacedWithEnabled_decorators;
         let _set_enabled_decorators;
-        let _set_properties_decorators;
-        let _set_styles_decorators;
-        let _set_classes_decorators;
-        let _set_replaceWith_decorators;
         return class StatefulReifect {
             static {
                 const _metadata = typeof Symbol === "function" && Symbol.metadata ? Object.create(null) : void 0;
@@ -16987,20 +17038,12 @@ var GradumCore = (function (exports, yjs) {
                 _set_stylesEnabled_decorators = [auto({ defaultValue: true })];
                 _set_replacedWithEnabled_decorators = [auto({ defaultValue: true })];
                 _set_enabled_decorators = [auto({ defaultValue: true })];
-                _set_properties_decorators = [auto({ setIfUndefined: true, preprocessValue: function (value) { return this.normalizePropertyConfig(this.properties, value); } })];
-                _set_styles_decorators = [auto({ setIfUndefined: true, preprocessValue: function (value) { return this.normalizePropertyConfig(this.styles, value); } })];
-                _set_classes_decorators = [auto({ setIfUndefined: true, preprocessValue: function (value) { return this.normalizePropertyConfig(this.classes, value); } })];
-                _set_replaceWith_decorators = [auto({ setIfUndefined: true, preprocessValue: function (value) { return this.normalizePropertyConfig(this.replaceWith, value); } })];
                 __esDecorate(this, null, _get_states_decorators, { kind: "getter", name: "states", static: false, private: false, access: { has: obj => "states" in obj, get: obj => obj.states }, metadata: _metadata }, null, _instanceExtraInitializers);
                 __esDecorate(this, null, _set_propertiesEnabled_decorators, { kind: "setter", name: "propertiesEnabled", static: false, private: false, access: { has: obj => "propertiesEnabled" in obj, set: (obj, value) => { obj.propertiesEnabled = value; } }, metadata: _metadata }, null, _instanceExtraInitializers);
                 __esDecorate(this, null, _set_classesEnabled_decorators, { kind: "setter", name: "classesEnabled", static: false, private: false, access: { has: obj => "classesEnabled" in obj, set: (obj, value) => { obj.classesEnabled = value; } }, metadata: _metadata }, null, _instanceExtraInitializers);
                 __esDecorate(this, null, _set_stylesEnabled_decorators, { kind: "setter", name: "stylesEnabled", static: false, private: false, access: { has: obj => "stylesEnabled" in obj, set: (obj, value) => { obj.stylesEnabled = value; } }, metadata: _metadata }, null, _instanceExtraInitializers);
                 __esDecorate(this, null, _set_replacedWithEnabled_decorators, { kind: "setter", name: "replacedWithEnabled", static: false, private: false, access: { has: obj => "replacedWithEnabled" in obj, set: (obj, value) => { obj.replacedWithEnabled = value; } }, metadata: _metadata }, null, _instanceExtraInitializers);
                 __esDecorate(this, null, _set_enabled_decorators, { kind: "setter", name: "enabled", static: false, private: false, access: { has: obj => "enabled" in obj, set: (obj, value) => { obj.enabled = value; } }, metadata: _metadata }, null, _instanceExtraInitializers);
-                __esDecorate(this, null, _set_properties_decorators, { kind: "setter", name: "properties", static: false, private: false, access: { has: obj => "properties" in obj, set: (obj, value) => { obj.properties = value; } }, metadata: _metadata }, null, _instanceExtraInitializers);
-                __esDecorate(this, null, _set_styles_decorators, { kind: "setter", name: "styles", static: false, private: false, access: { has: obj => "styles" in obj, set: (obj, value) => { obj.styles = value; } }, metadata: _metadata }, null, _instanceExtraInitializers);
-                __esDecorate(this, null, _set_classes_decorators, { kind: "setter", name: "classes", static: false, private: false, access: { has: obj => "classes" in obj, set: (obj, value) => { obj.classes = value; } }, metadata: _metadata }, null, _instanceExtraInitializers);
-                __esDecorate(this, null, _set_replaceWith_decorators, { kind: "setter", name: "replaceWith", static: false, private: false, access: { has: obj => "replaceWith" in obj, set: (obj, value) => { obj.replaceWith = value; } }, metadata: _metadata }, null, _instanceExtraInitializers);
                 if (_metadata) Object.defineProperty(this, Symbol.metadata, { enumerable: true, configurable: true, writable: true, value: _metadata });
             }
             /**
@@ -17070,8 +17113,12 @@ var GradumCore = (function (exports, yjs) {
              * - `total: number`: the total number of objects in the applied list.
              * - `object: ClassType`: the object itself.
              */
-            set properties(value) { }
-            get properties() { return; }
+            set properties(value) {
+                this.configs.properties = this.normalizePropertyConfig(this.config("properties"), value);
+            }
+            get properties() {
+                return this.config("properties");
+            }
             /**
              * @description The styles to be assigned to the objects (only if they are eligible elements). It could take:
              * - A record of `{CSS property: value}` pairs.
@@ -17085,8 +17132,12 @@ var GradumCore = (function (exports, yjs) {
              * - `total: number`: the total number of objects in the applied list.
              * - `object: ClassType`: the object itself.
              */
-            set styles(value) { }
-            get styles() { return; }
+            set styles(value) {
+                this.configs.styles = this.normalizePropertyConfig(this.config("styles"), value);
+            }
+            get styles() {
+                return this.config("styles");
+            }
             /**
              * @description The classes to be assigned to the objects (only if they are eligible elements). It could take:
              * - A string of space-separated classes.
@@ -17102,8 +17153,12 @@ var GradumCore = (function (exports, yjs) {
              * - `total: number`: the total number of objects in the applied list.
              * - `object: ClassType`: the object itself.
              */
-            set classes(value) { }
-            get classes() { return; }
+            set classes(value) {
+                this.configs.classes = this.normalizePropertyConfig(this.config("classes"), value);
+            }
+            get classes() {
+                return this.config("classes");
+            }
             /**
              * @description The object that should replace (in the DOM as well if eligible) the attached objects. It could take:
              * - The object to be replaced with.
@@ -17117,8 +17172,28 @@ var GradumCore = (function (exports, yjs) {
              * - `total: number`: the total number of objects in the applied list.
              * - `object: ClassType`: the object itself.
              */
-            set replaceWith(value) { }
-            get replaceWith() { return; }
+            set replaceWith(value) {
+                this.configs.replaceWith = this.normalizePropertyConfig(this.config("replaceWith"), value);
+            }
+            get replaceWith() {
+                return this.config("replaceWith");
+            }
+            /**
+             * @protected
+             * @description The per-state configuration of each field, as set through {@link properties}, {@link styles},
+             * {@link classes} and {@link replaceWith}.
+             */
+            configs = {};
+            /**
+             * @protected
+             * @description The per-state configuration of a field, read here rather than through its public accessor,
+             * which a subclass may present differently, as {@link Reifect} does without states.
+             * @param {"properties" | "classes" | "styles" | "replaceWith"} field - The field.
+             * @returns {PartialRecord<State, ReifectInterpolator<any, ClassType>>} An interpolator per state.
+             */
+            config(field) {
+                return this.configs[field] ??= {};
+            }
             /**
              * @description Creates an instance of StatefulReifier.
              * @param {StatefulReifectProperties<State, ClassType>} properties - The configuration properties.
@@ -17696,7 +17771,7 @@ var GradumCore = (function (exports, yjs) {
                     const index = data.index ?? 0;
                     const total = data.total ?? 1;
                     for (const field of StatefulReifect.fields) {
-                        const rawValue = this.normalizePropertyConfig(this[field], override?.[field]);
+                        const rawValue = this.normalizePropertyConfig(this.config(field), override?.[field]);
                         if (!data.resolvedValues[field])
                             data.resolvedValues[field] = {};
                         for (const state of this.states) {
@@ -17741,10 +17816,10 @@ var GradumCore = (function (exports, yjs) {
             clone() {
                 return new StatefulReifect({
                     states: this.states,
-                    properties: this.properties,
-                    classes: this.classes,
-                    styles: this.styles,
-                    replaceWith: this.replaceWith,
+                    properties: this.config("properties"),
+                    classes: this.config("classes"),
+                    styles: this.config("styles"),
+                    replaceWith: this.config("replaceWith"),
                 });
             }
             normalizeStates(states) {
@@ -21090,7 +21165,7 @@ var GradumCore = (function (exports, yjs) {
             setTool(tool, type, options = {}) {
                 if (!isUndefined(tool) && !$(tool).isTool(this))
                     return;
-                gradum(options).applyDefaults({ select: true, activate: true, setAsNoAction: type == exports.ClickMode.left });
+                gradum(options, true).applyDefaults({ select: true, activate: true, setAsNoAction: type == exports.ClickMode.left });
                 //Get previous tool
                 const previousTool = this.model.currentTools.get(type);
                 if (previousTool) {
