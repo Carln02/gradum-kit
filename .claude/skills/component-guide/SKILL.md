@@ -1354,10 +1354,17 @@ Components: `GradumButton`, `GradumIcon`, `GradumIconSwitch`, `GradumIconToggle`
 `GradumDrawer`, `GradumPopup`, `GradumMarkingMenu`, `GradumSelectWheel`. `Reifect` and
 `StatefulReifect` describe transitions between states.
 
-**Things shown over the page.** `lightDismiss(element, {onDismiss, escape?, isInside?})` closes something when
-the user presses outside it or hits Escape, and returns a function that stops it. It starts a frame late, so the
-press that showed it doesn't close it. `GradumPopup` uses it (`dismissible`, `dismissOnEscape`, and an
-overridable `isInside(e)`, which counts its anchor as inside).
+**Things shown over the page.** `lightDismiss(element, {onDismiss, escape?, isInside?, openedFrom?})` closes
+something when the user presses outside it or hits Escape, and returns a function that stops it. It starts a frame
+late, so the press that showed it doesn't close it. They nest: one opened from inside another (`openedFrom`, or
+where the element sits) belongs to it. A press inside the inner one counts as inside the outer one, only the
+innermost answers a press or Escape, so one press closes one layer, and the inner one closes with the outer one
+(reason `"opener"`). `openedFrom: null` keeps one apart. With `dismissOpeners: true`, a press outside the inner
+one also closes the ones below it, stopping at the first the press is inside. Escape always closes one layer.
+`GradumPopup` uses it (`dismissible`, `dismissOnEscape`, `nested`, `dismissOpeners`, off by default, and an
+overridable `isInside(e)`, which counts its anchor as inside). A `GradumMarkingMenu` nests in what its `opener` is
+inside, with `dismissOpeners` on by default. A popup opened from an entry of
+another popup nests in it through its anchor, although both sit in the shared popup container.
 
 **Marking menus.** `GradumMarkingMenu` lays out its entries on a ring and answers which one is in a direction.
 `open(position, {opener, openedOn})` shows it, `followPress()` lets the press that opened it go on into choosing,

@@ -1,6 +1,6 @@
 {
   "name": "gradum-kit",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "private": true,
   "description": "A lightweight JavaScript library for quickly creating and appending DOM elements.",
   "type": "module",

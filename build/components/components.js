@@ -263,7 +263,8 @@
  * @group Components
  * @category Containers
  *
- * @description Why something was dismissed by {@link lightDismiss}: a press outside it, or the Escape key.
+ * @description Why something was dismissed by {@link lightDismiss}: a press outside it, the Escape key, or the
+ * one it was opened from closing.
  */
 
 /**
@@ -272,11 +273,18 @@
  * @category Containers
  *
  * @description How {@link lightDismiss} closes something.
- * @property {(reason: LightDismissReason, e: Event) => void} onDismiss - Closes it. Called once, after which
- * nothing is listened to anymore.
+ * @property {(reason: LightDismissReason, e?: Event) => void} onDismiss - Closes it. Called once, after which
+ * nothing is listened to anymore. Given the press or key that closed it, and no event when it closes with what it
+ * was opened from.
  * @property {boolean} [escape=true] - Whether the Escape key closes it.
  * @property {(e: Event) => boolean} [isInside] - Whether a press is inside it, which leaves it open. Defaults to the
  * press's path going through the element. Give it to count more as inside, such as the button that opens it.
+ * @property {Node | null} [openedFrom] - What it was opened from, such as the button pressed. Opened from inside
+ * something else shown by {@link lightDismiss}, it belongs to that one. Defaults to the element itself, which belongs
+ * to whatever it sits in. `null` keeps it apart, closed on its own by any press outside it.
+ * @property {boolean} [dismissOpeners=false] - Whether a press outside it also closes what it was opened from, and
+ * what that was opened from, and so on, stopping at the first one the press is inside. By default a press closes
+ * only it, and the next press the one below. The Escape key always closes one layer.
  */
 
 /**
@@ -896,6 +904,45 @@ var GradumComponents = (function (exports, core) {
     var css_248z$4 = "#gradum-popup-parent-element{display:block;left:0;position:fixed;top:0;z-index:1000}.gradum-popup{display:block;inset:auto;overflow:auto;position:fixed}";
     styleInject(css_248z$4);
 
+    //The layers listening, oldest first.
+    const layers = [];
+    const childrenOf = (layer) => layers.filter(other => other.opener === layer);
+    //A press inside a layer, or inside one opened from it, down the chain, is inside it.
+    const isInsideLayer = (layer, e) => (layer.options.isInside ?? ((e) => e.composedPath().includes(layer.element)))(e)
+        || childrenOf(layer).some(child => isInsideLayer(child, e));
+    //Only the layers nothing was opened from answer, so that one press closes one layer. A layer that dismisses its
+    //openers also closes those the press is outside of, from the nearest down, until one the press is inside.
+    const answer = (e, reason) => {
+        const open = layers.filter(layer => !childrenOf(layer).length);
+        for (const layer of open) {
+            if (reason === "escape" ? layer.options.escape === false : isInsideLayer(layer, e))
+                continue;
+            layer.dismiss(reason, e);
+            if (reason !== "press" || !layer.options.dismissOpeners)
+                continue;
+            for (let opener = layer.opener; opener?.listening && !isInsideLayer(opener, e); opener = opener.opener) {
+                opener.dismiss(reason, e);
+            }
+        }
+    };
+    const onPress = (e) => answer(e, "press");
+    const onKey = (e) => {
+        if (e.key === "Escape")
+            answer(e, "escape");
+    };
+    const listen = (on) => {
+        const method = on ? "addEventListener" : "removeEventListener";
+        document[method]("pointerdown", onPress, { capture: true });
+        document[method]("keydown", onKey, { capture: true });
+    };
+    //The innermost layer holding the node, through shadow roots, which a layer opened from that node belongs to.
+    const layerHolding = (node) => {
+        for (let current = node; current; current = current.parentNode ?? current.host) {
+            const layer = layers.find(layer => layer.element === current);
+            if (layer)
+                return layer;
+        }
+    };
     /**
      * @function lightDismiss
      * @group Components
@@ -904,48 +951,57 @@ var GradumComponents = (function (exports, core) {
      * @description Close something shown over the page, such as a popup or a menu, when the user presses outside it
      * or hits Escape. Starts listening a frame late, so that the press that showed it does not close it again.
      *
+     * Things shown this way nest. One opened from inside another, found from {@link LightDismissOptions.openedFrom}
+     * or from where the element itself sits, belongs to it:
+     * - a press inside it counts as a press inside the other, which stays open;
+     * - only the innermost open one answers a press or the Escape key, so one press closes one layer, and the next
+     *   closes the one below. With {@link LightDismissOptions.dismissOpeners}, a press outside it also closes the
+     *   ones below that the press is outside of;
+     * - it is closed along with the other, once that one stops listening.
+     *
      * It listens to the native events, capturing on the document: a click assembled by the event manager starts from
      * the native press, so this sees the press before anything on the page can stop it. The press still goes on to
      * whatever it was on.
      * @param {Element} element - What is shown. A press on it, or inside it, does not close it.
-     * @param {LightDismissOptions} options - What to do on dismissal, and what counts as inside.
+     * @param {LightDismissOptions} options - What to do on dismissal, what counts as inside, and what it was opened
+     * from.
      * @returns {() => void} A function that stops listening. Call it once the element is closed in any other way.
      *
      * @example
      * ```ts
-     * const stop = lightDismiss(panel, {onDismiss: () => gradum(panel).show(false)});
+     * const stop = lightDismiss(panel, {onDismiss: () => gradum(panel).show(false), openedFrom: button});
      * ```
      */
     function lightDismiss(element, options) {
-        const { onDismiss, escape = true } = options;
-        //Read from the press's path rather than `contains`, so that a node removed by the press itself, or inside a
-        //shadow root, is still where the press began.
-        const isInside = options.isInside ?? ((e) => e.composedPath().includes(element));
-        const dismiss = (reason, e) => {
-            stop();
-            onDismiss(reason, e);
+        const layer = {
+            element, options, listening: false,
+            dismiss: (reason, e) => {
+                if (!layer.listening)
+                    return;
+                stop();
+                options.onDismiss(reason, e);
+            }
         };
-        const onPress = (e) => {
-            if (!isInside(e))
-                dismiss("press", e);
-        };
-        const onKey = (e) => {
-            if (escape && e.key === "Escape")
-                dismiss("escape", e);
-        };
-        let listening = false;
         const frame = requestAnimationFrame(() => {
-            listening = true;
-            document.addEventListener("pointerdown", onPress, { capture: true });
-            document.addEventListener("keydown", onKey, { capture: true });
+            //Read once it starts, when what it was opened from is listening too.
+            const from = options.openedFrom === null ? undefined : layerHolding(options.openedFrom ?? element);
+            layer.opener = from !== layer ? from : undefined;
+            layer.listening = true;
+            if (!layers.length)
+                listen(true);
+            layers.push(layer);
         });
         function stop() {
             cancelAnimationFrame(frame);
-            if (!listening)
+            if (!layer.listening)
                 return;
-            listening = false;
-            document.removeEventListener("pointerdown", onPress, { capture: true });
-            document.removeEventListener("keydown", onKey, { capture: true });
+            layer.listening = false;
+            layers.splice(layers.indexOf(layer), 1);
+            //What was opened from it goes with it, rather than staying open against something that is gone.
+            for (const child of childrenOf(layer))
+                child.dismiss("opener", undefined);
+            if (!layers.length)
+                listen(false);
         }
         return stop;
     }
@@ -1069,6 +1125,19 @@ var GradumComponents = (function (exports, core) {
              */
             dismissOnEscape = true;
             /**
+             * @description Whether this popup, when its {@link anchor} is inside another popup, belongs to that one.
+             * Defaults to `true`. A press inside it then counts as inside the other, which stays open, and one press
+             * outside both closes only this one, the next closing the other. It also closes when the other does. Set it
+             * to `false` for a popup dismissed on its own, by any press outside it.
+             */
+            nested = true;
+            /**
+             * @description Whether a press outside this {@link nested} popup also closes the popup it was opened from, and
+             * that one's opener, and so on, stopping at the first one the press is inside. Defaults to `false`: a press
+             * outside closes only this one, and the next press the one below. The Escape key always closes one at a time.
+             */
+            dismissOpeners = false;
+            /**
              * @protected
              * @description Stops listening for dismissal, while the popup is shown.
              */
@@ -1076,8 +1145,8 @@ var GradumComponents = (function (exports, core) {
             /**
              * @protected
              * @description Whether a press is on the popup, which leaves it shown when it is {@link dismissible}. A press on
-             * the popup or on its {@link anchor}, which usually toggles it, is. Override it to count more as inside, such as
-             * a toolbar the popup works with.
+             * the popup or on its {@link anchor}, which usually toggles it, is, and so is one inside a {@link nested} popup
+             * opened from it. Override it to count more as inside, such as a toolbar the popup works with.
              * @param {Event} e - The press.
              * @returns {boolean} Whether the press is inside.
              */
@@ -1113,8 +1182,12 @@ var GradumComponents = (function (exports, core) {
                 this.show(false);
                 //Taken off the page, it can't be pressed outside of.
                 this.onDetach.add(() => this.stopDismissal?.());
+                //Made as the module loads, which can be before the body exists, or taken off with the body's content.
+                const container = GradumPopup.parentElement;
+                if (!container.isConnected && document.body)
+                    document.body.appendChild(container);
                 if (!this.parentElement)
-                    core.gradum(this).addToParent(GradumPopup.parentElement);
+                    core.gradum(this).addToParent(container);
             }
             /**
              * @inheritDoc
@@ -1203,6 +1276,8 @@ var GradumComponents = (function (exports, core) {
                         this.stopDismissal = lightDismiss(this, {
                             escape: this.dismissOnEscape,
                             isInside: e => this.isInside(e),
+                            openedFrom: this.nested ? this.anchor : null,
+                            dismissOpeners: this.dismissOpeners,
                             onDismiss: () => this.show(false)
                         });
                 }
@@ -4232,6 +4307,13 @@ var GradumComponents = (function (exports, core) {
              */
             dismissOnEscape = true;
             /**
+             * @description Whether a press outside the menu, when it was opened from inside a popup or anything else closed
+             * by {@link lightDismiss}, also closes that one, and so on, stopping at the first one the press is inside.
+             * Defaults to `true`, so a press outside closes everything the menu came from. Set it to `false` to close only
+             * the menu. The Escape key always closes only the menu.
+             */
+            dismissOpeners = true;
+            /**
              * @description Whether releasing a press the menu follows (see {@link followPress}) chooses the entry it was
              * released toward. Leave it `false` to only highlight while the press lasts, and choose with a click. Defaults
              * to `true`.
@@ -4408,6 +4490,9 @@ var GradumComponents = (function (exports, core) {
                 if (this.dismissible && !this.stopWhileOpen.length)
                     this.stopWhileOpen.push(lightDismiss(this, {
                         escape: this.dismissOnEscape,
+                        dismissOpeners: this.dismissOpeners,
+                        //Opened from an entry of a popup, it belongs to that popup.
+                        openedFrom: this.opener,
                         onDismiss: () => this.close()
                     }));
                 return this;

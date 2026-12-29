@@ -107,6 +107,21 @@ class GradumPopup<
     public dismissOnEscape: boolean = true;
 
     /**
+     * @description Whether this popup, when its {@link anchor} is inside another popup, belongs to that one.
+     * Defaults to `true`. A press inside it then counts as inside the other, which stays open, and one press
+     * outside both closes only this one, the next closing the other. It also closes when the other does. Set it
+     * to `false` for a popup dismissed on its own, by any press outside it.
+     */
+    public nested: boolean = true;
+
+    /**
+     * @description Whether a press outside this {@link nested} popup also closes the popup it was opened from, and
+     * that one's opener, and so on, stopping at the first one the press is inside. Defaults to `false`: a press
+     * outside closes only this one, and the next press the one below. The Escape key always closes one at a time.
+     */
+    public dismissOpeners: boolean = false;
+
+    /**
      * @protected
      * @description Stops listening for dismissal, while the popup is shown.
      */
@@ -115,8 +130,8 @@ class GradumPopup<
     /**
      * @protected
      * @description Whether a press is on the popup, which leaves it shown when it is {@link dismissible}. A press on
-     * the popup or on its {@link anchor}, which usually toggles it, is. Override it to count more as inside, such as
-     * a toolbar the popup works with.
+     * the popup or on its {@link anchor}, which usually toggles it, is, and so is one inside a {@link nested} popup
+     * opened from it. Override it to count more as inside, such as a toolbar the popup works with.
      * @param {Event} e - The press.
      * @returns {boolean} Whether the press is inside.
      */
@@ -158,7 +173,10 @@ class GradumPopup<
         this.show(false);
         //Taken off the page, it can't be pressed outside of.
         this.onDetach.add(() => this.stopDismissal?.());
-        if (!this.parentElement) gradum(this).addToParent(GradumPopup.parentElement);
+        //Made as the module loads, which can be before the body exists, or taken off with the body's content.
+        const container = GradumPopup.parentElement;
+        if (!container.isConnected && document.body) document.body.appendChild(container);
+        if (!this.parentElement) gradum(this).addToParent(container);
     }
 
     /**
@@ -264,6 +282,8 @@ class GradumPopup<
             if (this.dismissible) this.stopDismissal = lightDismiss(this, {
                 escape: this.dismissOnEscape,
                 isInside: e => this.isInside(e),
+                openedFrom: this.nested ? this.anchor : null,
+                dismissOpeners: this.dismissOpeners,
                 onDismiss: () => this.show(false)
             });
         } else {

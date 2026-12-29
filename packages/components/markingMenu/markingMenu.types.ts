@@ -38,6 +38,7 @@ type GradumMarkingMenuProperties<
     closeOnChoose?: boolean,
     dismissible?: boolean,
     dismissOnEscape?: boolean,
+    dismissOpeners?: boolean,
     releaseChooses?: boolean,
     clickChooses?: boolean,
     highlight?: MarkingMenuHighlight,

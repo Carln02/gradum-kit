@@ -23,6 +23,8 @@ type GradumPopupProperties<
     offsetFromAnchor?: number | Coordinate,
     dismissible?: boolean,
     dismissOnEscape?: boolean,
+    nested?: boolean,
+    dismissOpeners?: boolean,
 };
 
 /**
@@ -40,9 +42,10 @@ enum PopupFallbackMode {
  * @group Components
  * @category Containers
  *
- * @description Why something was dismissed by {@link lightDismiss}: a press outside it, or the Escape key.
+ * @description Why something was dismissed by {@link lightDismiss}: a press outside it, the Escape key, or the
+ * one it was opened from closing.
  */
-type LightDismissReason = "press" | "escape";
+type LightDismissReason = "press" | "escape" | "opener";
 
 /**
  * @type {LightDismissOptions}
@@ -50,16 +53,25 @@ type LightDismissReason = "press" | "escape";
  * @category Containers
  *
  * @description How {@link lightDismiss} closes something.
- * @property {(reason: LightDismissReason, e: Event) => void} onDismiss - Closes it. Called once, after which
- * nothing is listened to anymore.
+ * @property {(reason: LightDismissReason, e?: Event) => void} onDismiss - Closes it. Called once, after which
+ * nothing is listened to anymore. Given the press or key that closed it, and no event when it closes with what it
+ * was opened from.
  * @property {boolean} [escape=true] - Whether the Escape key closes it.
  * @property {(e: Event) => boolean} [isInside] - Whether a press is inside it, which leaves it open. Defaults to the
  * press's path going through the element. Give it to count more as inside, such as the button that opens it.
+ * @property {Node | null} [openedFrom] - What it was opened from, such as the button pressed. Opened from inside
+ * something else shown by {@link lightDismiss}, it belongs to that one. Defaults to the element itself, which belongs
+ * to whatever it sits in. `null` keeps it apart, closed on its own by any press outside it.
+ * @property {boolean} [dismissOpeners=false] - Whether a press outside it also closes what it was opened from, and
+ * what that was opened from, and so on, stopping at the first one the press is inside. By default a press closes
+ * only it, and the next press the one below. The Escape key always closes one layer.
  */
 type LightDismissOptions = {
-    onDismiss: (reason: LightDismissReason, e: Event) => void,
+    onDismiss: (reason: LightDismissReason, e?: Event) => void,
     escape?: boolean,
     isInside?: (e: Event) => boolean,
+    openedFrom?: Node | null,
+    dismissOpeners?: boolean,
 };
 
 declare module "@gradum-kit/core" {

@@ -103,6 +103,14 @@ class GradumMarkingMenu<
     public dismissOnEscape: boolean = true;
 
     /**
+     * @description Whether a press outside the menu, when it was opened from inside a popup or anything else closed
+     * by {@link lightDismiss}, also closes that one, and so on, stopping at the first one the press is inside.
+     * Defaults to `true`, so a press outside closes everything the menu came from. Set it to `false` to close only
+     * the menu. The Escape key always closes only the menu.
+     */
+    public dismissOpeners: boolean = true;
+
+    /**
      * @description Whether releasing a press the menu follows (see {@link followPress}) chooses the entry it was
      * released toward. Leave it `false` to only highlight while the press lasts, and choose with a click. Defaults
      * to `true`.
@@ -311,6 +319,9 @@ class GradumMarkingMenu<
         gradum(this).show(true);
         if (this.dismissible && !this.stopWhileOpen.length) this.stopWhileOpen.push(lightDismiss(this, {
             escape: this.dismissOnEscape,
+            dismissOpeners: this.dismissOpeners,
+            //Opened from an entry of a popup, it belongs to that popup.
+            openedFrom: this.opener,
             onDismiss: () => this.close()
         }));
         return this;
