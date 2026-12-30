@@ -632,6 +632,9 @@ let GradumIcon = (() => {
 })();
 define(GradumIcon);
 
+//Named here rather than read off the class: a class that refers to itself is renamed when bundled, which `define` would
+//turn into an invalid tag.
+const textClass = "gradum-rich-element-text";
 /**
  * @class GradumRichElement
  * @group Components
@@ -698,7 +701,11 @@ let GradumRichElement = (() => {
                                 value.tag = this.elementTag;
                             value = element(value);
                         }
+                        if (this.element !== value)
+                            gradum(this.element).removeClass(textClass);
                         gradum(this).remChild(this.element);
+                        if (value instanceof Element)
+                            gradum(value).addClass(textClass);
                         this.addAtPosition(value, "element");
                         return value;
                     }
@@ -819,8 +826,16 @@ let GradumRichElement = (() => {
         set prefixEntry(value) { }
         get prefixEntry() { return; }
         /**
+         * @static
+         * @readonly
+         * @description The class the text element carries, whatever tag it was built from or element it was given,
+         * so a stylesheet can reach it with `.gradum-rich-element-text`.
+         */
+        static textClass = textClass;
+        /**
          * @description The text element. Can be set to a new element by a simple assignment. Setting the value to a new
-         * string will update the text's textContent with the given string.
+         * string will update the text's textContent with the given string. It carries the
+         * {@link GradumRichElement.textClass} class.
          */
         set element(value) { }
         get element() { return; }
@@ -3630,13 +3645,13 @@ let GradumLabelElement = (() => {
         defaultId = (__runInitializers(this, _instanceExtraInitializers), __runInitializers(this, _defaultId_initializers, "gradum-id-" + randomId()));
         labelElement = (__runInitializers(this, _defaultId_extraInitializers), __runInitializers(this, _labelElement_initializers, void 0));
         /**
-         * @description The wrapper holding everything except the label. It becomes the element's child handler, so
-         * children added later land inside it rather than beside the label.
+         * @description The wrapper holding everything except the label, with the class `gradum-label-element-content`.
+         * It becomes the element's child handler, so children added later land inside it rather than beside the label.
          */
         content = __runInitializers(this, _labelElement_extraInitializers);
         /**
-         * @description The label's text. Assigning a non-empty string creates the `<label>` and places it before
-         * the content; assigning an empty value removes it. The label is linked to the inner element's `id`, so
+         * @description The label's text. Assigning a non-empty string creates the `<label>`, with the class
+         * `gradum-label-element-label`, and places it before the content; assigning an empty value removes it. The label is linked to the inner element's `id`, so
          * clicking it focuses that element.
          */
         set label(value) {
@@ -3646,7 +3661,7 @@ let GradumLabelElement = (() => {
                 return;
             }
             if (!this.labelElement) {
-                this.labelElement = element({ tag: "label" });
+                this.labelElement = element({ tag: "label", classes: "gradum-label-element-label" });
                 gradum(this).childHandler = this;
                 gradum(this).addChild(this.labelElement, 0);
                 if (this.content)
@@ -3674,7 +3689,7 @@ let GradumLabelElement = (() => {
          */
         setupUIElements() {
             super.setupUIElements();
-            this.content = div();
+            this.content = div({ classes: "gradum-label-element-content" });
         }
         /**
          * @inheritDoc

@@ -262,6 +262,46 @@ class GradumTool<
     }
 
     /**
+     * @readonly
+     * @description Whether this tool, or another carrying its name, is the current one for its {@link clickMode}.
+     */
+    public get active(): boolean {
+        return !!this.toolName && this.manager.getCurrentToolName(this.clickMode) === this.toolName;
+    }
+
+    /**
+     * @function activate
+     * @description Make this tool the current one for a click mode, as clicking a button that carries it would. A tool
+     * that belongs to no component can be activated too: it is given an element of its own first, kept off the page,
+     * so a screen can have a tool in hand without a button or anything else to carry it.
+     * @param {ClickMode} [clickMode=this.clickMode] - The click mode to hold the tool.
+     * @returns {this} Itself, allowing for method chaining.
+     * @example
+     * ```ts
+     * SelectTool.create().activate();   //Objects can be selected and dragged, with no toolbar on the page.
+     * ```
+     */
+    public activate(clickMode: ClickMode = this.clickMode): this {
+        if (!this.element) gradum(document.createElement("div")).addTool(this);
+        this.manager.setTool(this.element as Node, clickMode);
+        return this;
+    }
+
+    /**
+     * @function deactivate
+     * @description Put the tool down: no tool is then current for the click mode, if this one, or another carrying its
+     * name, was.
+     * @param {ClickMode} [clickMode=this.clickMode] - The click mode that holds the tool.
+     * @returns {this} Itself, allowing for method chaining.
+     */
+    public deactivate(clickMode: ClickMode = this.clickMode): this {
+        if (this.toolName && this.manager.getCurrentToolName(clickMode) === this.toolName) {
+            this.manager.setTool(undefined, clickMode);
+        }
+        return this;
+    }
+
+    /**
      * @function detach
      * @description Undoes {@link initialize}: the element is no longer this tool. The tool's behaviors keep working
      * for the other elements that carry it. Called for you when the tool is removed from the element.

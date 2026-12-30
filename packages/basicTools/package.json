@@ -1,5 +1,5 @@
 {
   "name": "@gradum-kit/basic-tools",
-  "version": "0.1.3",
+  "version": "0.1.5",
   "description": "Select, drag and drop, resize, rotate, bucket and delete tools for Gradum Kit, with the selection box and the group interactor."
 }

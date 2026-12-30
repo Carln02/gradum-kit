@@ -3,7 +3,6 @@ import "./grid.css";
 import {GradumGridModel} from "./grid.model";
 import {GradumGridView} from "./grid.view";
 
-@define("gradum-grid")
 class GradumGrid<
     ViewType extends GradumView = GradumView<any, any>,
     DataType extends object = object,
@@ -15,5 +14,7 @@ class GradumGrid<
         view: GradumGridView
     };
 }
+
+define(GradumGrid, "gradum-grid");
 
 export {GradumGrid};

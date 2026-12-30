@@ -2,7 +2,6 @@ import {define, signal, gradum, DefaultEventName, GradumButton, effect, input, C
 import {BucketTool} from "./bucket.tool";
 
 //Custom element for the bucket tool
-@define("demo-bucket")
 export class Bucket extends GradumButton {
     @signal private _color: Color = new Color(); //Signal to fire @effect callbacks when the value changes
 
@@ -36,3 +35,5 @@ export class Bucket extends GradumButton {
         gradum(this).setStyle("borderColor", this._color.toString());
     }
 }
+
+define(Bucket, "demo-bucket");

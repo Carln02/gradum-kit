@@ -1,5 +1,5 @@
 import * as _gradum_kit_core from '@gradum-kit/core';
-import { GradumEvent, Axis, GradumView, GradumModel, GradumEmitter, GradumTool, Color, Propagation, GradumDragEvent, GradumMovable, GradumOperator, CloneElementOptions, Point, GradumInteractor, Delegate, GradumContextManager, Anchor, Space, ToolBehaviorOptions, GradumElement } from '@gradum-kit/core';
+import { GradumEvent, Axis, GradumView, GradumModel, GradumEmitter, GradumTool, Color, Propagation, GradumDragEvent, GradumOperator, Delegate, Point, GradumMovable, CloneElementOptions, GradumInteractor, GradumContextManager, Anchor, Space, ToolBehaviorOptions, GradumElement } from '@gradum-kit/core';
 
 /**
  * @callback GroupRepeatCheck
@@ -194,25 +194,121 @@ declare class DeleteTool<ElementType extends object = object, ViewType extends G
 }
 
 /**
+ * @template {Element} [ElementType=Element] - The type of the element it is attached to.
+ * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its element's view.
+ * @template {GradumModel} [ModelType=GradumModel] - The type of its element's model.
+ * @template {GradumEmitter} [EmitterType=GradumEmitter] - The type of its element's emitter.
+ * @description Something carried by a {@link DragAndDrop} can be dropped on its element, which need not hold
+ * anything: a tab, a bin, a back button. What dropping does is up to {@link drop}, the one method to write. By
+ * default it takes whatever is carried; {@link accepts} narrows that, and {@link dragOver} and {@link dragLeave} show
+ * where it would land.
+ *
+ * {@link DragAndDropOperator} is the drop target of a container, whose objects can also be picked up, and which puts
+ * what is dropped among them.
+ *
+ * @example
+ * ```ts
+ * class BinDropTarget extends DropTargetOperator {
+ *     public drop(object: Node) {
+ *         server.trash((object as ProjectEntry).projectId);
+ *     }
+ * }
+ * GradumButton.create({icon: "trash", operators: BinDropTarget});
+ * ```
+ */
+declare class DropTargetOperator<ElementType extends Element = Element, ViewType extends GradumView = GradumView<any, any>, ModelType extends GradumModel = GradumModel, EmitterType extends GradumEmitter = GradumEmitter> extends GradumOperator<ElementType, ViewType, ModelType, EmitterType> {
+    keyName: string;
+    /**
+     * @description Whether it takes an object carried from a container. By default, anything but a container that
+     * holds it.
+     * @param {Node} object - The object carried.
+     * @param {DragAndDropOperator} from - The container it was picked up from.
+     */
+    accepts(object: Node, from: DragAndDropOperator<any>): boolean;
+    /** @description An object it {@link accepts} is carried over it. Called on every move. Nothing by default. */
+    dragOver(object: Node, e: GradumDragEvent): void;
+    /** @description The object carried over it went elsewhere, or was dropped elsewhere. Nothing by default. */
+    dragLeave(object: Node): void;
+    /**
+     * @description An object it accepts was released over it. Nothing by default. Whatever {@link dragOver} showed is
+     * this method's to clear.
+     * @param {Node} object - The object dropped.
+     * @param {GradumDragEvent} e - The release.
+     * @param {DragAndDropOperator} from - The container it was picked up from.
+     */
+    drop(object: Node, e: GradumDragEvent, from: DragAndDropOperator<any>): void;
+}
+
+/**
  * @description One drag-and-drop gesture, from picking an object up to letting it go. A copy follows the pointer,
- * the container under it is told while it would take the object, and gets it when it is let go there. The object
+ * the drop target under it (see {@link DropTargetOperator}) is told while it would take the object, and gets it when it is let go there. The object
  * stays where it is until then.
  *
- * While a container would take it, the object carries {@link pendingClass}, so its own container can hide it
+ * While a drop target would take it, the object carries {@link pendingClass}, so its own container can hide it
  * and make room for the preview of where it would land.
+ *
+ * Escape, or {@link cancel}, puts it down without dropping it.
+ *
+ * Started during a press, it takes the rest of the press from the event manager (see
+ * {@link GradumEventManager.claimPress}), so it follows the pointer however the page changes under it: the object
+ * can leave the page, as when the list it came from is filled again, and is still dropped where it is let go.
  */
 declare class DragAndDrop {
-    /** @description Class on the object while a container would take it. */
+    /**
+     * @static
+     * @readonly
+     * @description Fired on every move of every drag and drop, once its target is updated, for things that react to
+     * what is carried over them without being a drop target, such as {@link SpringLoadedInteractor}.
+     */
+    static readonly onMove: Delegate<(session: DragAndDrop, e: GradumDragEvent) => void>;
+    /**
+     * @static
+     * @readonly
+     * @description Fired when a drag and drop is over, dropped or cancelled.
+     */
+    static readonly onFinish: Delegate<(session: DragAndDrop) => void>;
+    /**
+     * @static
+     * @function elementAt
+     * @description The topmost element under a point, in viewport coordinates, seeing through feedforward copies, so
+     * the copy under the pointer never hides what it is over.
+     * @param {Point} position - The point.
+     * @returns {Element} The element, if any.
+     */
+    static elementAt(position: Point): Element;
+    /** @description Class on the object while a drop target would take it. */
     pendingClass: string;
     readonly object: Node;
     readonly copy: GradumMovable;
     readonly from: DragAndDropOperator<any>;
-    /** @description The container that would take the object if it were let go now, if any. */
-    target: DragAndDropOperator<any>;
+    /** @description The drop target that would take the object if it were let go now, if any. */
+    target: DropTargetOperator<any>;
+    /** @description Whether the gesture is over, dropped or cancelled. Moves and releases after it do nothing. */
+    get finished(): boolean;
+    private _finished;
+    private readonly cancelOnEscape;
+    private readonly start;
+    private last;
     constructor(object: Node, from: DragAndDropOperator<any>, e: GradumDragEvent);
+    private eventAt;
     move(e: GradumDragEvent): void;
-    /** @description Let go: the container under the pointer gets the object, if it takes it. */
+    /**
+     * @description The drop target the object would land on at a point, in viewport coordinates: the innermost one
+     * under it, a container or not, whether or not it takes the object. Feedforward copies are seen through, so the
+     * copy under the pointer never hides what it is over. Override, in a subclass that a container's
+     * {@link DragAndDropOperator.startDrag} returns, to find targets some other way.
+     * @param {Point} position - The point.
+     * @returns {DropTargetOperator} The drop target, if any.
+     */
+    targetAt(position: Point): DropTargetOperator<any>;
+    /** @description Let go: the drop target under the pointer gets the object, if it takes it. */
     end(e: GradumDragEvent): void;
+    /**
+     * @description Put the object down without dropping it: it stays where it was, the copy goes, and the drop target
+     * it was over is told it left. The rest of the gesture then moves and drops nothing. What Escape does.
+     */
+    cancel(): void;
+    private finish;
 }
 
 /**
@@ -220,8 +316,10 @@ declare class DragAndDrop {
  * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its element's view.
  * @template {GradumModel} [ModelType=GradumModel] - The type of its element's model.
  * @template {GradumEmitter} [EmitterType=GradumEmitter] - The type of its element's emitter.
+ * @extends DropTargetOperator
  * @description Lets objects be dragged out of a container and dropped into one. Attach it to the container: its
- * objects can then be carried away with the select tool, and objects carried over it can be dropped in.
+ * objects can then be carried away with the select tool, and objects carried over it can be dropped in. Something
+ * that only takes what is dropped on it, and holds nothing, is a {@link DropTargetOperator}.
  *
  * Which objects it takes is up to {@link accepts}. By default, its own, and those of containers in the same
  * {@link group}, so that nothing has to be said about the objects themselves.
@@ -231,7 +329,7 @@ declare class DragAndDrop {
  * {@link dragLeave}), and what dropping does ({@link drop}). A subclass keeps the key `"dragAndDrop"`, so it
  * replaces the one a component has by default.
  */
-declare class DragAndDropOperator<ElementType extends Element = Element, ViewType extends GradumView = GradumView<any, any>, ModelType extends GradumModel = GradumModel, EmitterType extends GradumEmitter = GradumEmitter> extends GradumOperator<ElementType, ViewType, ModelType, EmitterType> {
+declare class DragAndDropOperator<ElementType extends Element = Element, ViewType extends GradumView = GradumView<any, any>, ModelType extends GradumModel = GradumModel, EmitterType extends GradumEmitter = GradumEmitter> extends DropTargetOperator<ElementType, ViewType, ModelType, EmitterType> {
     keyName: string;
     /** @description How the carried copy is cloned: without the object's tools, so it activates nothing, and
      * with the nodes its fields hold, such as a button's icon, so it looks the same. */
@@ -259,21 +357,50 @@ declare class DragAndDropOperator<ElementType extends Element = Element, ViewTyp
     /** @description Start carrying one of this container's objects. Override to carry it some other way. */
     startDrag(object: Node, e: GradumDragEvent): DragAndDrop;
     /**
-     * @description Where one of its objects would be dropped: the innermost container under a point, in viewport
-     * coordinates. Feedforward copies are seen through, so the copy under the pointer never hides what it is over.
+     * @description What follows the pointer while one of its objects is carried. By default, a copy of it. The drag
+     * removes it once dropped or cancelled, so it should not remove itself when the press ends: the drag ends the
+     * press for the rest of the page as it starts.
      */
-    containerAt(position: Point): DragAndDropOperator<any>;
-    /** @description What follows the pointer while one of its objects is carried. By default, a copy of it. */
     createCopy(object: Node, e: GradumDragEvent): GradumMovable;
-    /** @description An object it {@link accepts} is carried over it. Called on every move. Nothing by default. */
-    dragOver(object: Node, e: GradumDragEvent): void;
-    /** @description The object carried over it went elsewhere, or was dropped elsewhere. Nothing by default. */
-    dragLeave(object: Node): void;
     /**
      * @description An object it accepts was released over it. By default, added at the end of its objects.
      * Whatever {@link dragOver} showed is this method's to clear.
      */
     drop(object: Node, e: GradumDragEvent, from: DragAndDropOperator<any>): void;
+}
+
+/**
+ * @template {Element} [ElementType=Element] - The type of the element it is attached to.
+ * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its element's view.
+ * @template {GradumModel} [ModelType=GradumModel] - The type of its element's model.
+ * @template {GradumEmitter} [EmitterType=GradumEmitter] - The type of its element's emitter.
+ * @description Holding something carried by a {@link DragAndDrop} over the element, for {@link delay}, stands in for
+ * pressing it: a tab opens its page, a back button goes back, and the drag goes on, so what is carried can be dropped
+ * on the page it opened. Attach it to what should open this way; no component has it by default. The element need not
+ * be a container, nor take what is carried.
+ *
+ * While it waits, the element carries {@link pendingClass}, so the wait can be shown. It presses once per stay: to
+ * press again, the carried object leaves and comes back.
+ */
+declare class SpringLoadedInteractor<ElementType extends Element = Element, ViewType extends GradumView = GradumView<any, any>, ModelType extends GradumModel = GradumModel, EmitterType extends GradumEmitter = GradumEmitter> extends GradumInteractor<ElementType, ViewType, ModelType, EmitterType> {
+    keyName: string;
+    /** @description How long something is held over the element before it is pressed, in milliseconds. Defaults to 700. */
+    delay: number;
+    /** @description Class on the element while something is held over it, until it is pressed. */
+    pendingClass: string;
+    private timer;
+    private lastMove;
+    private pressedFor;
+    private readonly followMove;
+    private readonly reset;
+    protected setupUIListeners(): void;
+    /**
+     * @description What holding something over the element does once {@link delay} is up. By default, runs the click
+     * listeners of the element itself, as a click on it would, under the current tool.
+     * @param {GradumDragEvent} e - The last move over the element.
+     */
+    press(e: GradumDragEvent): void;
+    detach(): void;
 }
 
 /**
@@ -661,5 +788,5 @@ declare class SelectionBoxOperator<ElementType extends Element = Element, ViewTy
     detach(): void;
 }
 
-export { BucketTool, DeleteTool, DragAndDrop, DragAndDropOperator, GroupInteractor, ResizeTool, RotateTool, SelectTool, SelectionBox, SelectionBoxHandle, SelectionBoxOperator, hasTrait, isModificationPrevented, resizeAxis };
+export { BucketTool, DeleteTool, DragAndDrop, DragAndDropOperator, DropTargetOperator, GroupInteractor, ResizeTool, RotateTool, SelectTool, SelectionBox, SelectionBoxHandle, SelectionBoxOperator, SpringLoadedInteractor, hasTrait, isModificationPrevented, resizeAxis };
 export type { GroupRepeatCheck, SelectionBoxPlacement };

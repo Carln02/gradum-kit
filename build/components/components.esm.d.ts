@@ -252,8 +252,16 @@ declare class GradumRichElement<ElementTag extends ValidTag = any, ViewType exte
     set prefixEntry(value: string | HTMLElement);
     get prefixEntry(): HTMLElement;
     /**
+     * @static
+     * @readonly
+     * @description The class the text element carries, whatever tag it was built from or element it was given,
+     * so a stylesheet can reach it with `.gradum-rich-element-text`.
+     */
+    static readonly textClass = "gradum-rich-element-text";
+    /**
      * @description The text element. Can be set to a new element by a simple assignment. Setting the value to a new
-     * string will update the text's textContent with the given string.
+     * string will update the text's textContent with the given string. It carries the
+     * {@link GradumRichElement.textClass} class.
      */
     set element(value: string | GradumProperties<ElementTag> | ValidElement<ElementTag>);
     get element(): ValidElement<ElementTag>;
@@ -1459,13 +1467,13 @@ declare class GradumLabelElement<ElementTag extends ValidTag = any, ViewType ext
     defaultId: string;
     protected labelElement: HTMLLabelElement;
     /**
-     * @description The wrapper holding everything except the label. It becomes the element's child handler, so
-     * children added later land inside it rather than beside the label.
+     * @description The wrapper holding everything except the label, with the class `gradum-label-element-content`.
+     * It becomes the element's child handler, so children added later land inside it rather than beside the label.
      */
     content: HTMLElement;
     /**
-     * @description The label's text. Assigning a non-empty string creates the `<label>` and places it before
-     * the content; assigning an empty value removes it. The label is linked to the inner element's `id`, so
+     * @description The label's text. Assigning a non-empty string creates the `<label>`, with the class
+     * `gradum-label-element-label`, and places it before the content; assigning an empty value removes it. The label is linked to the inner element's `id`, so
      * clicking it focuses that element.
      */
     set label(value: string);

@@ -378,45 +378,195 @@ var GradumBasicTools = (function (exports, core) {
     styleInject(css_248z$1);
 
     /**
+     * @template {Element} [ElementType=Element] - The type of the element it is attached to.
+     * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its element's view.
+     * @template {GradumModel} [ModelType=GradumModel] - The type of its element's model.
+     * @template {GradumEmitter} [EmitterType=GradumEmitter] - The type of its element's emitter.
+     * @description Something carried by a {@link DragAndDrop} can be dropped on its element, which need not hold
+     * anything: a tab, a bin, a back button. What dropping does is up to {@link drop}, the one method to write. By
+     * default it takes whatever is carried; {@link accepts} narrows that, and {@link dragOver} and {@link dragLeave} show
+     * where it would land.
+     *
+     * {@link DragAndDropOperator} is the drop target of a container, whose objects can also be picked up, and which puts
+     * what is dropped among them.
+     *
+     * @example
+     * ```ts
+     * class BinDropTarget extends DropTargetOperator {
+     *     public drop(object: Node) {
+     *         server.trash((object as ProjectEntry).projectId);
+     *     }
+     * }
+     * GradumButton.create({icon: "trash", operators: BinDropTarget});
+     * ```
+     */
+    class DropTargetOperator extends core.GradumOperator {
+        keyName = "dropTarget";
+        /**
+         * @description Whether it takes an object carried from a container. By default, anything but a container that
+         * holds it.
+         * @param {Node} object - The object carried.
+         * @param {DragAndDropOperator} from - The container it was picked up from.
+         */
+        accepts(object, from) {
+            return !object.contains(this.element);
+        }
+        /** @description An object it {@link accepts} is carried over it. Called on every move. Nothing by default. */
+        dragOver(object, e) { }
+        /** @description The object carried over it went elsewhere, or was dropped elsewhere. Nothing by default. */
+        dragLeave(object) { }
+        /**
+         * @description An object it accepts was released over it. Nothing by default. Whatever {@link dragOver} showed is
+         * this method's to clear.
+         * @param {Node} object - The object dropped.
+         * @param {GradumDragEvent} e - The release.
+         * @param {DragAndDropOperator} from - The container it was picked up from.
+         */
+        drop(object, e, from) { }
+    }
+
+    /**
      * @description One drag-and-drop gesture, from picking an object up to letting it go. A copy follows the pointer,
-     * the container under it is told while it would take the object, and gets it when it is let go there. The object
+     * the drop target under it (see {@link DropTargetOperator}) is told while it would take the object, and gets it when it is let go there. The object
      * stays where it is until then.
      *
-     * While a container would take it, the object carries {@link pendingClass}, so its own container can hide it
+     * While a drop target would take it, the object carries {@link pendingClass}, so its own container can hide it
      * and make room for the preview of where it would land.
+     *
+     * Escape, or {@link cancel}, puts it down without dropping it.
+     *
+     * Started during a press, it takes the rest of the press from the event manager (see
+     * {@link GradumEventManager.claimPress}), so it follows the pointer however the page changes under it: the object
+     * can leave the page, as when the list it came from is filled again, and is still dropped where it is let go.
      */
     class DragAndDrop {
-        /** @description Class on the object while a container would take it. */
+        /**
+         * @static
+         * @readonly
+         * @description Fired on every move of every drag and drop, once its target is updated, for things that react to
+         * what is carried over them without being a drop target, such as {@link SpringLoadedInteractor}.
+         */
+        static onMove = new core.Delegate();
+        /**
+         * @static
+         * @readonly
+         * @description Fired when a drag and drop is over, dropped or cancelled.
+         */
+        static onFinish = new core.Delegate();
+        /**
+         * @static
+         * @function elementAt
+         * @description The topmost element under a point, in viewport coordinates, seeing through feedforward copies, so
+         * the copy under the pointer never hides what it is over.
+         * @param {Point} position - The point.
+         * @returns {Element} The element, if any.
+         */
+        static elementAt(position) {
+            if (typeof document.elementsFromPoint !== "function")
+                return;
+            return document.elementsFromPoint(position.x, position.y).find(hit => !core.gradum(hit).isFeedforward);
+        }
+        /** @description Class on the object while a drop target would take it. */
         pendingClass = "drop-pending";
         object;
         copy;
         from;
-        /** @description The container that would take the object if it were let go now, if any. */
+        /** @description The drop target that would take the object if it were let go now, if any. */
         target;
+        /** @description Whether the gesture is over, dropped or cancelled. Moves and releases after it do nothing. */
+        get finished() {
+            return this._finished;
+        }
+        _finished = false;
+        //On the window and while capturing, so that Escape puts the object down before anything else hears it, such
+        //as a popup that would close too.
+        cancelOnEscape = (e) => {
+            if (e.key !== "Escape")
+                return;
+            e.stopPropagation();
+            this.cancel();
+        };
+        //The drag it started from, whose input context the moves followed through the claim are given.
+        start;
+        last;
         constructor(object, from, e) {
             this.object = object;
             this.from = from;
+            this.start = e;
             this.copy = from.createCopy(object, e);
+            window.addEventListener("keydown", this.cancelOnEscape, { capture: true });
             this.move(e);
+            const manager = e?.eventManager instanceof core.GradumEventManager ? e.eventManager : undefined;
+            manager?.claimPress(this, {
+                onMove: position => this.move(this.eventAt(position, core.GradumEventName.drag)),
+                onRelease: position => this.end(this.eventAt(position, core.GradumEventName.dragEnd)),
+                onCancel: () => this.cancel()
+            });
+        }
+        //A drag event at a position, as the manager would have sent the object, for the moves it now hands over itself.
+        eventAt(position, eventName) {
+            const start = this.start;
+            const at = (point) => new core.GradumMap([[0, point]]);
+            const event = new core.GradumDragEvent({
+                eventName, positions: at(position), previousPositions: at(this.last ?? position),
+                origins: start.origins, eventManager: start.eventManager, keys: start.eventManager.currentKeys,
+                toolName: start.toolName, clickMode: start.clickMode, inputDevice: start.inputDevice,
+                authorizeScaling: start.authorizeScaling, scalePosition: start.scalePosition
+            });
+            this.last = position;
+            return event;
         }
         move(e) {
+            if (this._finished)
+                return;
             if (this.copy)
                 this.copy.position = e.position;
-            const under = this.from.containerAt(e.position);
+            const under = this.targetAt(e.position);
             const target = under?.accepts(this.object, this.from) ? under : undefined;
             if (target !== this.target)
                 this.target?.dragLeave(this.object);
             this.target = target;
             target?.dragOver(this.object, e);
             core.gradum(this.object).toggleClass(this.pendingClass, !!target);
+            DragAndDrop.onMove.fire(this, e);
         }
-        /** @description Let go: the container under the pointer gets the object, if it takes it. */
+        /**
+         * @description The drop target the object would land on at a point, in viewport coordinates: the innermost one
+         * under it, a container or not, whether or not it takes the object. Feedforward copies are seen through, so the
+         * copy under the pointer never hides what it is over. Override, in a subclass that a container's
+         * {@link DragAndDropOperator.startDrag} returns, to find targets some other way.
+         * @param {Point} position - The point.
+         * @returns {DropTargetOperator} The drop target, if any.
+         */
+        targetAt(position) {
+            const hit = DragAndDrop.elementAt(position);
+            return hit && core.gradum(hit).closestPiece(DropTargetOperator);
+        }
+        /** @description Let go: the drop target under the pointer gets the object, if it takes it. */
         end(e) {
+            if (this._finished)
+                return;
             this.move(e);
             this.target?.drop(this.object, e, this.from);
+            this.finish();
+        }
+        /**
+         * @description Put the object down without dropping it: it stays where it was, the copy goes, and the drop target
+         * it was over is told it left. The rest of the gesture then moves and drops nothing. What Escape does.
+         */
+        cancel() {
+            if (this._finished)
+                return;
+            this.target?.dragLeave(this.object);
+            this.finish();
+        }
+        finish() {
+            this._finished = true;
+            window.removeEventListener("keydown", this.cancelOnEscape, { capture: true });
             this.copy?.remove();
             this.target = undefined;
             core.gradum(this.object).toggleClass(this.pendingClass, false);
+            DragAndDrop.onFinish.fire(this);
         }
     }
 
@@ -425,8 +575,10 @@ var GradumBasicTools = (function (exports, core) {
      * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its element's view.
      * @template {GradumModel} [ModelType=GradumModel] - The type of its element's model.
      * @template {GradumEmitter} [EmitterType=GradumEmitter] - The type of its element's emitter.
+     * @extends DropTargetOperator
      * @description Lets objects be dragged out of a container and dropped into one. Attach it to the container: its
-     * objects can then be carried away with the select tool, and objects carried over it can be dropped in.
+     * objects can then be carried away with the select tool, and objects carried over it can be dropped in. Something
+     * that only takes what is dropped on it, and holds nothing, is a {@link DropTargetOperator}.
      *
      * Which objects it takes is up to {@link accepts}. By default, its own, and those of containers in the same
      * {@link group}, so that nothing has to be said about the objects themselves.
@@ -436,7 +588,7 @@ var GradumBasicTools = (function (exports, core) {
      * {@link dragLeave}), and what dropping does ({@link drop}). A subclass keeps the key `"dragAndDrop"`, so it
      * replaces the one a component has by default.
      */
-    class DragAndDropOperator extends core.GradumOperator {
+    class DragAndDropOperator extends DropTargetOperator {
         keyName = "dragAndDrop";
         /** @description How the carried copy is cloned: without the object's tools, so it activates nothing, and
          * with the nodes its fields hold, such as a button's icon, so it looks the same. */
@@ -479,7 +631,7 @@ var GradumBasicTools = (function (exports, core) {
          * @param {DragAndDropOperator} from - The container it was picked up from.
          */
         accepts(object, from) {
-            if (object.contains(this.element))
+            if (!super.accepts(object, from))
                 return false;
             return from === this || (this.group !== undefined && from.group === this.group);
         }
@@ -488,16 +640,10 @@ var GradumBasicTools = (function (exports, core) {
             return new DragAndDrop(object, this, e);
         }
         /**
-         * @description Where one of its objects would be dropped: the innermost container under a point, in viewport
-         * coordinates. Feedforward copies are seen through, so the copy under the pointer never hides what it is over.
+         * @description What follows the pointer while one of its objects is carried. By default, a copy of it. The drag
+         * removes it once dropped or cancelled, so it should not remove itself when the press ends: the drag ends the
+         * press for the rest of the page as it starts.
          */
-        containerAt(position) {
-            if (typeof document.elementsFromPoint !== "function")
-                return;
-            const hit = document.elementsFromPoint(position.x, position.y).find(hit => !core.gradum(hit).isFeedforward);
-            return hit && core.gradum(hit).closestPiece(DragAndDropOperator);
-        }
-        /** @description What follows the pointer while one of its objects is carried. By default, a copy of it. */
         createCopy(object, e) {
             return core.gradum(object).feedforward({
                 type: "dragAndDropCopy",
@@ -506,13 +652,12 @@ var GradumBasicTools = (function (exports, core) {
                 translation: e.position,
                 centerAnchor: true,
                 classes: "drag-copy",
-                cloneOptions: this.cloneOptions
+                cloneOptions: this.cloneOptions,
+                //The drag takes the press as it starts, which ends it for the rest of the page: a copy that left on the
+                //press ending would leave at once. The drag takes it away itself, once dropped or cancelled.
+                removeOnPointerRelease: false
             });
         }
-        /** @description An object it {@link accepts} is carried over it. Called on every move. Nothing by default. */
-        dragOver(object, e) { }
-        /** @description The object carried over it went elsewhere, or was dropped elsewhere. Nothing by default. */
-        dragLeave(object) { }
         /**
          * @description An object it accepts was released over it. By default, added at the end of its objects.
          * Whatever {@link dragOver} showed is this method's to clear.
@@ -520,6 +665,72 @@ var GradumBasicTools = (function (exports, core) {
         drop(object, e, from) {
             this.dragLeave(object);
             core.gradum(this.container).addChild(object);
+        }
+    }
+
+    /**
+     * @template {Element} [ElementType=Element] - The type of the element it is attached to.
+     * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its element's view.
+     * @template {GradumModel} [ModelType=GradumModel] - The type of its element's model.
+     * @template {GradumEmitter} [EmitterType=GradumEmitter] - The type of its element's emitter.
+     * @description Holding something carried by a {@link DragAndDrop} over the element, for {@link delay}, stands in for
+     * pressing it: a tab opens its page, a back button goes back, and the drag goes on, so what is carried can be dropped
+     * on the page it opened. Attach it to what should open this way; no component has it by default. The element need not
+     * be a container, nor take what is carried.
+     *
+     * While it waits, the element carries {@link pendingClass}, so the wait can be shown. It presses once per stay: to
+     * press again, the carried object leaves and comes back.
+     */
+    class SpringLoadedInteractor extends core.GradumInteractor {
+        keyName = "springLoaded";
+        /** @description How long something is held over the element before it is pressed, in milliseconds. Defaults to 700. */
+        delay = 700;
+        /** @description Class on the element while something is held over it, until it is pressed. */
+        pendingClass = "spring-loading";
+        timer;
+        lastMove;
+        //The drag it pressed for, so that staying over it after the press does not press it again.
+        pressedFor;
+        followMove = (session, e) => {
+            if (!this.element.contains(DragAndDrop.elementAt(e.position)))
+                return this.reset();
+            this.lastMove = e;
+            if (this.timer || this.pressedFor === session)
+                return;
+            core.gradum(this.element).addClass(this.pendingClass);
+            this.timer = setTimeout(() => {
+                this.timer = undefined;
+                core.gradum(this.element).removeClass(this.pendingClass);
+                this.pressedFor = session;
+                this.press(this.lastMove);
+            }, this.delay);
+        };
+        reset = () => {
+            clearTimeout(this.timer);
+            this.timer = undefined;
+            this.pressedFor = undefined;
+            core.gradum(this.element).removeClass(this.pendingClass);
+        };
+        setupUIListeners() {
+            super.setupUIListeners();
+            DragAndDrop.onMove.add(this.followMove);
+            DragAndDrop.onFinish.add(this.reset);
+        }
+        /**
+         * @description What holding something over the element does once {@link delay} is up. By default, runs the click
+         * listeners of the element itself, as a click on it would, under the current tool.
+         * @param {GradumDragEvent} e - The last move over the element.
+         */
+        press(e) {
+            const eventName = core.DefaultEventName.click;
+            const click = new core.GradumEvent({ eventName, position: e.position, eventManager: e.eventManager });
+            core.gradum(this.element).executeAction(eventName, undefined, click, undefined, undefined, e.eventManager);
+        }
+        detach() {
+            DragAndDrop.onMove.remove(this.followMove);
+            DragAndDrop.onFinish.remove(this.reset);
+            this.reset();
+            return super.detach();
         }
     }
 
@@ -997,7 +1208,7 @@ var GradumBasicTools = (function (exports, core) {
             }
             dragEnd(e, el) {
                 this.pressedTheSelection = false;
-                if (this.dragSession?.object !== el)
+                if (this.dragSession?.object !== el || this.dragSession.finished)
                     return core.Propagation.propagate;
                 this.dragSession.end(e);
                 this.dragSession = undefined;
@@ -1005,7 +1216,7 @@ var GradumBasicTools = (function (exports, core) {
             }
             //Equivalent to gradum(tool).addToolBehavior("gradum-drag", "select", (e, el) => {...});
             drag(e, el) {
-                if (this.dragSession?.object === el) {
+                if (this.dragSession?.object === el && !this.dragSession.finished) {
                     this.dragSession.move(e);
                     return core.Propagation.stopPropagation;
                 }
@@ -1400,6 +1611,7 @@ var GradumBasicTools = (function (exports, core) {
     exports.DeleteTool = DeleteTool;
     exports.DragAndDrop = DragAndDrop;
     exports.DragAndDropOperator = DragAndDropOperator;
+    exports.DropTargetOperator = DropTargetOperator;
     exports.GroupInteractor = GroupInteractor;
     exports.ResizeTool = ResizeTool;
     exports.RotateTool = RotateTool;
@@ -1407,6 +1619,7 @@ var GradumBasicTools = (function (exports, core) {
     exports.SelectionBox = SelectionBox;
     exports.SelectionBoxHandle = SelectionBoxHandle;
     exports.SelectionBoxOperator = SelectionBoxOperator;
+    exports.SpringLoadedInteractor = SpringLoadedInteractor;
     exports.hasTrait = hasTrait;
     exports.isModificationPrevented = isModificationPrevented;
     exports.resizeAxis = resizeAxis;

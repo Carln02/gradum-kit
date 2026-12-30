@@ -1007,8 +1007,10 @@ Clicking the carrier activates the tool. Its behaviours then apply to whatever t
 | `activeClasses`, `activeClassesTarget` | classes applied while active |
 | `embeddedTarget` | object the tool always applies to |
 
-Programmatic activation: `GradumEventManager.instance.setTool(carrier, ClickMode.left)`, with
-`getCurrentToolName()` and `onToolChange`.
+Programmatic activation: `tool.activate()` and `tool.deactivate()`, or
+`GradumEventManager.instance.setTool(carrier, ClickMode.left)`, with `getCurrentToolName()`, `onToolChange` and
+`tool.active`. A tool needs no component: `SelectTool.create().activate()` gives it an element of its own, kept off
+the page, so a screen can drag and select with no toolbar.
 
 > **Each carrier keeps its own fields.** Behaviours run on the tool instance of the carrier being used,
 > so four resize grips carrying one `"resize"` tool can each have their own `anchor` and `axis` as plain
@@ -1353,6 +1355,10 @@ Components: `GradumButton`, `GradumIcon`, `GradumIconSwitch`, `GradumIconToggle`
 `GradumNumericalInput`, `GradumRichElement`, `GradumLabelElement`, `GradumSelect`, `GradumDropdown`,
 `GradumDrawer`, `GradumPopup`, `GradumMarkingMenu`, `GradumSelectWheel`. `Reifect` and
 `StatefulReifect` describe transitions between states.
+
+For styling, a rich element's text element carries `gradum-rich-element-text`, whatever its tag, beside icons
+carrying `gradum-icon`. A labelled element's `<label>` carries `gradum-label-element-label`, and the wrapper
+around the rest `gradum-label-element-content`.
 
 **Things shown over the page.** `lightDismiss(element, {onDismiss, escape?, isInside?, openedFrom?})` closes
 something when the user presses outside it or hits Escape, and returns a function that stops it. It starts a frame

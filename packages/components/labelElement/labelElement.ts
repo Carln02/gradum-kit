@@ -40,14 +40,14 @@ class GradumLabelElement<
 
     @signal protected labelElement: HTMLLabelElement;
     /**
-     * @description The wrapper holding everything except the label. It becomes the element's child handler, so
-     * children added later land inside it rather than beside the label.
+     * @description The wrapper holding everything except the label, with the class `gradum-label-element-content`.
+     * It becomes the element's child handler, so children added later land inside it rather than beside the label.
      */
     public content: HTMLElement;
 
     /**
-     * @description The label's text. Assigning a non-empty string creates the `<label>` and places it before
-     * the content; assigning an empty value removes it. The label is linked to the inner element's `id`, so
+     * @description The label's text. Assigning a non-empty string creates the `<label>`, with the class
+     * `gradum-label-element-label`, and places it before the content; assigning an empty value removes it. The label is linked to the inner element's `id`, so
      * clicking it focuses that element.
      */
     public set label(value: string) {
@@ -57,7 +57,7 @@ class GradumLabelElement<
         }
 
         if (!this.labelElement) {
-            this.labelElement = element({tag: "label"});
+            this.labelElement = element({tag: "label", classes: "gradum-label-element-label"});
             gradum(this).childHandler = this;
             gradum(this).addChild(this.labelElement, 0);
             if (this.content) gradum(this).childHandler = this.content;
@@ -87,7 +87,7 @@ class GradumLabelElement<
      */
     protected setupUIElements() {
         super.setupUIElements();
-        this.content = div();
+        this.content = div({classes: "gradum-label-element-content"});
     }
 
     /**

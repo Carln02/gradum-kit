@@ -98,7 +98,7 @@ class SelectTool<
 
     @behavior() public dragEnd(e: GradumDragEvent, el: Node) {
         this.pressedTheSelection = false;
-        if (this.dragSession?.object !== el) return Propagation.propagate;
+        if (this.dragSession?.object !== el || this.dragSession.finished) return Propagation.propagate;
         this.dragSession.end(e);
         this.dragSession = undefined;
         return Propagation.stopPropagation;
@@ -106,7 +106,7 @@ class SelectTool<
 
     //Equivalent to gradum(tool).addToolBehavior("gradum-drag", "select", (e, el) => {...});
     @behavior() public drag(e: GradumDragEvent, el: Node) {
-        if (this.dragSession?.object === el) {
+        if (this.dragSession?.object === el && !this.dragSession.finished) {
             this.dragSession.move(e);
             return Propagation.stopPropagation;
         }

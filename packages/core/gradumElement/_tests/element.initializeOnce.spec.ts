@@ -4,7 +4,6 @@ import {define} from "../../decorators/define/define";
 import {gradum} from "../../gradumFunctions/gradumFunctions";
 
 //Counts what a component adds around `super.initialize()`, which the base class can't guard.
-@define("initialize-once-element")
 class CountingElement extends GradumElement {
     public label: string;
     public calls: number = 0;
@@ -16,6 +15,8 @@ class CountingElement extends GradumElement {
         this.labelWhenInitialized = this.label;
     }
 }
+
+define(CountingElement, "initialize-once-element");
 
 describe("an element is initialized once", () => {
     beforeEach(() => document.body.replaceChildren());

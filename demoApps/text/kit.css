@@ -8,7 +8,7 @@
     text-decoration: none;
 }
 
-.gradum-button > h4 {
+.gradum-button > .gradum-rich-element-text {
     flex-grow: 1;
 }
 

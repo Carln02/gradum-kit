@@ -2,7 +2,6 @@ import {define, GradumElement, gradum, effect, signal, element, auto} from "../.
 import "./toolbar.css";
 import {ToolbarProperties} from "./toolbar.types";
 
-@define("demo-toolbar")
 export class Toolbar extends GradumElement {
     @signal public color: string = "white";
 
@@ -18,3 +17,5 @@ export class Toolbar extends GradumElement {
         gradum(this).setStyle("backgroundColor", this.color);
     }
 }
+
+define(Toolbar, "demo-toolbar");

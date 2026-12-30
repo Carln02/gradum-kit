@@ -1,14 +1,17 @@
-import {CloneElementOptions, gradum, GradumDragEvent, GradumMovable, GradumOperator, Point, GradumEmitter, GradumModel, GradumView} from "@gradum-kit/core";
+import {CloneElementOptions, gradum, GradumDragEvent, GradumMovable, GradumEmitter, GradumModel, GradumView} from "@gradum-kit/core";
 import "./dragAndDrop.css";
 import {DragAndDrop} from "./dragAndDrop";
+import {DropTargetOperator} from "./dropTarget.operator";
 
 /**
  * @template {Element} [ElementType=Element] - The type of the element it is attached to.
  * @template {GradumView} [ViewType=GradumView<any, any>] - The type of its element's view.
  * @template {GradumModel} [ModelType=GradumModel] - The type of its element's model.
  * @template {GradumEmitter} [EmitterType=GradumEmitter] - The type of its element's emitter.
+ * @extends DropTargetOperator
  * @description Lets objects be dragged out of a container and dropped into one. Attach it to the container: its
- * objects can then be carried away with the select tool, and objects carried over it can be dropped in.
+ * objects can then be carried away with the select tool, and objects carried over it can be dropped in. Something
+ * that only takes what is dropped on it, and holds nothing, is a {@link DropTargetOperator}.
  *
  * Which objects it takes is up to {@link accepts}. By default, its own, and those of containers in the same
  * {@link group}, so that nothing has to be said about the objects themselves.
@@ -23,7 +26,7 @@ class DragAndDropOperator<
     ViewType extends GradumView = GradumView<any, any>,
     ModelType extends GradumModel = GradumModel,
     EmitterType extends GradumEmitter = GradumEmitter
-> extends GradumOperator<ElementType, ViewType, ModelType, EmitterType> {
+> extends DropTargetOperator<ElementType, ViewType, ModelType, EmitterType> {
     public keyName = "dragAndDrop";
 
     /** @description How the carried copy is cloned: without the object's tools, so it activates nothing, and
@@ -72,7 +75,7 @@ class DragAndDropOperator<
      * @param {DragAndDropOperator} from - The container it was picked up from.
      */
     public accepts(object: Node, from: DragAndDropOperator<any>): boolean {
-        if (object.contains(this.element)) return false;
+        if (!super.accepts(object, from)) return false;
         return from === this || (this.group !== undefined && from.group === this.group);
     }
 
@@ -82,16 +85,10 @@ class DragAndDropOperator<
     }
 
     /**
-     * @description Where one of its objects would be dropped: the innermost container under a point, in viewport
-     * coordinates. Feedforward copies are seen through, so the copy under the pointer never hides what it is over.
+     * @description What follows the pointer while one of its objects is carried. By default, a copy of it. The drag
+     * removes it once dropped or cancelled, so it should not remove itself when the press ends: the drag ends the
+     * press for the rest of the page as it starts.
      */
-    public containerAt(position: Point): DragAndDropOperator<any> {
-        if (typeof document.elementsFromPoint !== "function") return;
-        const hit = document.elementsFromPoint(position.x, position.y).find(hit => !gradum(hit).isFeedforward);
-        return hit && gradum(hit).closestPiece(DragAndDropOperator);
-    }
-
-    /** @description What follows the pointer while one of its objects is carried. By default, a copy of it. */
     public createCopy(object: Node, e: GradumDragEvent): GradumMovable {
         return gradum(object).feedforward({
             type: "dragAndDropCopy",
@@ -100,15 +97,12 @@ class DragAndDropOperator<
             translation: e.position,
             centerAnchor: true,
             classes: "drag-copy",
-            cloneOptions: this.cloneOptions
+            cloneOptions: this.cloneOptions,
+            //The drag takes the press as it starts, which ends it for the rest of the page: a copy that left on the
+            //press ending would leave at once. The drag takes it away itself, once dropped or cancelled.
+            removeOnPointerRelease: false
         }) as GradumMovable;
     }
-
-    /** @description An object it {@link accepts} is carried over it. Called on every move. Nothing by default. */
-    public dragOver(object: Node, e: GradumDragEvent): void {}
-
-    /** @description The object carried over it went elsewhere, or was dropped elsewhere. Nothing by default. */
-    public dragLeave(object: Node): void {}
 
     /**
      * @description An object it accepts was released over it. By default, added at the end of its objects.

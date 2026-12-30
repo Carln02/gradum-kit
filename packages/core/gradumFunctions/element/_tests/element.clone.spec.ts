@@ -15,7 +15,6 @@ class NoteModel extends GradumModel {}
 class NoteView extends GradumView {}
 class NoteOperator extends GradumOperator {}
 
-@define("CloneCard")
 class CloneCard extends GradumElement {
     static defaultProperties = {
         model: NoteModel,
@@ -34,14 +33,17 @@ class CloneCard extends GradumElement {
     }
 }
 
+define(CloneCard, "clone-card");
+
 class YjsNoteModel extends GradumModel {}
 
-@define("YjsCard")
 class YjsCard extends GradumElement {
     static defaultProperties = {
         model: YjsNoteModel,
     };
 }
+
+define(YjsCard, "yjs-card");
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 

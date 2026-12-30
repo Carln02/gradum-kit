@@ -13,7 +13,6 @@ import {
 } from "../../../../build/gradum-kit/gradum-kit.esm";
 import "./demoBox.css";
 
-@define("demo-box")
 export class DemoBox extends GradumElement {
     private labelElement: HTMLElement;
     private contentBox: HTMLElement;
@@ -68,6 +67,8 @@ export class DemoBox extends GradumElement {
         if (this.labelElement) this.labelElement.textContent = this.label
     }
 }
+
+define(DemoBox, "demo-box");
 
 export function box(label: string, ...content: Element[]): DemoBox {
     return DemoBox.create({parent: document.body, label, content: content});

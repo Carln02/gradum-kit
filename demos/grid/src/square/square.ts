@@ -4,7 +4,6 @@ import {SquareView} from "./square.view";
 import "./square.css";
 
 //Custom square element, defined as a custom element
-@define("demo-square")
 export class Square extends GradumElement<SquareView, any, SquareModel> {
     //Expose fields from the model
     @expose("model") color: string;
@@ -43,3 +42,5 @@ export class Square extends GradumElement<SquareView, any, SquareModel> {
         this.model.size = delta.min;
     }
 }
+
+define(Square, "demo-square");

@@ -133,18 +133,20 @@ describe("@toolSignal", () => {
     });
 });
 
-@define("tool-signal-preview")
 class Preview extends GradumElement {
     @toolSignal("outside-paint") public color: string;
     @effect protected show() {this.dataset.color = this.color ?? "none"}
 }
 
-@define("tool-signal-follower")
+define(Preview, "tool-signal-preview");
+
 class Follower extends GradumElement {
     @toolSignal() public color: string;
     public seen: string[] = [];
     @effect protected show() {this.seen.push(this.color)}
 }
+
+define(Follower, "tool-signal-follower");
 
 class FollowerOperator extends GradumOperator {
     @toolSignal() public color: string;

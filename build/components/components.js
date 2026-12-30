@@ -633,6 +633,9 @@ var GradumComponents = (function (exports, core) {
     })();
     core.define(GradumIcon);
 
+    //Named here rather than read off the class: a class that refers to itself is renamed when bundled, which `define` would
+    //turn into an invalid tag.
+    const textClass = "gradum-rich-element-text";
     /**
      * @class GradumRichElement
      * @group Components
@@ -699,7 +702,11 @@ var GradumComponents = (function (exports, core) {
                                     value.tag = this.elementTag;
                                 value = core.element(value);
                             }
+                            if (this.element !== value)
+                                core.gradum(this.element).removeClass(textClass);
                             core.gradum(this).remChild(this.element);
+                            if (value instanceof Element)
+                                core.gradum(value).addClass(textClass);
                             this.addAtPosition(value, "element");
                             return value;
                         }
@@ -820,8 +827,16 @@ var GradumComponents = (function (exports, core) {
             set prefixEntry(value) { }
             get prefixEntry() { return; }
             /**
+             * @static
+             * @readonly
+             * @description The class the text element carries, whatever tag it was built from or element it was given,
+             * so a stylesheet can reach it with `.gradum-rich-element-text`.
+             */
+            static textClass = textClass;
+            /**
              * @description The text element. Can be set to a new element by a simple assignment. Setting the value to a new
-             * string will update the text's textContent with the given string.
+             * string will update the text's textContent with the given string. It carries the
+             * {@link GradumRichElement.textClass} class.
              */
             set element(value) { }
             get element() { return; }
@@ -3631,13 +3646,13 @@ var GradumComponents = (function (exports, core) {
             defaultId = (__runInitializers(this, _instanceExtraInitializers), __runInitializers(this, _defaultId_initializers, "gradum-id-" + core.randomId()));
             labelElement = (__runInitializers(this, _defaultId_extraInitializers), __runInitializers(this, _labelElement_initializers, void 0));
             /**
-             * @description The wrapper holding everything except the label. It becomes the element's child handler, so
-             * children added later land inside it rather than beside the label.
+             * @description The wrapper holding everything except the label, with the class `gradum-label-element-content`.
+             * It becomes the element's child handler, so children added later land inside it rather than beside the label.
              */
             content = __runInitializers(this, _labelElement_extraInitializers);
             /**
-             * @description The label's text. Assigning a non-empty string creates the `<label>` and places it before
-             * the content; assigning an empty value removes it. The label is linked to the inner element's `id`, so
+             * @description The label's text. Assigning a non-empty string creates the `<label>`, with the class
+             * `gradum-label-element-label`, and places it before the content; assigning an empty value removes it. The label is linked to the inner element's `id`, so
              * clicking it focuses that element.
              */
             set label(value) {
@@ -3647,7 +3662,7 @@ var GradumComponents = (function (exports, core) {
                     return;
                 }
                 if (!this.labelElement) {
-                    this.labelElement = core.element({ tag: "label" });
+                    this.labelElement = core.element({ tag: "label", classes: "gradum-label-element-label" });
                     core.gradum(this).childHandler = this;
                     core.gradum(this).addChild(this.labelElement, 0);
                     if (this.content)
@@ -3675,7 +3690,7 @@ var GradumComponents = (function (exports, core) {
              */
             setupUIElements() {
                 super.setupUIElements();
-                this.content = core.div();
+                this.content = core.div({ classes: "gradum-label-element-content" });
             }
             /**
              * @inheritDoc

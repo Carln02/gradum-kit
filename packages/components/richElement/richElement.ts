@@ -12,6 +12,10 @@ import {GradumEmitter} from "@gradum-kit/core";
 import {ValidElement, ValidTag} from "@gradum-kit/core";
 import {signal} from "@gradum-kit/core";
 
+//Named here rather than read off the class: a class that refers to itself is renamed when bundled, which `define` would
+//turn into an invalid tag.
+const textClass = "gradum-rich-element-text";
+
 /**
  * @class GradumRichElement
  * @group Components
@@ -143,8 +147,17 @@ class GradumRichElement<
     public get prefixEntry(): HTMLElement {return}
 
     /**
+     * @static
+     * @readonly
+     * @description The class the text element carries, whatever tag it was built from or element it was given,
+     * so a stylesheet can reach it with `.gradum-rich-element-text`.
+     */
+    public static readonly textClass = textClass;
+
+    /**
      * @description The text element. Can be set to a new element by a simple assignment. Setting the value to a new
-     * string will update the text's textContent with the given string.
+     * string will update the text's textContent with the given string. It carries the
+     * {@link GradumRichElement.textClass} class.
      */
     @signal @auto({
         preprocessValue: function (value: string | GradumProperties<ElementTag> | ValidElement<ElementTag>) {
@@ -158,7 +171,9 @@ class GradumRichElement<
                 if (!value.tag) value.tag = this.elementTag;
                 value = element(value);
             }
+            if (this.element !== value) gradum(this.element).removeClass(textClass);
             gradum(this).remChild(this.element);
+            if (value instanceof Element) gradum(value).addClass(textClass);
             this.addAtPosition(value, "element");
             return value;
         }

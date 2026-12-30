@@ -10,7 +10,6 @@ import {div} from "../../elementCreation/basicElements";
 
 const click = (target: Node) => gradum(target).executeAction("gradum-click", null, new Event("gradum-click"));
 
-@define("listener-element")
 class ListeningElement extends GradumElement {
     public clicks: number = 0;
 
@@ -19,9 +18,10 @@ class ListeningElement extends GradumElement {
     }
 }
 
+define(ListeningElement, "listener-element");
+
 //The reason listeners are attached by `initialize` rather than by `setupUIListeners`: an element is free to
 //override that method, and forgetting `super` should not quietly cost it every listener it declared.
-@define("listener-element-override")
 class OverridingElement extends ListeningElement {
     public setUp: boolean = false;
 
@@ -29,6 +29,8 @@ class OverridingElement extends ListeningElement {
         this.setUp = true;
     }
 }
+
+define(OverridingElement, "listener-element-override");
 
 describe("an element listens for what it declares", () => {
     it("fires a declared listener once initialized", () => {

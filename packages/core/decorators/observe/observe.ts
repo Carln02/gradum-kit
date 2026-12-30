@@ -30,10 +30,10 @@ const utils = new ObserveUtils();
  *
  * @example
  * ```ts
- * @define()
  * class MyClass extends HTMLElement {
  *    @observe fieldName: string = "hello";
  * }
+ * define(MyClass);
  * ```
  *
  * Leads to:

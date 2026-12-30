@@ -2,7 +2,6 @@ import {describe, it, expect} from "vitest";
 import { GradumElement } from "../gradumElement";
 import {define} from "../../decorators/define/define";
 
-@define("te-test")
 class TE extends GradumElement {
     attachCount = 0;
     detachCount = 0;
@@ -15,6 +14,8 @@ class TE extends GradumElement {
         this.onAdopt.add(() => this.adoptCount++);
     }
 }
+
+define(TE, "te-test");
 
 describe("GradumElement: lifecycle delegates + initialize", () => {
     it("fires onAttach/onDetach when connected/disconnected", () => {
